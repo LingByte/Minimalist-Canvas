@@ -14,7 +14,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.id }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: meta
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Create or reuse GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v${{ steps.meta.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            id="$(gh release view "$tag" --json databaseId -q .databaseId)"
+          else
+            notes=$'Desktop builds for macOS and Windows.\n\n- macOS: universal disk image (Apple Silicon and Intel). If macOS blocks the app, right-click it and choose Open. This build is not notarized.\n- Windows: 64-bit installer for Windows 10 or later.\n- Auto-update: signed updater artifacts (`latest.json`) are attached for in-app upgrades.\n\nStable download links (always latest):\n- https://github.com/LingByte/Minimalist-Canvas/releases/latest/download/Minimalist-Canvas-macOS.dmg\n- https://github.com/LingByte/Minimalist-Canvas/releases/latest/download/Minimalist-Canvas-Windows-x64.exe'
+            gh release create "$tag" --title "Minimalist Canvas ${tag}" --notes "$notes"
+            id="$(gh release view "$tag" --json databaseId -q .databaseId)"
+          fi
+          echo "id=${id}" >> "$GITHUB_OUTPUT"
+          echo "Using release id ${id} for ${tag}"
+
   publish:
+    needs: create-release
     strategy:
       fail-fast: false
       matrix:
@@ -24,11 +57,13 @@ jobs:
           - os: macos-latest
             args: --target universal-apple-darwin --bundles app,dmg
             asset: Minimalist-Canvas-macOS.dmg
-            find: "*/bundle/dmg/*.dmg"
+            find_name: "*.dmg"
+            find_dir: dmg
           - os: windows-latest
             args: --bundles nsis
             asset: Minimalist-Canvas-Windows-x64.exe
-            find: "*/bundle/nsis/*.exe"
+            find_name: "*-setup.exe"
+            find_dir: nsis
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -67,17 +102,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
+          releaseId: ${{ needs.create-release.outputs.release_id }}
           releaseName: Minimalist Canvas v__VERSION__
-          releaseBody: |
-            Desktop builds for macOS and Windows.
-
-            - macOS: universal disk image (Apple Silicon and Intel). If macOS blocks the app, right-click it and choose Open. This build is not notarized.
-            - Windows: 64-bit installer for Windows 10 or later.
-            - Auto-update: signed updater artifacts (`latest.json`) are attached for in-app upgrades.
-
-            Stable download links (always latest):
-            - https://github.com/LingByte/Minimalist-Canvas/releases/latest/download/Minimalist-Canvas-macOS.dmg
-            - https://github.com/LingByte/Minimalist-Canvas/releases/latest/download/Minimalist-Canvas-Windows-x64.exe
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
@@ -87,14 +113,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="$(bun -e 'console.log(require("./src-tauri/tauri.conf.json").version)')"
-          file="$(find src-tauri/target -path '${{ matrix.find }}' -type f | head -n 1)"
+          set -euo pipefail
+          version="${{ needs.create-release.outputs.version }}"
+          echo "Looking for ${{ matrix.find_dir }}/${{ matrix.find_name }} under src-tauri/target"
+          find src-tauri/target -type d -name '${{ matrix.find_dir }}' -print || true
+          file="$(find src-tauri/target -type f -path "*/bundle/${{ matrix.find_dir }}/*" -name '${{ matrix.find_name }}' | head -n 1 || true)"
+          if [ -z "$file" ]; then
+            file="$(find src-tauri/target -type f -path "*/bundle/${{ matrix.find_dir }}/*" \( -name '*.exe' -o -name '*.dmg' \) | head -n 1 || true)"
+          fi
+          echo "Selected: ${file:-<empty>}"
           test -n "$file"
+          test -f "$file"
           cp "$file" "${{ matrix.asset }}"
+          ls -lh "${{ matrix.asset }}"
           gh release upload "v${version}" "${{ matrix.asset }}" --clobber
+          echo "Uploaded ${{ matrix.asset }} to v${version}"
 
   verify:
-    needs: publish
+    needs: [create-release, publish]
     runs-on: ubuntu-latest
     steps:
       - name: Confirm stable assets on latest release
@@ -103,8 +139,16 @@ jobs:
         run: |
           set -euo pipefail
           for asset in Minimalist-Canvas-macOS.dmg Minimalist-Canvas-Windows-x64.exe latest.json; do
-            code=$(curl -sS -o /dev/null -w "%{http_code}" -L \
-              "https://github.com/LingByte/Minimalist-Canvas/releases/latest/download/${asset}")
-            echo "${asset} -> HTTP ${code}"
-            test "$code" = "200"
+            ok=0
+            for attempt in 1 2 3 4 5 6; do
+              code=$(curl -sS -o /dev/null -w "%{http_code}" -L \
+                "https://github.com/LingByte/Minimalist-Canvas/releases/latest/download/${asset}" || true)
+              echo "${asset} attempt ${attempt} -> HTTP ${code}"
+              if [ "$code" = "200" ]; then
+                ok=1
+                break
+              fi
+              sleep 10
+            done
+            test "$ok" = "1"
           done
