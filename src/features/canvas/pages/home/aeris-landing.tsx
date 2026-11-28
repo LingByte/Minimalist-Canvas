@@ -147,7 +147,7 @@ function EquationLine({ locale }: { locale: string }) {
     const zh = locale.toLowerCase().startsWith("zh");
     const slotA = useMemo<EqItem[]>(
         () => [
-            { id: "canvas", label: zh ? "无限画布" : "Infinite canvas", icon: LayoutDashboard },
+            { id: "canvas", label: zh ? "至简画布" : "Minimalist Canvas", icon: LayoutDashboard },
             { id: "studio", label: zh ? "创作台" : "Studio", icon: Sparkles },
             { id: "board", label: zh ? "分镜板" : "Storyboard", icon: Clapperboard },
         ],

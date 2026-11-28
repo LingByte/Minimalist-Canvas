@@ -1,9 +1,9 @@
-# Infinite Canvas → web 嵌入迁移
+# Minimalist Canvas → web 嵌入迁移
 
 ## 当前状态：完成 ✅
 
 ### 嵌入与功能
-- 源码在 `src/features/infinite-canvas/`（alias `@canvas`）
+- 源码在 `src/features/canvas/`（alias `@canvas`）
 - 路由 `/canvas`、`/canvas/*`，受 **HeaderNavModules.canvas** 与登录策略控制
 - Gateway bridge、定价/`/v1/models` 模型同步、独立 i18n
 

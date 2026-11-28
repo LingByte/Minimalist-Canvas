@@ -6,13 +6,13 @@ import { defineConfig, loadEnv } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 
-import { parseChangelog } from './src/features/infinite-canvas/lib/release'
+import { parseChangelog } from './src/features/canvas/lib/release'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const versionPath = path.resolve(__dirname, './src/features/infinite-canvas/VERSION')
+const versionPath = path.resolve(__dirname, './src/features/canvas/VERSION')
 const changelogPath = path.resolve(
   __dirname,
-  './src/features/infinite-canvas/CHANGELOG.md'
+  './src/features/canvas/CHANGELOG.md'
 )
 
 export default defineConfig(({ envMode }) => {
@@ -39,7 +39,7 @@ export default defineConfig(({ envMode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
-        '@canvas': path.resolve(__dirname, './src/features/infinite-canvas'),
+        '@canvas': path.resolve(__dirname, './src/features/canvas'),
         '@tauri-apps/plugin-clipboard-manager': path.resolve(
           __dirname,
           './node_modules/@tauri-apps/plugin-clipboard-manager/dist-js/index.js'

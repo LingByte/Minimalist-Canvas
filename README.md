@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <strong>A local-first AI creative studio — infinite canvas, image / video / voice, and Skills in one desktop app.</strong>
+  <strong>A local-first AI creative studio — Minimalist Canvas, image / video / voice, and Skills in one desktop app.</strong>
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ Most AI creative tools either lock you into a single cloud workflow, or scatter 
 
 **Minimalist Canvas** puts the full loop on one local-first desktop:
 
-- **One studio, not five apps**: Infinite canvas + image / video workbenches + voice synthesis + prompt / asset libraries.
+- **One studio, not five apps**: Minimalist canvas + image / video workbenches + voice synthesis + prompt / asset libraries.
 - **Your channels, your rules**: Configure OpenAI-compatible providers, TTS engines, and cloud storage yourself — keys stay on device.
 - **From idea to finished frames**: Nodes, references, Skills, and generation logs keep the creative trail intact.
 - **Lightweight desktop core**: Tauri 2 + React 19 — fast to launch, local-first by design, with optional cloud sync when you want it.
@@ -45,8 +45,8 @@ Most AI creative tools either lock you into a single cloud workflow, or scatter 
 
 ## Key Features
 
-### 1. Infinite Canvas Storyboard
-Compose prompts, images, video, and audio as nodes on an infinite canvas. Connect references, iterate in place, and keep a spatial memory of the whole piece — not just the last generation.
+### 1. Minimalist Canvas Storyboard
+Compose prompts, images, video, and audio as nodes on the canvas. Connect references, iterate in place, and keep a spatial memory of the whole piece — not just the last generation.
 
 ### 2. Image & Video Workbenches
 Dedicated studios for generation and iteration: model picking, size / quality / duration controls, batch results, and one-click save to assets or references. Hover download when watermarking is enabled to choose **with / without watermark**.
@@ -86,7 +86,7 @@ Desktop builds check GitHub Releases for updates and can download / relaunch in-
 </p>
 
 <p align="center">
-  <img src="public/images/home/intro-canvas.png" alt="Infinite canvas" width="720" />
+  <img src="public/images/home/intro-canvas.png" alt="Minimalist canvas" width="720" />
 </p>
 
 ---
@@ -95,7 +95,7 @@ Desktop builds check GitHub Releases for updates and can download / relaunch in-
 
 | Dimension | Scattered AI web apps | Single cloud studio | Minimalist Canvas |
 | :--- | :--- | :--- | :--- |
-| **Workspace** | Separate tabs / tools | Fixed cloud layout | **Infinite canvas + image / video / voice studios** |
+| **Workspace** | Separate tabs / tools | Fixed cloud layout | **Minimalist canvas + image / video / voice studios** |
 | **Models** | Vendor lock-in | Closed catalog | **Bring your own channels & TTS engines** |
 | **Data** | Uploaded by default | Vendor-hosted | **Local-first; optional self-hosted cloud storage** |
 | **Export** | Generic downloads | Brand watermarks you cannot control | **Optional local burn-in watermark with preview** |
