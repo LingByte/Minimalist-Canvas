@@ -49,3 +49,5 @@ tmp-media-test/
 
 # Third-party reference skill drop (not shipped; internalized as minimalist-canvas-game-assets)
 frameronin/
+
+example/

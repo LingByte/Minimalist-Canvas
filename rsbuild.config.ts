@@ -51,27 +51,51 @@ export default defineConfig(({ envMode }) => {
       },
     },
     tools: {
-      rspack: {
-        module: {
-          rules: [
-            {
-              resourceQuery: /raw/,
-              type: 'asset/source',
-            },
-          ],
-        },
-        optimization: {
-          splitChunks: {
-            cacheGroups: {
-              tauri: {
-                name: 'tauri',
-                test: /[\\/]node_modules[\\/]@tauri-apps[\\/]/,
-                chunks: 'all',
-                priority: 20,
-              },
+      rspack: (config, { rspack }) => {
+        config.resolve ??= {}
+        config.resolve.fallback = {
+          ...(config.resolve.fallback || {}),
+          fs: false,
+          path: false,
+          crypto: false,
+          module: false,
+          'node:fs': false,
+          'node:module': false,
+          'node:path': false,
+          'node:crypto': false,
+        }
+        // sql.js embeds a Node branch with require("node:fs"); ignore node: URIs in the browser graph.
+        config.plugins = [
+          ...(config.plugins || []),
+          new rspack.IgnorePlugin({
+            resourceRegExp: /^node:/,
+          }),
+        ]
+        config.module ??= { rules: [] }
+        config.module.rules = [
+          ...(config.module.rules || []),
+          {
+            resourceQuery: /raw/,
+            type: 'asset/source',
+          },
+        ]
+        config.optimization ??= {}
+        config.optimization.splitChunks = {
+          ...(typeof config.optimization.splitChunks === 'object'
+            ? config.optimization.splitChunks
+            : {}),
+          cacheGroups: {
+            ...((config.optimization.splitChunks as { cacheGroups?: object })
+              ?.cacheGroups || {}),
+            tauri: {
+              name: 'tauri',
+              test: /[\\/]node_modules[\\/]@tauri-apps[\\/]/,
+              chunks: 'all',
+              priority: 20,
             },
           },
-        },
+        }
+        return config
       },
     },
     html: {

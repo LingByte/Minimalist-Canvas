@@ -80,6 +80,7 @@
     "react-i18next": "^17.0.8",
     "react-router-dom": "^7.12.0",
     "sonner": "^2.0.7",
+    "sql.js": "^1.17.0",
     "streamdown": "^2.5.0",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.2",
