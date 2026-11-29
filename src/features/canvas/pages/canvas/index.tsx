@@ -14,6 +14,7 @@ import type { CanvasExportFile } from "@canvas/types/canvas-export";
 import { useCanvasStore } from "@canvas/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@canvas/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@canvas/lib/canvas/canvas-export";
+import type { ProjectKind } from "@canvas/lib/project-scaffold";
 import { ensureMinimalistProjectWorkspace, isTauri } from "@canvas/services/fs-store";
 import { cn } from "@canvas/lib/utils";
 
@@ -49,6 +50,7 @@ export default function CanvasPage() {
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const [createOpen, setCreateOpen] = useState(false);
     const [createTitle, setCreateTitle] = useState("");
+    const [createKind, setCreateKind] = useState<ProjectKind>("novel");
     const [creating, setCreating] = useState(false);
     const [dropActive, setDropActive] = useState(false);
 
@@ -59,13 +61,14 @@ export default function CanvasPage() {
         navigate(`/canvas/${id}${agentQuery}`);
     };
     const defaultTitle = () => t("canvas.defaultTitle", { count: projects.length + 1 });
-    const openCreateDialog = () => {
+    const openCreateDialog = (kind: ProjectKind = "novel") => {
         setCreateTitle(defaultTitle());
+        setCreateKind(kind);
         setCreateOpen(true);
     };
-    const bootstrapProjectWorkspace = (id: string, title: string) => {
+    const bootstrapProjectWorkspace = (id: string, title: string, kind: ProjectKind = "novel") => {
         if (!isTauri()) return;
-        void ensureMinimalistProjectWorkspace(id, title).catch((error) => {
+        void ensureMinimalistProjectWorkspace(id, title, kind).catch((error) => {
             console.warn("[project] workspace scaffold failed", error);
         });
     };
@@ -74,8 +77,8 @@ export default function CanvasPage() {
         const title = createTitle.trim() || defaultTitle();
         setCreating(true);
         try {
-            const id = createProject(title);
-            bootstrapProjectWorkspace(id, title);
+            const id = createProject(title, { kind: createKind });
+            bootstrapProjectWorkspace(id, title, createKind);
             setCreateOpen(false);
             enterProject(id);
         } finally {
@@ -92,10 +95,10 @@ export default function CanvasPage() {
     );
 
     const capabilityItems = [
-        { id: "canvas", label: t("canvas.homeCapabilities.canvas"), icon: Layers3, action: () => openCreateDialog() },
+        { id: "canvas", label: t("canvas.homeCapabilities.canvas"), icon: Layers3, action: () => openCreateDialog("novel") },
         { id: "video", label: t("canvas.homeCapabilities.video"), icon: Video, to: "/video" },
         { id: "image", label: t("canvas.homeCapabilities.image"), icon: ImageIcon, to: "/image" },
-        { id: "audio", label: t("canvas.homeCapabilities.audio"), icon: AudioLines, action: () => openCreateDialog() },
+        { id: "audio", label: t("canvas.homeCapabilities.audio"), icon: AudioLines, action: () => openCreateDialog("video") },
     ] as const;
 
     const importCanvasFiles = useCallback(
@@ -183,7 +186,7 @@ export default function CanvasPage() {
             mode === "new"
                 ? createProject(title)
                 : projects[0]?.id || createProject(title);
-        if (mode === "new" || !projects[0]?.id) bootstrapProjectWorkspace(id, title);
+        if (mode === "new" || !projects[0]?.id) bootstrapProjectWorkspace(id, title, "novel");
         enterProject(id);
     }, [createProject, mode, projects, projectsReady, t]);
 
@@ -215,7 +218,7 @@ export default function CanvasPage() {
                 <span className="canvas-home-dot-base" aria-hidden />
                 <span className="canvas-home-dot-flow" aria-hidden />
                 <span className="canvas-home-dot-flow canvas-home-dot-flow-delay" aria-hidden />
-                <button type="button" className="canvas-home-create" onClick={openCreateDialog}>
+                <button type="button" className="canvas-home-create" onClick={() => openCreateDialog()}>
                     <span className="canvas-home-create-icon">
                         <Plus />
                     </span>
@@ -294,7 +297,7 @@ export default function CanvasPage() {
                         ))}
                     </div>
                 ) : (
-                    <button type="button" className="canvas-home-empty" onClick={openCreateDialog}>
+                    <button type="button" className="canvas-home-empty" onClick={() => openCreateDialog()}>
                         <Plus className="size-5" />
                         <span>
                             <strong>{t("canvas.emptyFirstTitle")}</strong>
@@ -323,16 +326,46 @@ export default function CanvasPage() {
                 onCancel={() => setCreateOpen(false)}
                 destroyOnHidden
             >
-                <div className="space-y-2 py-1">
-                    <div className="text-muted-foreground text-sm">{t("canvas.createTitleHint")}</div>
-                    <Input
-                        autoFocus
-                        value={createTitle}
-                        maxLength={80}
-                        placeholder={defaultTitle()}
-                        onChange={(event) => setCreateTitle(event.target.value)}
-                        onPressEnter={() => confirmCreate()}
-                    />
+                <div className="space-y-4 py-1">
+                    <div className="space-y-2">
+                        <div className="text-muted-foreground text-sm">{t("canvas.createTitleHint")}</div>
+                        <Input
+                            autoFocus
+                            value={createTitle}
+                            maxLength={80}
+                            placeholder={defaultTitle()}
+                            onChange={(event) => setCreateTitle(event.target.value)}
+                            onPressEnter={() => confirmCreate()}
+                        />
+                    </div>
+                    <div className="space-y-2">
+                        <div className="text-muted-foreground text-sm">{t("canvas.createKindHint")}</div>
+                        <div className="grid grid-cols-2 gap-2">
+                            {(
+                                [
+                                    { kind: "novel" as const, title: t("canvas.createKind.novel"), hint: t("canvas.createKind.novelHint") },
+                                    { kind: "video" as const, title: t("canvas.createKind.video"), hint: t("canvas.createKind.videoHint") },
+                                ] as const
+                            ).map((option) => {
+                                const active = createKind === option.kind;
+                                return (
+                                    <button
+                                        key={option.kind}
+                                        type="button"
+                                        className={cn(
+                                            "rounded-xl border px-3 py-2.5 text-left transition",
+                                            active ? "border-stone-900 bg-stone-900/5 dark:border-stone-100 dark:bg-white/10" : "border-stone-200 hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-white/5",
+                                        )}
+                                        onClick={() => setCreateKind(option.kind)}
+                                        aria-pressed={active}
+                                    >
+                                        <div className="text-sm font-medium">{option.title}</div>
+                                        <div className="mt-1 text-xs leading-4 opacity-60">{option.hint}</div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
                 </div>
             </Modal>
         </main>

@@ -6,12 +6,15 @@ import i18n from "@canvas/i18n";
 import { localForageStorage } from "@canvas/lib/localforage-storage";
 import { removeCanvasWorkspace } from "@canvas/services/fs-store";
 import type { CanvasBackgroundMode } from "@canvas/lib/canvas-theme";
+import type { ProjectKind } from "@canvas/lib/project-scaffold";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@canvas/types/canvas";
 import type { DirectorScene } from "@canvas/types/director";
 
 export type CanvasProject = {
     id: string;
     title: string;
+    /** novel = CinyuVerse-like writing workspace; video = storyboard / media workspace */
+    kind?: ProjectKind;
     createdAt: string;
     updatedAt: string;
     /** Last successful cloud backup time (ISO). Local edits do not bump it and it is excluded from sync dirty checks. */
@@ -31,7 +34,7 @@ type CanvasStore = {
     /** Desktop treats local persist as ready; cloud backup still runs in the background. */
     cloudSynced: boolean;
     projects: CanvasProject[];
-    createProject: (title?: string) => string;
+    createProject: (title?: string, options?: { kind?: ProjectKind }) => string;
     importProject: (project: Partial<CanvasProject>) => string;
     openProject: (id: string) => CanvasProject | null;
     renameProject: (id: string, title: string) => void;
@@ -78,12 +81,13 @@ export const useCanvasStore = create<CanvasStore>()(
             hydrated: false,
             cloudSynced: true,
             projects: [],
-            createProject: (title = i18n.t("canvas.project.untitled")) => {
+            createProject: (title = i18n.t("canvas.project.untitled"), options) => {
                 const now = new Date().toISOString();
                 const id = nanoid();
                 const project: CanvasProject = {
                     id,
                     title,
+                    kind: options?.kind || "novel",
                     createdAt: now,
                     updatedAt: now,
                     nodes: [],
@@ -103,6 +107,7 @@ export const useCanvasStore = create<CanvasStore>()(
                 const project: CanvasProject = {
                     id: nanoid(),
                     title: source.title || i18n.t("canvas.project.imported"),
+                    kind: source.kind === "video" ? "video" : source.kind === "novel" ? "novel" : undefined,
                     createdAt: source.createdAt || now,
                     updatedAt: now,
                     nodes: source.nodes || [],

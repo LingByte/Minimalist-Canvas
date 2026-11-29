@@ -54,7 +54,16 @@ describe("regression: canvas list / project interactions", () => {
         expect(scaffold).toContain('MINIMALIST_DIR = ".minimalist"');
         expect(scaffold).toContain("skills/humanizer-chinese/SKILL.md");
         expect(scaffold).toContain("skills/aigc-check/SKILL.md");
+        expect(scaffold).toContain("skills/novel-continuity/SKILL.md");
         expect(scaffold).toContain("characters/README.md");
+        expect(scaffold).toContain("characters/_template.md");
+        expect(scaffold).toContain("volumes/volume-01.md");
+        expect(scaffold).toContain("current-state.md");
+        expect(scaffold).toContain("outline.md");
+        expect(scaffold).toContain("story-graph.json");
+        expect(scaffold).toContain('kind: "novel"');
+        expect(scaffold).toContain('kind: "video"');
+        expect(scaffold).toContain("storyboard.md");
 
         const fsStore = read("src/features/canvas/services/fs-store.ts");
         expect(fsStore).toContain("ensureMinimalistProjectWorkspace");
@@ -65,10 +74,17 @@ describe("regression: canvas list / project interactions", () => {
 
         expect(fs.existsSync(path.join(root, "skills/humanizer-chinese/SKILL.md"))).toBe(true);
         expect(fs.existsSync(path.join(root, "skills/aigc-check/SKILL.md"))).toBe(true);
+        expect(fs.existsSync(path.join(root, "skills/novel-continuity/SKILL.md"))).toBe(true);
 
         const home = read("src/features/canvas/pages/canvas/index.tsx");
         expect(home).toContain("ensureMinimalistProjectWorkspace");
+        expect(home).toContain("createKind");
         const project = read("src/features/canvas/pages/canvas/project.tsx");
         expect(project).toContain("ensureMinimalistProjectWorkspace");
+
+        const preview = read("src/features/canvas/components/project/project-file-preview.tsx");
+        expect(preview).toContain("@uiw/react-codemirror");
+        expect(preview).toContain("data-panel=\"preview\"");
+        expect(preview).toContain("togglePreview");
     });
 });

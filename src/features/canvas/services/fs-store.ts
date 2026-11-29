@@ -584,34 +584,47 @@ async function initGitRepo(dir: string) {
     }
 }
 
-async function scaffoldMinimalistProjectAt(dir: string, title: string) {
-    const { MINIMALIST_DIR, createProjectReadme, minimalistScaffoldFiles } = await import("@canvas/lib/project-scaffold");
+async function scaffoldMinimalistProjectAt(dir: string, title: string, kind: import("@canvas/lib/project-scaffold").ProjectKind = "novel") {
+    const {
+        MINIMALIST_DIR,
+        minimalistScaffoldFiles,
+        workspaceRootScaffoldFiles,
+        workspaceScaffoldDirs,
+    } = await import("@canvas/lib/project-scaffold");
     await initGitRepo(dir);
-    await writeTextIfMissing(await joinPath(dir, "README.md"), createProjectReadme(title || "Project"));
+
+    for (const rel of workspaceScaffoldDirs(kind)) {
+        await ensureDir(await joinPath(dir, ...rel.split("/").filter(Boolean)));
+    }
+
+    const rootFiles = workspaceRootScaffoldFiles(title || "Project", kind);
+    for (const [rel, content] of Object.entries(rootFiles)) {
+        const parts = rel.split("/").filter(Boolean);
+        if (parts.length > 1) await ensureDir(await joinPath(dir, ...parts.slice(0, -1)));
+        await writeTextIfMissing(await joinPath(dir, ...parts), content);
+    }
 
     const metaRoot = await joinPath(dir, MINIMALIST_DIR);
     await ensureDir(metaRoot);
-    await ensureDir(await joinPath(metaRoot, "characters"));
-    await ensureDir(await joinPath(metaRoot, "skills", "humanizer-chinese"));
-    await ensureDir(await joinPath(metaRoot, "skills", "aigc-check"));
-
-    const files = minimalistScaffoldFiles(title || "Project");
+    const files = minimalistScaffoldFiles(title || "Project", kind);
     for (const [rel, content] of Object.entries(files)) {
-        const parts = rel.split("/");
+        const parts = rel.split("/").filter(Boolean);
         const filePath = await joinPath(metaRoot, ...parts);
-        if (parts.length > 1) {
-            await ensureDir(await joinPath(metaRoot, ...parts.slice(0, -1)));
-        }
+        if (parts.length > 1) await ensureDir(await joinPath(metaRoot, ...parts.slice(0, -1)));
         await writeTextIfMissing(filePath, content);
     }
 }
 
 /**
  * Desktop project bootstrap (CinyuVerse-style):
- * `.git` + `README.md` + `.minimalist/` (constraints, characters, project skills).
+ * `.git` + `README.md` + `.minimalist/` (novel or video templates).
  * Idempotent — existing files are never overwritten.
  */
-export async function ensureMinimalistProjectWorkspace(projectId: string, title: string): Promise<void> {
+export async function ensureMinimalistProjectWorkspace(
+    projectId: string,
+    title: string,
+    kind: import("@canvas/lib/project-scaffold").ProjectKind = "novel",
+): Promise<void> {
     if (!isTauri()) return;
     const key = workspaceSegment(projectId);
     await enqueue(`workspace:${key}`, async () => {
@@ -619,7 +632,7 @@ export async function ensureMinimalistProjectWorkspace(projectId: string, title:
         const dir = await workspacePath(projectId);
         await ensureDir(dir);
         if (removedWorkspaces.has(key)) return;
-        await scaffoldMinimalistProjectAt(dir, title);
+        await scaffoldMinimalistProjectAt(dir, title, kind);
     });
 }
 
@@ -634,7 +647,16 @@ export async function writeCanvasWorkspace(projectId: string, title: string, sna
         if (removedWorkspaces.has(key)) return;
         await writeText(await joinPath(dir, "canvas.json"), JSON.stringify(snapshot, null, 2));
         // Prefer full project scaffold (README + .minimalist + git) when still empty.
-        await scaffoldMinimalistProjectAt(dir, title);
+        // Kind is read from existing project.json if present; otherwise novel default.
+        let kind: import("@canvas/lib/project-scaffold").ProjectKind = "novel";
+        try {
+            const { MINIMALIST_DIR } = await import("@canvas/lib/project-scaffold");
+            const meta = JSON.parse(await readText(await joinPath(dir, MINIMALIST_DIR, "project.json"))) as { kind?: string };
+            if (meta.kind === "video") kind = "video";
+        } catch {
+            // first write — novel default
+        }
+        await scaffoldMinimalistProjectAt(dir, title, kind);
     });
 }
 
