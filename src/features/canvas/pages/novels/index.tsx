@@ -29,6 +29,7 @@ import {
 } from "@canvas/services/novel-library";
 import { cn } from "@canvas/lib/utils";
 import { NovelBookStage, type NovelFlipDirection } from "./novel-book-stage";
+import { NovelCover } from "./novel-cover";
 
 function paginateNovelText(text: string, maxChars = 980): string[] {
     const normalized = text.replace(/\r\n/g, "\n").trim();
@@ -525,13 +526,11 @@ export default function NovelsPage() {
                                         key={book.path}
                                         className="flex gap-3 rounded-2xl border border-stone-200/80 bg-white/80 p-3 dark:border-stone-700/80 dark:bg-stone-900/50"
                                     >
-                                        <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-stone-100 dark:bg-stone-800">
-                                            {book.coverDataUrl ? (
-                                                <img src={book.coverDataUrl} alt="" className="size-full object-cover" />
-                                            ) : (
-                                                <BookOpen className="size-5 text-stone-400" />
-                                            )}
-                                        </div>
+                                        <NovelCover
+                                            src={book.coverDataUrl}
+                                            title={book.name}
+                                            className="size-16 bg-stone-100 dark:bg-stone-800"
+                                        />
                                         <div className="min-w-0 flex-1">
                                             <div className="truncate font-medium">{book.name}</div>
                                             <div className="mt-0.5 text-xs text-stone-500">
@@ -569,13 +568,11 @@ export default function NovelsPage() {
                                             "flex gap-3 rounded-2xl border border-stone-200/80 bg-white/80 p-3 dark:border-stone-700/80 dark:bg-stone-900/50",
                                         )}
                                     >
-                                        <div className="grid h-[7.5rem] w-[5.25rem] shrink-0 place-items-center overflow-hidden rounded-xl bg-stone-100 dark:bg-stone-800">
-                                            {cover ? (
-                                                <img src={cover} alt="" className="size-full object-cover" loading="lazy" />
-                                            ) : (
-                                                <BookOpen className="size-5 text-stone-400" />
-                                            )}
-                                        </div>
+                                        <NovelCover
+                                            src={cover}
+                                            title={item.title}
+                                            className="h-[7.5rem] w-[5.25rem] bg-stone-100 dark:bg-stone-800"
+                                        />
                                         <div className="min-w-0 flex-1">
                                             <div className="truncate text-base font-semibold">{item.title}</div>
                                             <div className="mt-0.5 text-sm text-stone-500">
@@ -794,17 +791,11 @@ export default function NovelsPage() {
             >
                 {detailItem ? (
                     <div className="flex flex-col gap-4 sm:flex-row">
-                        <div className="mx-auto grid h-48 w-32 shrink-0 place-items-center overflow-hidden rounded-xl bg-stone-100 dark:bg-stone-800 sm:mx-0">
-                            {detail?.coverDataUrl || searchCover(detailItem) ? (
-                                <img
-                                    src={detail?.coverDataUrl || searchCover(detailItem)}
-                                    alt=""
-                                    className="size-full object-cover"
-                                />
-                            ) : (
-                                <BookOpen className="size-8 text-stone-400" />
-                            )}
-                        </div>
+                        <NovelCover
+                            src={detail?.coverDataUrl || searchCover(detailItem)}
+                            title={detail?.title || detailItem.title}
+                            className="mx-auto h-48 w-32 bg-stone-100 dark:bg-stone-800 sm:mx-0"
+                        />
                         <div className="min-w-0 flex-1 space-y-2">
                             <div className="flex items-start justify-between gap-2">
                                 <div>
