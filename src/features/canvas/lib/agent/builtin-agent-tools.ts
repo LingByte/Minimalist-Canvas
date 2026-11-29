@@ -35,11 +35,21 @@ export type BuiltinAgentToolResult = {
     result: unknown;
 };
 
+export type BuiltinAgentToolOptions = {
+    hasCanvas?: boolean;
+    /** Editor / creative harness tools (workspace FS + production actions). */
+    creative?: boolean;
+};
+
 /**
  * Built-in agent tools — mirror the MCP server's tool list (src-tauri/src/mcp.rs)
  * so the side-panel agent can drive the canvas without an external Codex process.
  */
-export function builtinAgentTools(hasCanvas: boolean): ResponseFunctionTool[] {
+export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentToolOptions = false): ResponseFunctionTool[] {
+    const options: BuiltinAgentToolOptions =
+        typeof hasCanvasOrOptions === "boolean" ? { hasCanvas: hasCanvasOrOptions } : hasCanvasOrOptions || {};
+    const hasCanvas = Boolean(options.hasCanvas);
+    const creative = Boolean(options.creative);
     const skills = useBuiltinSkillStore.getState().skills;
     const metaTools: ResponseFunctionTool[] = [
         {
@@ -233,7 +243,64 @@ export function builtinAgentTools(hasCanvas: boolean): ResponseFunctionTool[] {
         },
     ];
 
-    if (!hasCanvas) return [...metaTools, ...tools, ...mcpAgentTools()];
+    const creativeTools: ResponseFunctionTool[] = creative
+        ? [
+              {
+                  type: "function",
+                  function: {
+                      name: "workspace_list",
+                      description: "List files/directories under the current project workspace (relative path).",
+                      parameters: {
+                          type: "object",
+                          properties: { path: { type: "string", description: "Relative directory, default ''" } },
+                      },
+                  },
+              },
+              {
+                  type: "function",
+                  function: {
+                      name: "workspace_read_file",
+                      description: "Read a UTF-8 text file from the project workspace by relative path.",
+                      parameters: {
+                          type: "object",
+                          properties: { path: { type: "string" } },
+                          required: ["path"],
+                      },
+                  },
+              },
+              {
+                  type: "function",
+                  function: {
+                      name: "workspace_write_file",
+                      description: "Write a UTF-8 text file in the project workspace (creates parents). Prefer creative_execute for production pipelines.",
+                      parameters: {
+                          type: "object",
+                          properties: { path: { type: "string" }, content: { type: "string" } },
+                          required: ["path", "content"],
+                      },
+                  },
+              },
+              {
+                  type: "function",
+                  function: {
+                      name: "creative_execute",
+                      description:
+                          "Run a Creative Harness production action. Discussion is not enough—mutations must use this. Isolated sub-agents never inherit parent chat. Use spawn_crew_worker(roles[]) / crew_roundtable for parallel workers. Also: import_chapters, import_canon, ingest_material, retrieve_material, patch_chapter_text, rewrite_chapter, play_revise, play_edit, inspect_play, translation_revise, script_revise, storyboard_revise, cover_revise, set_author_intent, set_current_focus, list_works, grep_workspace, configure_notify, export_manuscript format=md|txt|html. Success is proven by ActionResult.persistedPaths + artifactRevision.",
+                      parameters: {
+                          type: "object",
+                          properties: {
+                              action: { type: "string" },
+                              args: { type: "object" },
+                              profileId: { type: "string" },
+                          },
+                          required: ["action"],
+                      },
+                  },
+              },
+          ]
+        : [];
+
+    if (!hasCanvas) return [...metaTools, ...creativeTools, ...tools, ...mcpAgentTools()];
 
     return [
         {
@@ -293,10 +360,22 @@ export function builtinAgentTools(hasCanvas: boolean): ResponseFunctionTool[] {
             },
         },
         ...tools,
+        ...creativeTools,
         ...mcpAgentTools(),
         ...metaTools,
     ];
 }
+
+export type BuiltinAgentToolRuntimeContext = {
+    projectId?: string;
+    aiConfig?: import("@canvas/stores/use-config-store").AiConfig | null;
+    signal?: AbortSignal;
+    threadFocus?: import("@canvas/lib/creative-harness").CreativeThreadFocus;
+    crewModels?: import("@canvas/lib/creative-harness").CrewModelMap;
+    skillsForRole?: (role: import("@canvas/lib/creative-harness").CrewRoleId) => string;
+    onSubAgent?: (event: import("@canvas/lib/creative-harness").SubAgentEvent) => void;
+    onStage?: (stage: string, detail?: string) => void;
+};
 
 /** Dispatch a tool call for the built-in agent. */
 export async function runBuiltinAgentTool(
@@ -304,6 +383,7 @@ export async function runBuiltinAgentTool(
     args: Record<string, unknown>,
     navigate: NavigateFunction,
     canvasContextOverride?: AgentCanvasContext | null,
+    runtime?: BuiltinAgentToolRuntimeContext,
 ): Promise<unknown> {
     // Prefer the harness live context so multi-round tool loops see ops applied in this turn.
     const canvasContext = canvasContextOverride ?? useAgentStore.getState().canvasContext;
@@ -412,6 +492,72 @@ export async function runBuiltinAgentTool(
             const undone = undoOps();
             return undone ? { ok: true, state: compactCanvasSnapshot(undone) } : undone;
         }
+        case "workspace_list":
+        case "workspace_read_file":
+        case "workspace_write_file":
+        case "creative_execute": {
+            const projectId = runtime?.projectId || canvasContext?.snapshot?.projectId;
+            if (!projectId) throw new Error("No project workspace open");
+            const { listWorkspaceChildren, readWorkspaceTextFile, writeWorkspaceTextFile } = await import(
+                "@canvas/lib/project-workspace-fs"
+            );
+            if (name === "workspace_list") {
+                return listWorkspaceChildren(projectId, String(args.path || ""));
+            }
+            if (name === "workspace_read_file") {
+                const path = String(args.path || "").trim();
+                if (!path) throw new Error("path required");
+                const content = await readWorkspaceTextFile(projectId, path);
+                return { ok: true, path, content: content.length > 20000 ? `${content.slice(0, 20000)}…` : content, chars: content.length };
+            }
+            if (name === "workspace_write_file") {
+                const path = String(args.path || "").trim();
+                const content = String(args.content ?? "");
+                if (!path) throw new Error("path required");
+                await writeWorkspaceTextFile(projectId, path, content);
+                return { ok: true, path, bytes: content.length };
+            }
+            const {
+                applyThreadFocusToArgs,
+                buildHarnessEnvironment,
+                createTauriHarnessFileStore,
+                executeHarnessAction,
+                listRegisteredActions,
+            } = await import("@canvas/lib/creative-harness");
+            const { useConfigStore } = await import("@canvas/stores/use-config-store");
+            const action = String(args.action || "").trim();
+            if (!action) throw new Error("action required");
+            if (!listRegisteredActions().some((item) => item.actionId === action)) {
+                throw new Error(`Unknown creative action: ${action}`);
+            }
+            const aiConfig = runtime?.aiConfig || useConfigStore.getState().config;
+            const rawArgs =
+                args.args && typeof args.args === "object" && !Array.isArray(args.args)
+                    ? (args.args as Record<string, unknown>)
+                    : {};
+            const harnessArgs = applyThreadFocusToArgs(action, rawArgs, runtime?.threadFocus);
+            if (harnessArgs.source == null) harnessArgs.source = "agent";
+            const result = await executeHarnessAction({
+                actionId: action,
+                args: harnessArgs,
+                profileId:
+                    (typeof args.profileId === "string" && args.profileId) || runtime?.threadFocus?.profileId
+                        ? ((args.profileId as import("@canvas/lib/creative-harness").WorkProfileId | undefined) ||
+                              (runtime?.threadFocus?.profileId as import("@canvas/lib/creative-harness").WorkProfileId | undefined))
+                        : undefined,
+                env: buildHarnessEnvironment({
+                    projectId,
+                    files: createTauriHarnessFileStore(projectId),
+                    config: aiConfig,
+                    signal: runtime?.signal,
+                    crewModels: runtime?.crewModels,
+                    skillsForRole: runtime?.skillsForRole,
+                    onSubAgent: runtime?.onSubAgent,
+                    onStage: runtime?.onStage,
+                }),
+            });
+            return result;
+        }
         default:
             if (isMcpToolName(name)) return callMcpTool(name, args);
             if (isSiteTool(name)) return runSiteTool(name as SiteToolName, args, navigate, { canvasSnapshot: canvasContext?.snapshot ?? null });
@@ -439,6 +585,24 @@ export function toolResultText(result: unknown): string {
  */
 export function toolNeedsApproval(name: string, args: Record<string, unknown>, mode: AgentPermissionMode): boolean {
     if (mode === "full") return false;
+    if (name === "creative_execute") {
+        const action = String(args.action || "");
+        const nested = args.args && typeof args.args === "object" && !Array.isArray(args.args) ? (args.args as Record<string, unknown>) : {};
+        if (nested.confirmed === true || nested.source === "explicit" || nested.source === "ui") {
+            // already confirmed / production UI
+        } else if (
+            action === "delete_latest_chapter" ||
+            action === "rewrite_chapter" ||
+            action === "replace_chapter_text" ||
+            action === "schedule_write" ||
+            action === "remove_node"
+        ) {
+            return true;
+        }
+        if (mode === "request") return true;
+        return false;
+    }
+    if (name === "workspace_write_file" && mode === "request") return true;
     if (name === "workbench_image_generate" || name === "workbench_video_generate") return true;
     if (name === "canvas_apply_ops") {
         const ops = Array.isArray(args.ops) ? (args.ops as CanvasAgentOp[]) : [];
@@ -536,12 +700,16 @@ export const BUILTIN_AGENT_TOOLS = builtinAgentTools(true) as BuiltinAgentToolDe
 
 export async function executeBuiltinAgentTool(
     call: BuiltinAgentToolCall,
-    ctx: { canvasContext?: AgentCanvasContext | null; navigate: NavigateFunction },
+    ctx: {
+        canvasContext?: AgentCanvasContext | null;
+        navigate: NavigateFunction;
+        runtime?: BuiltinAgentToolRuntimeContext;
+    },
 ): Promise<BuiltinAgentToolResult> {
     try {
         const parsed = call.arguments ? JSON.parse(call.arguments) : {};
         const args = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-        const result = await runBuiltinAgentTool(call.name, args, ctx.navigate, ctx.canvasContext);
+        const result = await runBuiltinAgentTool(call.name, args, ctx.navigate, ctx.canvasContext, ctx.runtime);
         const ok = !(result && typeof result === "object" && "ok" in result && (result as { ok?: unknown }).ok === false);
         return {
             callId: call.id,
@@ -557,6 +725,15 @@ export async function executeBuiltinAgentTool(
 }
 
 function summarizeBuiltinToolResult(name: string, result: unknown) {
+    if (name === "creative_execute" && result && typeof result === "object") {
+        const data = result as { ok?: boolean; actionId?: string; persistedPaths?: string[]; error?: string; meta?: { crew?: Array<{ titleZh?: string; role?: string }> } };
+        const crew = (data.meta?.crew || []).map((step) => step.titleZh || step.role).filter(Boolean).join(" → ");
+        if (data.ok) {
+            const paths = (data.persistedPaths || []).slice(0, 4).join(", ");
+            return crew ? `${data.actionId || "ok"} · ${crew}${paths ? ` · ${paths}` : ""}` : `${data.actionId || "ok"} · ${paths}`;
+        }
+        return data.error || "creative_execute failed";
+    }
     if (name === "search_meme_wiki" && result && typeof result === "object") {
         const hit = result as {
             ok?: boolean;

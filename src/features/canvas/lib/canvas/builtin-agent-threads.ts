@@ -1,10 +1,13 @@
 import type { AgentChatItem } from "@canvas/stores/use-agent-store";
+import type { CreativeThreadFocus } from "@canvas/lib/creative-harness/thread-focus";
 
 export type BuiltinAgentThread = {
     id: string;
     title: string;
     updatedAt: number;
     messages: AgentChatItem[];
+    /** Per-tab creative target — never a global singleton. */
+    focus?: CreativeThreadFocus;
 };
 
 const STORAGE_PREFIX = "canvas-builtin-agent-threads:";
@@ -46,6 +49,7 @@ export function loadBuiltinAgentThreads(projectId: string): BuiltinAgentThread[]
                 title: typeof item.title === "string" && item.title.trim() ? item.title : "Untitled",
                 updatedAt: typeof item.updatedAt === "number" ? item.updatedAt : Date.now(),
                 messages: sanitizeMessages(item.messages),
+                focus: sanitizeFocus(item.focus),
             }))
             .sort((a, b) => b.updatedAt - a.updatedAt)
             .slice(0, MAX_THREADS);
@@ -75,7 +79,12 @@ export function upsertBuiltinAgentThread(
     thread: BuiltinAgentThread,
     threads = loadBuiltinAgentThreads(projectId),
 ) {
-    const next = [thread, ...threads.filter((item) => item.id !== thread.id)];
+    const previous = threads.find((item) => item.id === thread.id);
+    const merged: BuiltinAgentThread = {
+        ...thread,
+        focus: thread.focus ?? previous?.focus,
+    };
+    const next = [merged, ...threads.filter((item) => item.id !== thread.id)];
     saveBuiltinAgentThreads(projectId, next);
     return next;
 }
@@ -84,6 +93,22 @@ export function deleteBuiltinAgentThread(projectId: string, threadId: string) {
     const next = loadBuiltinAgentThreads(projectId).filter((item) => item.id !== threadId);
     saveBuiltinAgentThreads(projectId, next);
     return next;
+}
+
+function sanitizeFocus(focus: BuiltinAgentThread["focus"]): CreativeThreadFocus | undefined {
+    if (!focus || typeof focus !== "object") return undefined;
+    const next: CreativeThreadFocus = {};
+    if (typeof focus.workId === "string" && focus.workId.trim()) next.workId = focus.workId.trim();
+    if (typeof focus.chapterPath === "string" && focus.chapterPath.trim()) next.chapterPath = focus.chapterPath.trim();
+    if (typeof focus.profileId === "string" && focus.profileId.trim()) next.profileId = focus.profileId.trim();
+    return next.workId || next.chapterPath || next.profileId ? next : undefined;
+}
+
+export function patchBuiltinAgentThreadFocus(projectId: string, threadId: string, focus: CreativeThreadFocus) {
+    const threads = loadBuiltinAgentThreads(projectId);
+    const current = threads.find((item) => item.id === threadId);
+    if (!current) return threads;
+    return upsertBuiltinAgentThread(projectId, { ...current, focus: { ...current.focus, ...focus }, updatedAt: Date.now() });
 }
 
 export function titleFromMessages(messages: AgentChatItem[], fallback: string) {

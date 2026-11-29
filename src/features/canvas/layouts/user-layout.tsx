@@ -15,6 +15,11 @@ const ConfigOnboardingTour = lazy(() =>
         default: m.ConfigOnboardingTour,
     })),
 );
+const OvernightDaemonRoot = lazy(() =>
+    import("@canvas/components/agent/overnight-daemon-root").then((m) => ({
+        default: m.OvernightDaemonRoot,
+    })),
+);
 
 /** Marketing / story pages — no chrome; brand lives in the page itself. */
 function isLandingPath(pathname: string) {
@@ -66,6 +71,9 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                     <ConfigOnboardingTour />
                 </Suspense>
             ) : null}
+            <Suspense fallback={null}>
+                <OvernightDaemonRoot />
+            </Suspense>
         </div>
     );
 }

@@ -33,6 +33,7 @@ export type BuiltinAgentHarnessHandlers = {
     onToolStart: (item: AgentChatItem) => void;
     onToolFinish: (itemId: string, patch: Partial<AgentChatItem>) => void;
     onActivity?: (text: string) => void;
+    onSubAgent?: (event: import("@canvas/lib/creative-harness").SubAgentEvent) => void;
 };
 
 export async function runBuiltinAgentHarness(options: {
@@ -44,8 +45,33 @@ export async function runBuiltinAgentHarness(options: {
     navigate: NavigateFunction;
     signal?: AbortSignal;
     handlers: BuiltinAgentHarnessHandlers;
+    projectId?: string;
+    workspaceMode?: "canvas" | "editor";
+    projectKind?: string;
+    threadFocus?: import("@canvas/lib/creative-harness").CreativeThreadFocus;
+    profileSkillGuidance?: string;
+    crewModels?: import("@canvas/lib/creative-harness").CrewModelMap;
+    skillsForRole?: (role: import("@canvas/lib/creative-harness").CrewRoleId) => string;
 }) {
-    const { config, history, userText, attachments = [], canvasContext, navigate, signal, handlers } = options;
+    const {
+        config,
+        history,
+        userText,
+        attachments = [],
+        canvasContext,
+        navigate,
+        signal,
+        handlers,
+        projectId,
+        workspaceMode = "canvas",
+        projectKind,
+        threadFocus,
+        profileSkillGuidance,
+        crewModels,
+        skillsForRole,
+    } = options;
+    const creative = workspaceMode === "editor";
+    const promptOptions = { workspaceMode, projectKind, projectId, threadFocus, profileSkillGuidance };
     let liveSnapshot = canvasContext?.snapshot || null;
     const liveContext: AgentCanvasContext | null = canvasContext
         ? {
@@ -62,7 +88,7 @@ export async function runBuiltinAgentHarness(options: {
         : null;
 
     const messages: BuiltinAgentChatMessage[] = [
-        { role: "system", content: buildBuiltinAgentSystemPrompt(liveSnapshot) },
+        { role: "system", content: buildBuiltinAgentSystemPrompt(liveSnapshot, promptOptions) },
         ...history.map((item) => ({ role: item.role, content: item.content })),
         { role: "user", content: buildUserContent(userText, attachments) },
     ];
@@ -70,14 +96,18 @@ export async function runBuiltinAgentHarness(options: {
     let finalText = "";
     let toolsDisabled = false;
     let noToolRetries = 0;
-    const actionIntent = detectCanvasActionIntent(userText);
+    const actionIntent = creative ? detectCreativeActionIntent(userText) : detectCanvasActionIntent(userText);
     let forceTools = actionIntent;
-    // Only advertise canvas tools when a canvas is actually open.
-    const tools = () => builtinAgentTools(Boolean(liveContext?.snapshot)) as BuiltinAgentToolDefinition[];
+    // Canvas tools when a canvas is open; creative tools in Editor mode.
+    const tools = () =>
+        builtinAgentTools({
+            hasCanvas: Boolean(liveContext?.snapshot) && !creative,
+            creative,
+        }) as BuiltinAgentToolDefinition[];
 
     for (let round = 0; round < BUILTIN_AGENT_MAX_TOOL_ROUNDS; round += 1) {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-        messages[0] = { role: "system", content: buildBuiltinAgentSystemPrompt(liveSnapshot) };
+        messages[0] = { role: "system", content: buildBuiltinAgentSystemPrompt(liveSnapshot, promptOptions) };
         const assistantId = randomId();
         handlers.onActivity?.(`thinking:${round + 1}`);
         const activeTools = tools();
@@ -209,7 +239,20 @@ export async function runBuiltinAgentHarness(options: {
             });
             handlers.onActivity?.(label);
             const storeContext = liveContext;
-            const result = await executeBuiltinAgentTool(call, { canvasContext: storeContext, navigate });
+            const result = await executeBuiltinAgentTool(call, {
+                canvasContext: storeContext,
+                navigate,
+                runtime: {
+                    projectId,
+                    aiConfig: config,
+                    signal,
+                    threadFocus,
+                    crewModels,
+                    skillsForRole,
+                    onSubAgent: handlers.onSubAgent,
+                    onStage: (stage, detail) => handlers.onActivity?.(detail ? `${stage}:${detail}` : stage),
+                },
+            });
             if (
                 (call.name === "canvas_apply_ops" || call.name === "canvas_update_node_prompts") &&
                 result.ok
@@ -250,6 +293,15 @@ export function detectCanvasActionIntent(text: string) {
     const value = text.trim();
     if (!value) return false;
     return /创建|添加|新增|更新|修改|改写|改一下|优化|润色|重写|填充|写入|补全|设置|删除|移除|连接|连线|分镜|剧本|节点|提示词|生图|生成|导出|撤销|undo|create|add|update|edit|rewrite|polish|optimize|fill|set|delete|remove|connect|storyboard|script|node|prompt|generate|canvas_apply_ops|canvas_update_node_prompts|run_generation/i.test(
+        value,
+    );
+}
+
+/** User likely wants creative harness production actions in Editor mode. */
+export function detectCreativeActionIntent(text: string) {
+    const value = text.trim();
+    if (!value) return false;
+    return /写章|下一章|续写|建书|创建书|审稿|审阅|修订|改稿|结算|伏笔|推演|短篇|剧本|分镜|同人|番外|仿写|续写|翻译|封面|互动|开玩|play_start|write_chapters|create_book|revise|review|forecast|creative_execute|workspace_read|workspace_write/i.test(
         value,
     );
 }

@@ -7,6 +7,7 @@ import { ModelPicker } from "@canvas/components/model-picker";
 import { ChannelEditorDrawer } from "@canvas/components/layout/channel-editor-drawer";
 import { ConfigLocalStorage } from "@canvas/components/layout/config-local-storage";
 import { ConfigObjectStorage } from "@canvas/components/layout/config-object-storage";
+import { ConfigCrewModels } from "@canvas/components/layout/config-crew-models";
 import { ConfigPromptSources } from "@canvas/components/layout/config-prompt-sources";
 import { ConfigTtsEngines } from "@canvas/components/layout/config-tts-engines";
 import { WorkbenchWatermarkPanel } from "@canvas/components/workbench/workbench-watermark-panel";
@@ -293,6 +294,11 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                             </Form>
                             </div>
                         ),
+                    },
+                    {
+                        key: "creative",
+                        label: t("config.tabs.creative"),
+                        children: <ConfigCrewModels />,
                     },
                     {
                         key: "watermark",

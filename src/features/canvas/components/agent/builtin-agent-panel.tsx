@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Tooltip } from "antd";
+import { App } from "antd";
 import { MessageSquare, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
@@ -10,7 +10,10 @@ import { AgentConversationTabs } from "./agent-conversation-tabs";
 import { AgentPanelTabs } from "./agent-panel-tabs";
 import { AgentWorkLanding } from "./agent-work-landing";
 import { BuiltinAgentSkillsView } from "./builtin-agent-skills-view";
+import { AgentFileChangesBar } from "./agent-file-changes-bar";
+import { CreativeProductionMenu } from "./creative-production-bar";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
+import { collectProfileSkillGuidance } from "@canvas/lib/agent/project-workspace-skills";
 import {
     deleteBuiltinAgentThread,
     loadBuiltinAgentThreads,
@@ -18,6 +21,16 @@ import {
     upsertBuiltinAgentThread,
     type BuiltinAgentThread,
 } from "@canvas/lib/canvas/builtin-agent-threads";
+import type { ActionResult, CrewRoleId, HarnessActionId, SubAgentCard, SubAgentEvent } from "@canvas/lib/creative-harness";
+import {
+    applySubAgentEvent,
+    createTauriHarnessFileStore,
+    loadCrewModelMapFromFiles,
+    loadCrewModelMapLocal,
+    mergeFocusFromActionResult,
+    saveCrewModelMapLocal,
+} from "@canvas/lib/creative-harness";
+import { CREW_ROSTER } from "@canvas/lib/creative-harness/crew/roles";
 import { useCanvasHost } from "@canvas/integration/canvas-host-context";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { readImageMeta } from "@canvas/lib/image-utils";
@@ -28,6 +41,7 @@ import { assertCanvasMediaUploadSize, MAX_CANVAS_UPLOAD_BYTES } from "@canvas/se
 import { useAgentStore, type AgentAttachment, type AgentChatItem, type AgentModel, type AgentPanelTab } from "@canvas/stores/use-agent-store";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
+import { useWorkspaceChangeStore } from "@canvas/stores/use-workspace-change-store";
 import {
     encodeChannelModel,
     guessCapability,
@@ -37,6 +51,7 @@ import {
     useEffectiveConfig,
 } from "@canvas/stores/use-config-store";
 import { useThemeStore } from "@canvas/stores/use-theme-store";
+import { isTauri } from "@canvas/services/fs-store";
 import { SmartImage } from "@/components/smart-image";
 
 const MAX_BUILTIN_ATTACHMENTS = 8;
@@ -49,7 +64,7 @@ export function BuiltinAgentPanel() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { id: projectId = "default" } = useParams();
-    const { logo, brandName } = useCanvasHost();
+    const { logo } = useCanvasHost();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const config = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
@@ -68,6 +83,19 @@ export function BuiltinAgentPanel() {
         return loaded[0]?.id || randomId();
     });
     const [runningThreadIds, setRunningThreadIds] = useState<Set<string>>(() => new Set());
+    const [crewModels, setCrewModels] = useState(() => loadCrewModelMapLocal(projectId));
+
+    useEffect(() => {
+        if (!isTauri()) return;
+        void (async () => {
+            const files = createTauriHarnessFileStore(projectId);
+            const disk = await loadCrewModelMapFromFiles(files);
+            if (Object.keys(disk).length) {
+                setCrewModels(disk);
+                saveCrewModelMapLocal(projectId, disk);
+            }
+        })();
+    }, [projectId]);
     const activeThreadIdRef = useRef(activeThreadId);
     const threadsRef = useRef(threads);
     const hydratedRef = useRef(false);
@@ -110,8 +138,22 @@ export function BuiltinAgentPanel() {
             connectError: "",
         });
         hydratedRef.current = true;
-        void loadBuiltinSkills();
+        void loadBuiltinSkills(true, projectId);
+        setCrewModels(loadCrewModelMapLocal(projectId));
     }, [loadBuiltinSkills, projectId, setAgentState]);
+
+    const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
+    useEffect(() => {
+        if (isConfigOpen) return;
+        setCrewModels(loadCrewModelMapLocal(projectId));
+    }, [isConfigOpen, projectId]);
+    useEffect(() => {
+        if (workspaceMode !== "editor") return;
+        const name = useBuiltinSkillStore.getState().selectedName;
+        if (name === "longform-writing" || name === "novel-continuity") {
+            useBuiltinSkillStore.getState().select("");
+        }
+    }, [workspaceMode]);
 
     useEffect(() => {
         if (!hydratedRef.current || activeBusy || !messages.length) return;
@@ -120,6 +162,7 @@ export function BuiltinAgentPanel() {
             title: titleFromMessages(messages, t("agent.history.untitled")),
             updatedAt: Date.now(),
             messages,
+            focus: threadsRef.current.find((item) => item.id === activeThreadId)?.focus,
         };
         setThreads(upsertBuiltinAgentThread(projectId, thread));
     }, [activeBusy, activeThreadId, messages, projectId, t]);
@@ -180,6 +223,32 @@ export function BuiltinAgentPanel() {
         });
     };
 
+    const skillsForRole = (role: CrewRoleId) => {
+        const pack = CREW_ROSTER.find((item) => item.id === role);
+        return collectProfileSkillGuidance(builtinSkills, pack?.skillIds || []);
+    };
+
+    const patchSubAgent = (threadId: string, event: SubAgentEvent, toolId?: string) => {
+        const latest =
+            activeThreadIdRef.current === threadId
+                ? useAgentStore.getState().messages
+                : threadsRef.current.find((item) => item.id === threadId)?.messages || [];
+        const target =
+            (toolId && latest.find((item) => item.id === toolId)) ||
+            [...latest].reverse().find(
+                (item) => item.role === "tool" && (item.detail as { name?: string })?.name === "creative_execute",
+            );
+        if (!target) return;
+        const detail = (target.detail && typeof target.detail === "object" ? target.detail : {}) as {
+            subAgents?: SubAgentCard[];
+        };
+        const subAgents = applySubAgentEvent(detail.subAgents || [], event);
+        writeThreadMessages(
+            threadId,
+            latest.map((item) => (item.id === target.id ? { ...item, detail: { ...detail, subAgents } } : item)),
+        );
+    };
+
     const persistThread = (threadId: string, nextMessages: AgentChatItem[]) => {
         if (!nextMessages.length) return;
         const thread: BuiltinAgentThread = {
@@ -187,6 +256,7 @@ export function BuiltinAgentPanel() {
             title: titleFromMessages(nextMessages, t("agent.history.untitled")),
             updatedAt: Date.now(),
             messages: nextMessages,
+            focus: threadsRef.current.find((item) => item.id === threadId)?.focus,
         };
         setThreads(upsertBuiltinAgentThread(projectId, thread));
     };
@@ -326,6 +396,107 @@ export function BuiltinAgentPanel() {
         return threadsRef.current.find((item) => item.id === threadId)?.messages || fallback;
     };
 
+    const recordPersistedPaths = useWorkspaceChangeStore((state) => state.recordPersistedPaths);
+
+    const rememberFocus = (threadId: string, result: ActionResult) => {
+        if (result.ok && result.persistedPaths?.length) {
+            recordPersistedPaths(result.persistedPaths, result.actionId === "create_book" ? "added" : "modified");
+        }
+        const current = threadsRef.current.find((item) => item.id === threadId);
+        const focus = mergeFocusFromActionResult(current?.focus, result);
+        setThreads(
+            upsertBuiltinAgentThread(projectId, {
+                id: threadId,
+                title: current?.title || t("agent.history.untitled"),
+                updatedAt: Date.now(),
+                messages: current?.messages || (activeThreadIdRef.current === threadId ? useAgentStore.getState().messages : []),
+                focus,
+            }),
+        );
+    };
+
+    const runExplicitCreativeAction = async (action: HarnessActionId) => {
+        const runThreadId = activeThreadId;
+        if (runningThreadIds.has(runThreadId) || !ready || !textModel) {
+            if (!ready) {
+                openConfigDialog(false, "channels");
+                message.warning(t("agent.connect.configureAiFirst"));
+            }
+            return;
+        }
+        const userMessage: AgentChatItem = {
+            id: randomId(),
+            role: "user",
+            text: t("agent.creative.explicitUser", { action: t(`agent.creative.actions.${action}`, { defaultValue: action }) }),
+            threadId: runThreadId,
+        };
+        const seeded = [...readThreadMessages(runThreadId, messages), userMessage];
+        writeThreadMessages(runThreadId, seeded);
+        const controller = new AbortController();
+        abortByThreadRef.current.set(runThreadId, controller);
+        markThreadRunning(runThreadId, true);
+        if (activeThreadIdRef.current === runThreadId) {
+            setAgentState({ sending: true, waiting: true, activeTab: "chat", prompt: "" });
+        }
+        const toolId = randomId();
+        writeThreadMessages(runThreadId, [
+            ...seeded,
+            { id: toolId, role: "tool", title: action, text: "", threadId: runThreadId, detail: { kind: "builtin_tool", name: "creative_execute", status: "running" } },
+        ]);
+        try {
+            const { executeBuiltinAgentTool } = await import("@canvas/lib/agent/builtin-agent-tools");
+            const result = await executeBuiltinAgentTool(
+                {
+                    id: toolId,
+                    name: "creative_execute",
+                    arguments: JSON.stringify({
+                        action,
+                        args: {
+                            source: "explicit",
+                            ...(action === "revise_chapter" ? { mode: "polish" } : {}),
+                        },
+                    }),
+                },
+                {
+                    navigate,
+                    runtime: {
+                        projectId,
+                        aiConfig: { ...config, model: textModel, textModel },
+                        signal: controller.signal,
+                        threadFocus: threadsRef.current.find((item) => item.id === runThreadId)?.focus,
+                        crewModels,
+                        skillsForRole,
+                        onSubAgent: (event) => patchSubAgent(runThreadId, event, toolId),
+                    },
+                },
+            );
+            const payload = result.result as ActionResult | undefined;
+            if (payload?.ok) rememberFocus(runThreadId, payload);
+            const summary = result.ok
+                ? t("agent.creative.explicitOk", { paths: (payload?.persistedPaths || []).slice(0, 6).join(", ") || "—" })
+                : payload?.error || result.summary;
+            writeThreadMessages(runThreadId, [
+                ...readThreadMessages(runThreadId, seeded),
+            ].map((item) =>
+                item.id === toolId
+                    ? { ...item, text: result.summary, detail: { kind: "builtin_tool", name: "creative_execute", status: result.ok ? "completed" : "failed", result: payload } }
+                    : item,
+            ).concat(
+                result.ok
+                    ? [{ id: randomId(), role: "assistant" as const, text: summary, threadId: runThreadId }]
+                    : [{ id: randomId(), role: "error" as const, text: summary, threadId: runThreadId }],
+            ));
+        } catch (error) {
+            message.error(friendlyAgentError(error, t("agent.creative.explicitFailed")));
+        } finally {
+            abortByThreadRef.current.delete(runThreadId);
+            markThreadRunning(runThreadId, false);
+            if (activeThreadIdRef.current === runThreadId) {
+                setAgentState({ sending: false, waiting: false });
+            }
+        }
+    };
+
     const sendPrompt = async (overrideText?: string) => {
         const runThreadId = activeThreadId;
         const text = (overrideText ?? prompt).trim();
@@ -411,6 +582,14 @@ export function BuiltinAgentPanel() {
                 canvasContext,
                 navigate,
                 signal: controller.signal,
+                projectId,
+                workspaceMode,
+                projectKind: undefined,
+                threadFocus: threadsRef.current.find((item) => item.id === runThreadId)?.focus,
+                profileSkillGuidance:
+                    workspaceMode === "editor" ? collectProfileSkillGuidance(builtinSkills) : undefined,
+                crewModels,
+                skillsForRole,
                 handlers: {
                     onAssistantDelta: (assistantId, delta) => {
                         if (!delta.trim()) return;
@@ -466,11 +645,27 @@ export function BuiltinAgentPanel() {
                         }
                     },
                     onToolFinish: (itemId, patch) => {
-                        patchThread((latest) => latest.map((item) => (item.id === itemId ? { ...item, ...patch } : item)));
+                        patchThread((latest) =>
+                            latest.map((item) => {
+                                if (item.id !== itemId) return item;
+                                const prev = item.detail as { subAgents?: SubAgentCard[] } | undefined;
+                                const incoming = patch.detail as { subAgents?: SubAgentCard[] } | undefined;
+                                const detail =
+                                    patch.detail && typeof patch.detail === "object"
+                                        ? { ...patch.detail, subAgents: incoming?.subAgents || prev?.subAgents }
+                                        : item.detail;
+                                return { ...item, ...patch, detail };
+                            }),
+                        );
+                        const detail = patch.detail as { name?: string; result?: ActionResult } | undefined;
+                        if (detail?.name === "creative_execute" && detail.result?.ok) {
+                            rememberFocus(runThreadId, detail.result);
+                        }
                     },
                     onActivity: (value) => {
                         if (activeThreadIdRef.current === runThreadId) setAgentState({ activity: value });
                     },
+                    onSubAgent: (event) => patchSubAgent(runThreadId, event),
                 },
             });
 
@@ -591,17 +786,6 @@ export function BuiltinAgentPanel() {
             <AgentPanelTabs
                 value={panelTab}
                 theme={theme}
-                leading={
-                    <Tooltip title={brandName || t("agent.panel.brandName")} placement="bottom">
-                        <span
-                            className="grid size-8 place-items-center overflow-hidden rounded-xl ring-1 ring-black/5 dark:ring-white/10"
-                            style={{ background: theme.toolbar.activeBg }}
-                            aria-label={brandName || t("agent.panel.brandName")}
-                        >
-                            <SmartImage src={logo} alt="" className="size-5 object-contain" fallbackIconClassName="size-3.5" />
-                        </span>
-                    </Tooltip>
-                }
                 center={
                     panelTab === "chat" ? (
                         <AgentConversationTabs
@@ -685,31 +869,47 @@ export function BuiltinAgentPanel() {
                         }
                     />
                     <div
-                        className="shrink-0 border-t px-1 pb-1 pt-2"
-                        style={{ borderColor: `${theme.node.stroke}55`, background: theme.toolbar.panel }}
+                        className="shrink-0 border-t px-2 pb-2 pt-2"
+                        style={{ borderColor: `${theme.node.stroke}40`, background: theme.canvas.background }}
                     >
-                        <AgentChatComposer
-                            prompt={prompt}
-                            attachments={attachments.map(({ id, name, url, type }) => ({ id, name, url, type }))}
-                            disabled={!ready}
-                            sending={activeBusy}
-                            placeholder={
-                                ready
-                                    ? workspaceMode === "editor"
-                                        ? t("agent.panel.placeholderWork")
-                                        : t("agent.panel.placeholderBuiltinMention")
-                                    : t("agent.connect.configureAiFirst")
-                            }
-                            theme={theme}
-                            models={composerModels}
-                            model={textModel || composerModels[0]?.model}
-                            onModelChange={changeModel}
-                            onPromptChange={(next) => setAgentState({ prompt: next })}
-                            onSubmit={() => void sendPrompt()}
-                            onStop={() => stopThread(activeThreadId)}
-                            onAddFiles={addAttachments}
-                            onRemoveAttachment={removeAttachment}
-                        />
+                        {workspaceMode === "editor" ? <AgentFileChangesBar projectId={projectId} theme={theme} /> : null}
+                        <div
+                            className="overflow-hidden rounded-2xl border"
+                            style={{ borderColor: theme.node.stroke, background: theme.toolbar.panel }}
+                        >
+                            <AgentChatComposer
+                                prompt={prompt}
+                                attachments={attachments.map(({ id, name, url, type }) => ({ id, name, url, type }))}
+                                disabled={!ready}
+                                sending={activeBusy}
+                                placeholder={
+                                    ready
+                                        ? workspaceMode === "editor"
+                                            ? t("agent.panel.placeholderWork")
+                                            : t("agent.panel.placeholderBuiltinMention")
+                                        : t("agent.connect.configureAiFirst")
+                                }
+                                theme={theme}
+                                models={composerModels}
+                                model={textModel || composerModels[0]?.model}
+                                onModelChange={changeModel}
+                                onPromptChange={(next) => setAgentState({ prompt: next })}
+                                onSubmit={() => void sendPrompt()}
+                                onStop={() => stopThread(activeThreadId)}
+                                onAddFiles={addAttachments}
+                                onRemoveAttachment={removeAttachment}
+                                left={
+                                    workspaceMode === "editor" ? (
+                                        <CreativeProductionMenu
+                                            theme={theme}
+                                            disabled={!ready || activeBusy}
+                                            onAction={(action) => void runExplicitCreativeAction(action)}
+                                            onOpenCrewSettings={() => openConfigDialog(false, "creative")}
+                                        />
+                                    ) : null
+                                }
+                            />
+                        </div>
                     </div>
                 </>
             )}

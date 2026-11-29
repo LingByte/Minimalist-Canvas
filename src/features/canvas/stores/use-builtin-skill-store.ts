@@ -20,7 +20,7 @@ type BuiltinSkillStore = {
     loading: boolean;
     loaded: boolean;
     error: string;
-    load: (force?: boolean) => Promise<void>;
+    load: (force?: boolean, projectId?: string) => Promise<void>;
     select: (name: string) => void;
     install: (input: BuiltinSkillInput) => Promise<BuiltinSkill>;
     installZip: (bytes: Uint8Array, fallbackName?: string) => Promise<BuiltinSkillInstallResult>;
@@ -33,14 +33,21 @@ export const useBuiltinSkillStore = create<BuiltinSkillStore>((set, get) => ({
     loading: false,
     loaded: false,
     error: "",
-    load: async (force = false) => {
-        if (get().loading || (get().loaded && !force)) return;
+    load: async (force = false, projectId?: string) => {
+        if (get().loading || (get().loaded && !force && !projectId)) return;
         set({ loading: true });
         const { skills, error } = await loadBuiltinSkills();
+        let merged = skills;
+        if (projectId) {
+            const { loadProjectWorkspaceSkills, mergeProjectSkills } = await import(
+                "@canvas/lib/agent/project-workspace-skills"
+            );
+            merged = mergeProjectSkills(skills, await loadProjectWorkspaceSkills(projectId));
+        }
         const selectedName = get().selectedName;
-        const nextSelected = skills.some((skill) => skill.name === selectedName) ? selectedName : "";
+        const nextSelected = merged.some((skill) => skill.name === selectedName) ? selectedName : "";
         set({
-            skills,
+            skills: merged,
             loading: false,
             loaded: true,
             error: error || "",

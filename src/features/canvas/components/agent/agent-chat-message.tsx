@@ -9,6 +9,7 @@ import { useCopyText } from "@canvas/hooks/use-copy-text";
 import { useCanvasHost } from "@canvas/integration/canvas-host-context";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { useAgentStore, type AgentCanvasReference, type AgentPendingApproval, type AgentSkillReference } from "@canvas/stores/use-agent-store";
+import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
 import { resolveAgentMessageAssetUrl, revealAgentLocalFile } from "@canvas/services/api/canvas-agent";
 import { AgentCanvasReferencePreview, canvasReferenceIcon, canvasReferenceKindLabel } from "./agent-canvas-reference-preview";
 import { agentInlineTokenClass, agentInlineTokenIconClass, agentInlineTokenMediaClass, agentReferenceMarker, parseAgentInlineTokens } from "./agent-chat-inline-tokens";
@@ -176,7 +177,10 @@ export function AgentChatMessage({ item, theme, onRejectTool, onApproveTool }: {
                     {isUser ? (
                         <AgentUserMessageContent text={item.text} references={item.canvasReferences || []} skill={item.skill} theme={theme} />
                     ) : (
-                        <Streamdown {...streamdownProps()} animated={streamdownAnimation} isAnimating={!!item.streamId}>{item.text}</Streamdown>
+                        <>
+                            <Streamdown {...streamdownProps()} animated={streamdownAnimation} isAnimating={!!item.streamId}>{item.text}</Streamdown>
+                            <WorkspacePathChips paths={extractWorkspacePaths(item.text)} theme={theme} />
+                        </>
                     )}
                 </div>
                 {item.attachments?.length ? <AgentMessageAttachments attachments={item.attachments} alignRight={isUser} /> : null}
@@ -320,6 +324,13 @@ export function AgentToolCard({ title, text, detail, theme }: { title: string; t
                     {text}
                 </div>
             ) : null}
+            <div className="pl-6">
+                <WorkspacePathChips
+                    paths={persistedPathsFromDetail(detail).length ? persistedPathsFromDetail(detail) : extractWorkspacePaths(text)}
+                    theme={theme}
+                />
+            </div>
+            <CrewSubAgentList detail={detail} theme={theme} />
         </>
     );
     if (!view) return <div className={className} style={style}>{content}</div>;
@@ -328,6 +339,72 @@ export function AgentToolCard({ title, text, detail, theme }: { title: string; t
             <summary className="list-none cursor-pointer select-none">{content}</summary>
             <div className="ml-6"><AgentDetailBlock detail={view} theme={theme} /></div>
         </details>
+    );
+}
+
+function persistedPathsFromDetail(detail?: unknown): string[] {
+    const result = objectField(detail, "result");
+    const paths = result && typeof result === "object" ? (result as { persistedPaths?: unknown }).persistedPaths : undefined;
+    if (!Array.isArray(paths)) return [];
+    return paths.map((item) => String(item || "").trim()).filter(Boolean);
+}
+
+function extractWorkspacePaths(text: string): string[] {
+    const matches = text.match(/(?:\.minimalist|chapters|works)\/[A-Za-z0-9_./\-]+/g) || [];
+    return [...new Set(matches)];
+}
+
+function WorkspacePathChips({
+    paths,
+    theme,
+}: {
+    paths: string[];
+    theme: (typeof canvasThemes)[keyof typeof canvasThemes];
+}) {
+    const openWorkspaceFile = useProjectWorkspaceModeStore((state) => state.openWorkspaceFile);
+    if (!paths.length) return null;
+    return (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+            {paths.slice(0, 8).map((path) => (
+                <button
+                    key={path}
+                    type="button"
+                    className="max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-4 transition hover:opacity-100"
+                    style={{ borderColor: `${theme.node.stroke}88`, background: theme.toolbar.activeBg, color: theme.node.text }}
+                    title={path}
+                    onClick={() => openWorkspaceFile(path)}
+                >
+                    {path}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function CrewSubAgentList({ detail, theme }: { detail?: unknown; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
+    const subAgents = objectField(detail, "subAgents");
+    if (!Array.isArray(subAgents) || !subAgents.length) return null;
+    return (
+        <ul className="mt-2 space-y-1 pl-6" aria-label="sub-agents">
+            {subAgents.map((raw) => {
+                const card = raw as { runId?: string; titleZh?: string; role?: string; status?: string; model?: string; error?: string; preview?: string };
+                const running = card.status === "running";
+                const failed = card.status === "failed";
+                return (
+                    <li key={card.runId || `${card.role}`} className="text-[11px] leading-4" style={{ color: failed ? "#dc2626" : theme.node.muted }}>
+                        <div className="flex items-center gap-1.5">
+                            {running ? <LoaderCircle className="size-3 shrink-0 animate-spin" /> : <Circle className="size-2 shrink-0" />}
+                            <span>{card.titleZh || card.role}</span>
+                            {card.model ? <span className="opacity-60">· {card.model}</span> : null}
+                            {failed && card.error ? <span className="truncate">· {card.error}</span> : null}
+                        </div>
+                        {card.preview ? (
+                            <pre className="mt-0.5 max-h-24 overflow-auto whitespace-pre-wrap pl-5 font-mono text-[10px] opacity-80">{card.preview}</pre>
+                        ) : null}
+                    </li>
+                );
+            })}
+        </ul>
     );
 }
 

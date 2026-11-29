@@ -97,17 +97,12 @@ export function AgentChatComposer({
     };
 
     return (
-        <div className="px-2.5 pb-2.5 pt-1" onWheelCapture={(event) => event.stopPropagation()}>
+        <div className="px-0 pb-0 pt-0" onWheelCapture={(event) => event.stopPropagation()}>
             <div
-                className="relative rounded-[1.25rem] border px-3.5 pb-3 pt-3 shadow-sm transition-[box-shadow,border-color,background-color,transform] duration-200 focus-within:shadow-md"
+                className="relative px-2.5 pb-2 pt-1.5 transition-[box-shadow,background-color] duration-200"
                 style={{
-                    background: theme.toolbar.panel,
-                    borderColor: dragging ? theme.node.text : sending ? `${theme.node.text}55` : theme.node.stroke,
-                    boxShadow: dragging
-                        ? `0 0 0 1px ${theme.node.text}`
-                        : sending
-                          ? `0 8px 24px -18px ${theme.node.text}`
-                          : undefined,
+                    background: dragging ? theme.toolbar.activeBg : "transparent",
+                    boxShadow: dragging ? `inset 0 0 0 1px ${theme.node.text}` : undefined,
                 }}
                 onDragEnter={onDragEnter}
                 onDragOver={onDragOver}
@@ -144,8 +139,9 @@ export function AgentChatComposer({
                     </div>
                 ) : null}
                 <AgentChatPromptInput value={prompt} disabled={disabled || sending} placeholder={placeholder} theme={theme} onChange={onPromptChange} onSubmit={() => { if (canSubmit) void onSubmit(); }} onAddFiles={onAddFiles} />
-                <div className="@container mt-1.5 flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-0.5">
+                <div className="@container mt-2 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1">
+                        {left}
                         {onAddFiles ? (
                             <>
                                 <input ref={fileInputRef} hidden type="file" accept="image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip" multiple onChange={(event) => {
@@ -153,7 +149,7 @@ export function AgentChatComposer({
                                     event.target.value = "";
                                 }} />
                                 <Tooltip title={t("agent.composer.uploadAttachment")}>
-                                    <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" disabled={disabled || sending} style={{ color: theme.node.muted }} icon={<Paperclip className="size-3.5" />} onClick={() => fileInputRef.current?.click()} aria-label={t("agent.composer.uploadAttachment")} />
+                                    <Button type="text" shape="circle" className="!h-7 !w-7 !min-w-7" disabled={disabled || sending} style={{ color: theme.node.muted }} icon={<Paperclip className="size-3.5" />} onClick={() => fileInputRef.current?.click()} aria-label={t("agent.composer.uploadAttachment")} />
                                 </Tooltip>
                             </>
                         ) : null}
@@ -166,16 +162,16 @@ export function AgentChatComposer({
                                 <AgentModelOnlyControl models={models} model={model} onModelChange={onModelChange} />
                             )
                         ) : null}
-                        {left}
                     </div>
-                    <div className="flex shrink-0 items-center">
+                    <div className="flex shrink-0 items-center gap-1">
+                        {sending ? <LoaderCircle className="size-3.5 animate-spin opacity-50" style={{ color: theme.node.muted }} /> : null}
                         {sending && onStop ? (
                             <Tooltip title={t("agent.composer.stop")} placement="top">
-                                <Button danger shape="circle" className="!h-8 !w-8 !min-w-8" icon={<Square className="size-3.5" />} onClick={() => void onStop()} aria-label={t("agent.composer.stop")} />
+                                <Button danger shape="circle" className="!h-8 !w-8 !min-w-8 shadow-none" icon={<Square className="size-3.5" />} onClick={() => void onStop()} aria-label={t("agent.composer.stop")} />
                             </Tooltip>
                         ) : (
                             <Tooltip title={t("agent.composer.send")} placement="top">
-                                <Button type="primary" shape="circle" className="!h-8 !w-8 !min-w-8" disabled={!canSubmit} icon={sending ? <LoaderCircle className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />} onClick={() => void onSubmit()} aria-label={t("agent.composer.send")} />
+                                <Button type="primary" shape="circle" className="!h-8 !w-8 !min-w-8 shadow-none" disabled={!canSubmit} icon={<ArrowUp className="size-3.5" />} onClick={() => void onSubmit()} aria-label={t("agent.composer.send")} />
                             </Tooltip>
                         )}
                     </div>
@@ -201,10 +197,10 @@ function AgentModelOnlyControl({ models, model, onModelChange }: { models: Agent
                 <Select value={model} open={modelOpen} onOpenChange={setModelOpen} onValueChange={onModelChange}>
                     <SelectTrigger
                         hideChevron
-                        className="h-8 max-w-[11rem] min-w-0 justify-start gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-medium shadow-none hover:bg-black/5 focus:ring-0 dark:bg-transparent dark:hover:bg-white/10"
+                        className="h-7 max-w-[10.5rem] min-w-0 justify-start gap-1.5 rounded-full border border-black/10 bg-black/[0.03] px-2.5 text-[11px] font-medium shadow-none hover:bg-black/5 focus:ring-0 dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/10"
                         aria-label={t("agent.composer.selectModel", { model: label })}
                     >
-                        <Cpu className="size-3.5 shrink-0 opacity-70" />
+                        <Cpu className="size-3 shrink-0 opacity-70" />
                         <span className="min-w-0 flex-1 truncate text-left">{label}</span>
                         <ChevronUp className="size-3 shrink-0 opacity-50" />
                     </SelectTrigger>
@@ -234,10 +230,10 @@ function AgentModelControls({ models, model, reasoningEffort, onModelChange, onR
                     <Select value={model} open={modelOpen} onOpenChange={setModelOpen} onValueChange={onModelChange}>
                         <SelectTrigger
                             hideChevron
-                            className="h-8 max-w-[11rem] min-w-0 justify-start gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs font-medium shadow-none hover:bg-black/5 focus:ring-0 dark:bg-transparent dark:hover:bg-white/10"
+                            className="h-7 max-w-[10.5rem] min-w-0 justify-start gap-1.5 rounded-full border border-black/10 bg-black/[0.03] px-2.5 text-[11px] font-medium shadow-none hover:bg-black/5 focus:ring-0 dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/10"
                             aria-label={t("agent.composer.selectModel", { model: current.displayName || current.model })}
                         >
-                            <Cpu className="size-3.5 shrink-0 opacity-70" />
+                            <Cpu className="size-3 shrink-0 opacity-70" />
                             <span className="min-w-0 flex-1 truncate text-left">{current.displayName || current.model}</span>
                             <ChevronUp className="size-3 shrink-0 opacity-50" />
                         </SelectTrigger>

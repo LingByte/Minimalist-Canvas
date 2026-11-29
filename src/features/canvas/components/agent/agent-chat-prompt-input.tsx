@@ -274,7 +274,7 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
             <div className="relative">
                 {showPlaceholder ? (
                     <div
-                        className="pointer-events-none absolute inset-x-0 top-0 line-clamp-2 select-none px-1 py-1.5 text-[15px] leading-6"
+                        className="pointer-events-none absolute inset-x-0 top-0 line-clamp-2 select-none px-1 py-1 text-[14px] leading-6"
                         style={{ color: theme.node.placeholder }}
                     >
                         {placeholder}
@@ -288,7 +288,7 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
                     aria-multiline="true"
                     aria-placeholder={placeholder}
                     aria-label={placeholder}
-                    className="thin-scrollbar max-h-40 min-h-[3.5rem] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1 py-1.5 text-[15px] leading-6 outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                    className="thin-scrollbar max-h-36 min-h-[2.75rem] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1 py-1 text-[14px] leading-6 outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                     style={{ color: theme.node.text, caretColor: theme.node.text, cursor: disabled ? "default" : "text" }}
                     onInput={() => {
                         if (!composingRef.current) syncFromEditor();
