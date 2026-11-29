@@ -17,7 +17,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read Bun version
         id: bun
@@ -81,7 +81,7 @@ jobs:
       release_id: ${{ steps.release.outputs.id }}
       version: ${{ steps.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read version and guard tag
         id: meta
@@ -136,7 +136,7 @@ jobs:
             find_dir: nsis
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Require updater signing key
         shell: bash
