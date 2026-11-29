@@ -17,6 +17,12 @@
           "cmd": ".*",
           "args": true,
           "sidecar": false
+        },
+        {
+          "name": "git",
+          "cmd": "git",
+          "args": true,
+          "sidecar": false
         }
       ]
     },

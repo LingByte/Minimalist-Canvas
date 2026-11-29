@@ -566,6 +566,63 @@ export async function openCanvasWorkspaceFolder(projectId: string): Promise<void
     await openPath(dir);
 }
 
+async function writeTextIfMissing(path: string, data: string) {
+    if (await pathExists(path)) return;
+    await writeText(path, data);
+}
+
+async function initGitRepo(dir: string) {
+    try {
+        if (await pathExists(await joinPath(dir, ".git"))) return;
+        const { Command } = await import("@tauri-apps/plugin-shell");
+        const result = await Command.create("git", ["init", "-b", "main"], { cwd: dir }).execute();
+        if (result.code !== 0) {
+            console.warn("[project] git init failed", result.stderr || result.stdout);
+        }
+    } catch (error) {
+        console.warn("[project] git init unavailable", error);
+    }
+}
+
+async function scaffoldMinimalistProjectAt(dir: string, title: string) {
+    const { MINIMALIST_DIR, createProjectReadme, minimalistScaffoldFiles } = await import("@canvas/lib/project-scaffold");
+    await initGitRepo(dir);
+    await writeTextIfMissing(await joinPath(dir, "README.md"), createProjectReadme(title || "Project"));
+
+    const metaRoot = await joinPath(dir, MINIMALIST_DIR);
+    await ensureDir(metaRoot);
+    await ensureDir(await joinPath(metaRoot, "characters"));
+    await ensureDir(await joinPath(metaRoot, "skills", "humanizer-chinese"));
+    await ensureDir(await joinPath(metaRoot, "skills", "aigc-check"));
+
+    const files = minimalistScaffoldFiles(title || "Project");
+    for (const [rel, content] of Object.entries(files)) {
+        const parts = rel.split("/");
+        const filePath = await joinPath(metaRoot, ...parts);
+        if (parts.length > 1) {
+            await ensureDir(await joinPath(metaRoot, ...parts.slice(0, -1)));
+        }
+        await writeTextIfMissing(filePath, content);
+    }
+}
+
+/**
+ * Desktop project bootstrap (CinyuVerse-style):
+ * `.git` + `README.md` + `.minimalist/` (constraints, characters, project skills).
+ * Idempotent — existing files are never overwritten.
+ */
+export async function ensureMinimalistProjectWorkspace(projectId: string, title: string): Promise<void> {
+    if (!isTauri()) return;
+    const key = workspaceSegment(projectId);
+    await enqueue(`workspace:${key}`, async () => {
+        if (removedWorkspaces.has(key)) return;
+        const dir = await workspacePath(projectId);
+        await ensureDir(dir);
+        if (removedWorkspaces.has(key)) return;
+        await scaffoldMinimalistProjectAt(dir, title);
+    });
+}
+
 /** Mirror the live canvas snapshot into the workspace dir so the folder has real content and agents can read it as cwd context. */
 export async function writeCanvasWorkspace(projectId: string, title: string, snapshot: unknown): Promise<void> {
     if (!isTauri()) return;
@@ -576,10 +633,8 @@ export async function writeCanvasWorkspace(projectId: string, title: string, sna
         await ensureDir(dir);
         if (removedWorkspaces.has(key)) return;
         await writeText(await joinPath(dir, "canvas.json"), JSON.stringify(snapshot, null, 2));
-        const readmePath = await joinPath(dir, "README.md");
-        if (!(await pathExists(readmePath))) {
-            await writeText(readmePath, `# ${title || "Canvas"}\n\n画布工作区。canvas.json 是当前画布快照(节点/连线/视口),media/ 里是画布引用的图片/视频/音频备份,可作为 Agent 工作目录使用。\n`);
-        }
+        // Prefer full project scaffold (README + .minimalist + git) when still empty.
+        await scaffoldMinimalistProjectAt(dir, title);
     });
 }
 
