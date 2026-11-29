@@ -1,5 +1,5 @@
 import { Dropdown, type MenuProps } from "antd";
-import type { MenuInfo } from "rc-menu/lib/interface";
+import type { MenuInfo } from "@rc-component/menu/lib/interface";
 
 import { Bone, Camera, Clapperboard, Compass, Layers, LoaderCircle, MousePointer2, Palette, Rotate3D, RotateCcw, Save, Scaling, Video } from "lucide-react";
 import { useState, type ReactNode } from "react";
