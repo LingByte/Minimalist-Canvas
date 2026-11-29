@@ -1,5 +1,7 @@
 # Proposal
 
+> **Superseded by `creative-harness-parity`.** Ledger + novel pipeline goals are folded into the full Creative Harness program. Prefer implementing / archiving that change.
+
 ## Why
 
 Long-form novel writing cannot rely on chat memory alone: characters, volume outlines, and world state drift across chapters. Competitors like InkOS and AI-Novel-Writing-Assistant treat disk files as the source of truth and run skill/agent pipelines around them. Minimalist Canvas already scaffolds `.minimalist` truth files and a `novel-continuity` Skill; we now need a productized pipeline so Editor-mode Agent can plan → write → review → settle state against those files.
