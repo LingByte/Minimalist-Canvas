@@ -52,7 +52,7 @@ impl TomatoLibraryConfig {
         if !self.library_path.trim().is_empty() {
             return Ok(PathBuf::from(self.library_path.trim()));
         }
-        Ok(default_library_path()?)
+        default_library_path()
     }
 
     pub fn ensure_library_dir(&self) -> Result<PathBuf> {
@@ -92,8 +92,7 @@ impl TomatoLibraryConfigManager {
         // Prefer the Tauri app data root; keep reading the legacy path if present.
         let preferred = {
             let base = dirs::data_local_dir().context("无法确定本机数据目录")?;
-            base.join("com.lingbyte.minimalist-canvas")
-                .join("tomato-library.json")
+            base.join("com.lingbyte.minimalist-canvas").join("tomato-library.json")
         };
         if preferred.exists() {
             return Ok(preferred);
@@ -113,22 +112,19 @@ impl TomatoLibraryConfigManager {
         if !path.exists() {
             return Ok(TomatoLibraryConfig::default());
         }
-        let data = std::fs::read_to_string(&path)
-            .with_context(|| format!("Failed to read {}", path.display()))?;
-        let cfg: TomatoLibraryConfig = serde_json::from_str(&data)
-            .with_context(|| format!("Failed to parse {}", path.display()))?;
+        let data = std::fs::read_to_string(&path).with_context(|| format!("Failed to read {}", path.display()))?;
+        let cfg: TomatoLibraryConfig =
+            serde_json::from_str(&data).with_context(|| format!("Failed to parse {}", path.display()))?;
         Ok(cfg)
     }
 
     pub fn save(cfg: &TomatoLibraryConfig) -> Result<()> {
         let path = Self::config_path()?;
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create {}", parent.display()))?;
+            std::fs::create_dir_all(parent).with_context(|| format!("Failed to create {}", parent.display()))?;
         }
         let data = serde_json::to_string_pretty(cfg)?;
-        std::fs::write(&path, data)
-            .with_context(|| format!("Failed to write {}", path.display()))?;
+        std::fs::write(&path, data).with_context(|| format!("Failed to write {}", path.display()))?;
         Ok(())
     }
 }

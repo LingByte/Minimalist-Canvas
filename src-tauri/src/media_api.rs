@@ -140,10 +140,7 @@ struct ModelsQuery {
     capability: Option<String>,
 }
 
-async fn models_get(
-    State(bridge): State<Arc<MediaApiBridge>>,
-    Query(query): Query<ModelsQuery>,
-) -> impl IntoResponse {
+async fn models_get(State(bridge): State<Arc<MediaApiBridge>>, Query(query): Query<ModelsQuery>) -> impl IntoResponse {
     bridge_json(
         &bridge,
         "models",
@@ -152,24 +149,15 @@ async fn models_get(
     .await
 }
 
-async fn images_generations(
-    State(bridge): State<Arc<MediaApiBridge>>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
+async fn images_generations(State(bridge): State<Arc<MediaApiBridge>>, Json(body): Json<Value>) -> impl IntoResponse {
     bridge_json(&bridge, "images.generations", body).await
 }
 
-async fn images_edits(
-    State(bridge): State<Arc<MediaApiBridge>>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
+async fn images_edits(State(bridge): State<Arc<MediaApiBridge>>, Json(body): Json<Value>) -> impl IntoResponse {
     bridge_json(&bridge, "images.edits", body).await
 }
 
-async fn videos_create(
-    State(bridge): State<Arc<MediaApiBridge>>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
+async fn videos_create(State(bridge): State<Arc<MediaApiBridge>>, Json(body): Json<Value>) -> impl IntoResponse {
     bridge_json(&bridge, "videos.create", body).await
 }
 

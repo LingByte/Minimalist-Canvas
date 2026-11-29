@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    book_dir::{BOOK_MANIFEST, cover_in_book_dir, is_book_dir},
+    book_dir::{cover_in_book_dir, is_book_dir, BOOK_MANIFEST},
     epub::extract_epub_cover,
 };
 
@@ -31,8 +31,8 @@ pub fn list_local_books(library_root: &Path) -> Result<Vec<LocalBook>> {
         return Ok(Vec::new());
     }
     let mut books = Vec::new();
-    let entries = std::fs::read_dir(library_root)
-        .with_context(|| format!("Failed to read {}", library_root.display()))?;
+    let entries =
+        std::fs::read_dir(library_root).with_context(|| format!("Failed to read {}", library_root.display()))?;
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
@@ -178,8 +178,7 @@ pub fn find_existing_cover(book_path: &Path) -> Option<PathBuf> {
 pub fn write_cover_bytes(book_path: &Path, bytes: &[u8], content_type: &str) -> Result<PathBuf> {
     let ext = mime_to_ext(content_type);
     let path = companion_cover_path(book_path, ext);
-    std::fs::write(&path, bytes)
-        .with_context(|| format!("Failed to write cover {}", path.display()))?;
+    std::fs::write(&path, bytes).with_context(|| format!("Failed to write cover {}", path.display()))?;
     Ok(path)
 }
 

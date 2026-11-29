@@ -16,8 +16,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             #[cfg(desktop)]
-            app.handle()
-                .plugin(tauri_plugin_updater::Builder::new().build())?;
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let bridge = mcp::spawn_mcp_server(app.handle());
             app.manage(bridge);
             let media = media_api::spawn_media_api(app.handle());

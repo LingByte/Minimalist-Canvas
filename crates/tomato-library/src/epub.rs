@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, io::Read, path::Path};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,13 +63,10 @@ pub fn open_epub_with_texts(path: &Path) -> Result<(EpubBook, Vec<(String, Strin
 
 /// Extract cover image bytes from an EPUB when present.
 pub fn extract_epub_cover(path: &Path) -> Result<(Vec<u8>, String)> {
-    let file =
-        std::fs::File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .with_context(|| format!("Invalid EPUB zip: {}", path.display()))?;
+    let file = std::fs::File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).with_context(|| format!("Invalid EPUB zip: {}", path.display()))?;
     let container = read_zip_entry(&mut archive, "META-INF/container.xml")?;
-    let opf_path = extract_attr(&container, "rootfile", "full-path")
-        .ok_or_else(|| anyhow!("EPUB missing rootfile"))?;
+    let opf_path = extract_attr(&container, "rootfile", "full-path").ok_or_else(|| anyhow!("EPUB missing rootfile"))?;
     let opf = read_zip_entry(&mut archive, &opf_path)?;
     let opf_dir = Path::new(&opf_path)
         .parent()
@@ -85,10 +82,9 @@ pub fn extract_epub_cover(path: &Path) -> Result<(Vec<u8>, String)> {
 
 impl EpubInner {
     fn open(path: &Path) -> Result<Self> {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("Failed to open {}", path.display()))?;
-        let mut archive = zip::ZipArchive::new(file)
-            .with_context(|| format!("Invalid EPUB zip: {}", path.display()))?;
+        let file = std::fs::File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
+        let mut archive =
+            zip::ZipArchive::new(file).with_context(|| format!("Invalid EPUB zip: {}", path.display()))?;
 
         let container = read_zip_entry(&mut archive, "META-INF/container.xml")?;
         let opf_path = extract_attr(&container, "rootfile", "full-path")
@@ -198,9 +194,7 @@ fn parse_manifest(opf: &str) -> HashMap<String, ManifestItem> {
         if let (Some(id), Some(href)) = (attr_value(open, "id"), attr_value(open, "href")) {
             let media_type = attr_value(open, "media-type").unwrap_or_default();
             let properties = attr_value(open, "properties").unwrap_or_default();
-            let is_nav = properties
-                .split_whitespace()
-                .any(|p| p.eq_ignore_ascii_case("nav"));
+            let is_nav = properties.split_whitespace().any(|p| p.eq_ignore_ascii_case("nav"));
             map.insert(
                 id,
                 ManifestItem {
@@ -358,12 +352,7 @@ fn is_non_content_chapter(title: &str, body: &str) -> bool {
         // Pure TOC pages: many "第N章" links and little prose.
         return true;
     }
-    if short
-        && (t.contains("cover")
-            || t.contains("封面")
-            || body.trim().is_empty()
-            || body.trim() == title.trim())
-    {
+    if short && (t.contains("cover") || t.contains("封面") || body.trim().is_empty() || body.trim() == title.trim()) {
         return true;
     }
     false
@@ -486,9 +475,7 @@ fn decode_entities(text: &str) -> String {
 
 fn normalize_href_key(href: &str) -> String {
     let base = href.split(['#', '?']).next().unwrap_or(href);
-    base.replace('\\', "/")
-        .trim_start_matches("./")
-        .to_ascii_lowercase()
+    base.replace('\\', "/").trim_start_matches("./").to_ascii_lowercase()
 }
 
 fn join_epub_path(base: &Path, href: &str) -> String {

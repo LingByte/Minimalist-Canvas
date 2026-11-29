@@ -5,11 +5,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tomato_library::{
-    DownloadProgressEvent, DownloadRequest, DownloadResult, DownloaderStatus, EpubChapter,
-    EpubChapterMeta, LocalBook, TomatoClient, TomatoLibraryConfig, TomatoLibraryConfigManager,
-    cover_url_from_raw, default_library_path, delete_book, download_book_to_library_with_progress,
-    ensure_book_dir, is_book_dir, list_local_books, open_book, read_chapter, read_local_text,
-    runtime,
+    cover_url_from_raw, default_library_path, delete_book, download_book_to_library_with_progress, ensure_book_dir,
+    is_book_dir, list_local_books, open_book, read_chapter, read_local_text, runtime, DownloadProgressEvent,
+    DownloadRequest, DownloadResult, DownloaderStatus, EpubChapter, EpubChapterMeta, LocalBook, TomatoClient,
+    TomatoLibraryConfig, TomatoLibraryConfigManager,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,16 +185,8 @@ fn absolute_local_url(path_or_url: &str) -> Option<String> {
 }
 
 fn bytes_to_data_url(bytes: &[u8], content_type: &str) -> String {
-    let mime = content_type
-        .split(';')
-        .next()
-        .unwrap_or("image/jpeg")
-        .trim();
-    let mime = if mime.starts_with("image/") {
-        mime
-    } else {
-        "image/jpeg"
-    };
+    let mime = content_type.split(';').next().unwrap_or("image/jpeg").trim();
+    let mime = if mime.starts_with("image/") { mime } else { "image/jpeg" };
     format!("data:{mime};base64,{}", data_encoding_base64(bytes))
 }
 
@@ -278,9 +269,7 @@ pub async fn library_preview(book_id: String) -> Result<LibraryPreviewView, Stri
         None
     } else {
         match client.fetch_authenticated_bytes(&preview.cover_url).await {
-            Ok((bytes, content_type)) if !bytes.is_empty() => {
-                Some(bytes_to_data_url(&bytes, &content_type))
-            }
+            Ok((bytes, content_type)) if !bytes.is_empty() => Some(bytes_to_data_url(&bytes, &content_type)),
             _ => None,
         }
     };
@@ -335,9 +324,7 @@ pub async fn library_cover_data_url(args: LibraryCoverArgs) -> Result<Option<Str
         None
     } else {
         match client.fetch_authenticated_bytes(&cover).await {
-            Ok((bytes, content_type)) if !bytes.is_empty() => {
-                Some(bytes_to_data_url(&bytes, &content_type))
-            }
+            Ok((bytes, content_type)) if !bytes.is_empty() => Some(bytes_to_data_url(&bytes, &content_type)),
             _ => None,
         }
     };
@@ -504,11 +491,7 @@ pub async fn library_read_chapter(path: String, index: u32) -> Result<EpubChapte
         }
         let title = file_stem_title(&path);
         let text = read_local_text(&path, 800_000).map_err(|e| e.to_string())?;
-        return Ok(EpubChapter {
-            index: 0,
-            title,
-            text,
-        });
+        return Ok(EpubChapter { index: 0, title, text });
     }
 
     Err("请先打开书籍后再读取章节".into())
@@ -526,7 +509,7 @@ pub async fn library_reveal_local(path: String) -> Result<(), String> {
             .args(["-R", &path.to_string_lossy()])
             .spawn()
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "windows")]
     {
@@ -534,7 +517,7 @@ pub async fn library_reveal_local(path: String) -> Result<(), String> {
             .args(["/select,", &path.to_string_lossy()])
             .spawn()
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -560,7 +543,7 @@ pub async fn library_open_local(path: String) -> Result<(), String> {
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "windows")]
     {
@@ -568,7 +551,7 @@ pub async fn library_open_local(path: String) -> Result<(), String> {
             .args(["/C", "start", "", &path.to_string_lossy()])
             .spawn()
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

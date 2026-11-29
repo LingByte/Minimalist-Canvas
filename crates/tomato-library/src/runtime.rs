@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 use tracing::{info, warn};
@@ -94,9 +94,7 @@ pub fn runtime() -> Arc<TomatoDownloaderRuntime> {
 impl TomatoDownloaderRuntime {
     pub fn status(&self) -> DownloaderStatus {
         let installed = resolve_binary_path().ok().filter(|path| path.is_file());
-        let version = read_manifest()
-            .ok()
-            .map(|manifest| manifest.version);
+        let version = read_manifest().ok().map(|manifest| manifest.version);
         let mut guard = self.inner.lock().expect("tomato runtime lock");
         refresh_child_locked(&mut guard);
 
@@ -132,12 +130,7 @@ impl TomatoDownloaderRuntime {
             )
         {
             guard.phase = DownloaderPhase::Ready;
-        } else if installed.is_none()
-            && !matches!(
-                guard.phase,
-                DownloaderPhase::Installing | DownloaderPhase::Error
-            )
-        {
+        } else if installed.is_none() && !matches!(guard.phase, DownloaderPhase::Installing | DownloaderPhase::Error) {
             guard.phase = DownloaderPhase::Missing;
         }
 
@@ -205,8 +198,7 @@ impl TomatoDownloaderRuntime {
 
         let asset = platform_asset_name(&version)?;
         let install_dir = install_dir()?;
-        fs::create_dir_all(&install_dir)
-            .with_context(|| format!("创建安装目录失败: {}", install_dir.display()))?;
+        fs::create_dir_all(&install_dir).with_context(|| format!("创建安装目录失败: {}", install_dir.display()))?;
 
         let staged = install_dir.join(format!("{asset}.partial"));
         let final_path = install_dir.join(canonical_binary_name(&asset));
@@ -219,10 +211,7 @@ impl TomatoDownloaderRuntime {
         let mut last_error = None;
         let mut downloaded = false;
         for (index, url) in urls.iter().enumerate() {
-            self.set_progress(
-                0.2 + index as f64 * 0.05,
-                format!("正在下载 {asset}…"),
-            );
+            self.set_progress(0.2 + index as f64 * 0.05, format!("正在下载 {asset}…"));
             match download_file(url, &staged).await {
                 Ok(()) => {
                     downloaded = true;
@@ -241,8 +230,7 @@ impl TomatoDownloaderRuntime {
         if final_path.exists() {
             fs::remove_file(&final_path).ok();
         }
-        fs::rename(&staged, &final_path)
-            .with_context(|| format!("写入二进制失败: {}", final_path.display()))?;
+        fs::rename(&staged, &final_path).with_context(|| format!("写入二进制失败: {}", final_path.display()))?;
 
         #[cfg(unix)]
         {
@@ -259,10 +247,7 @@ impl TomatoDownloaderRuntime {
             binary_name: canonical_binary_name(&asset),
             installed_at: chrono_like_now(),
         };
-        fs::write(
-            manifest_path()?,
-            serde_json::to_string_pretty(&manifest)?,
-        )?;
+        fs::write(manifest_path()?, serde_json::to_string_pretty(&manifest)?)?;
 
         self.set_progress(1.0, "安装完成");
         Ok(())
@@ -404,8 +389,7 @@ impl TomatoDownloaderRuntime {
                             "start: tracked child exited but port is live; adopting"
                         );
                         guard.phase = DownloaderPhase::Running;
-                        guard.message =
-                            Some(format!("本机服务已在运行（{LOCAL_API_BASE}）"));
+                        guard.message = Some(format!("本机服务已在运行（{LOCAL_API_BASE}）"));
                         persist_local_api_base();
                         return Ok(self.status_unlocked(&guard));
                     }
@@ -427,16 +411,14 @@ impl TomatoDownloaderRuntime {
                     );
                 }
                 if attempt == 20 || attempt == 60 {
-                    let waited_s = (attempt + 1) / 2;
+                    let waited_s = attempt.div_ceil(2);
                     info!(
                         target: "tomato_downloader",
                         pid = child_pid,
                         waited_s,
                         "start: still waiting (network prewarm)"
                     );
-                    guard.message = Some(format!(
-                        "正在启动（网络预热中，已等待 ~{waited_s}s）…"
-                    ));
+                    guard.message = Some(format!("正在启动（网络预热中，已等待 ~{waited_s}s）…"));
                 }
             }
             sleep(Duration::from_millis(500)).await;
@@ -469,10 +451,7 @@ impl TomatoDownloaderRuntime {
                     "start: timed out waiting for port; leaving process running"
                 );
                 guard.phase = DownloaderPhase::Starting;
-                guard.message = Some(
-                    "启动较慢（网络预热）。进程仍在运行，请稍后点刷新。"
-                        .to_string(),
-                );
+                guard.message = Some("启动较慢（网络预热）。进程仍在运行，请稍后点刷新。".to_string());
                 return Ok(self.status_unlocked(&guard));
             }
         }
@@ -546,10 +525,7 @@ impl TomatoDownloaderRuntime {
         if port_busy_after {
             warn!(target: "tomato_downloader", "stop: port 18423 still occupied");
             guard.phase = DownloaderPhase::Error;
-            guard.message = Some(
-                "未能释放 18423 端口。请手动结束 TomatoNovelDownloader 进程后重试。"
-                    .to_string(),
-            );
+            guard.message = Some("未能释放 18423 端口。请手动结束 TomatoNovelDownloader 进程后重试。".to_string());
         } else if resolve_binary_path().ok().is_some_and(|path| path.is_file()) {
             info!(target: "tomato_downloader", "stop completed; service ready to start again");
             guard.phase = DownloaderPhase::Ready;
@@ -792,11 +768,7 @@ async fn fetch_latest_tag() -> Result<String> {
     }
 
     let latest = format!("https://github.com/{GITHUB_REPO}/releases/latest");
-    let response = client
-        .get(latest)
-        .send()
-        .await
-        .context("无法访问 GitHub Releases")?;
+    let response = client.get(latest).send().await.context("无法访问 GitHub Releases")?;
     let final_url = response.url().clone();
     if let Some(tag) = final_url
         .path_segments()
@@ -825,8 +797,7 @@ async fn download_file(url: &str, destination: &Path) -> Result<()> {
     if bytes.len() < 1_000_000 {
         bail!("下载内容过小，可能不是有效二进制（{} bytes）", bytes.len());
     }
-    let mut file = fs::File::create(destination)
-        .with_context(|| format!("无法写入 {}", destination.display()))?;
+    let mut file = fs::File::create(destination).with_context(|| format!("无法写入 {}", destination.display()))?;
     file.write_all(&bytes)?;
     Ok(())
 }
@@ -839,14 +810,14 @@ async fn probe_local_server() -> bool {
 }
 
 fn probe_local_server_blocking() -> bool {
-    use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+    use std::net::{TcpStream, ToSocketAddrs};
     let Ok(mut addrs) = "127.0.0.1:18423".to_socket_addrs() else {
         return false;
     };
     let Some(addr) = addrs.next() else {
         return false;
     };
-    TcpStream::connect_timeout(&SocketAddr::from(addr), Duration::from_millis(200)).is_ok()
+    TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
 fn chrono_like_now() -> String {

@@ -13,11 +13,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    epub::{EpubBook, EpubChapter, EpubChapterMeta, extract_epub_cover, open_epub_with_texts},
+    epub::{extract_epub_cover, open_epub_with_texts, EpubBook, EpubChapter, EpubChapterMeta},
     local::{sanitize_filename, unique_dir_path},
 };
 
@@ -76,8 +76,7 @@ pub fn read_chapter(path: &Path, index: u32) -> Result<EpubChapter> {
         .find(|c| c.index == index)
         .ok_or_else(|| anyhow!("chapter index out of range: {index}"))?;
     let file_path = book_dir.join(&chapter.file);
-    let text = fs::read_to_string(&file_path)
-        .with_context(|| format!("Failed to read {}", file_path.display()))?;
+    let text = fs::read_to_string(&file_path).with_context(|| format!("Failed to read {}", file_path.display()))?;
     Ok(EpubChapter {
         index: chapter.index,
         title: chapter.title.clone(),
@@ -102,8 +101,7 @@ pub fn import_epub_as_book_dir(epub_path: &Path, library_root: &Path) -> Result<
         let index = i as u32;
         let file = format!("{CHAPTERS_DIR}/{index:04}.txt");
         let text = strip_repeated_title(&title, &raw_text);
-        fs::write(book_dir.join(&file), text)
-            .with_context(|| format!("Failed to write chapter {file}"))?;
+        fs::write(book_dir.join(&file), text).with_context(|| format!("Failed to write chapter {file}"))?;
         chapters.push(BookManifestChapter { index, title, file });
     }
 
@@ -206,8 +204,7 @@ fn remove_epub_and_companions(epub_path: &Path) -> Result<()> {
         }
     }
     if epub_path.exists() {
-        fs::remove_file(epub_path)
-            .with_context(|| format!("Failed to remove {}", epub_path.display()))?;
+        fs::remove_file(epub_path).with_context(|| format!("Failed to remove {}", epub_path.display()))?;
     }
     Ok(())
 }
@@ -226,8 +223,7 @@ pub fn strip_repeated_title(title: &str, text: &str) -> String {
             let first_norm = normalize_for_compare(para);
             if first_norm == title_norm
                 || (title_norm.starts_with(&first_norm) && first_norm.chars().count() >= 4)
-                || (first_norm.starts_with(&title_norm)
-                    && first_norm.chars().count() <= title_norm.chars().count() + 4)
+                || (first_norm.starts_with(&title_norm) && first_norm.chars().count() <= title_norm.chars().count() + 4)
             {
                 continue;
             }

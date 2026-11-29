@@ -50,7 +50,14 @@ pub fn mcp_tool_result(
         .remove(&request_id);
     match sender {
         Some(tx) => {
-            let value = if ok { Ok(payload) } else { Err(payload.as_str().map(str::to_string).unwrap_or_else(|| payload.to_string())) };
+            let value = if ok {
+                Ok(payload)
+            } else {
+                Err(payload
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| payload.to_string()))
+            };
             let _ = tx.send(value);
             Ok(())
         }
@@ -62,9 +69,7 @@ fn codex_home_dir() -> Option<std::path::PathBuf> {
     if let Ok(dir) = std::env::var("CODEX_HOME") {
         return Some(std::path::PathBuf::from(dir));
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()?;
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()?;
     Some(std::path::Path::new(&home).join(".codex"))
 }
 
@@ -95,7 +100,10 @@ fn codex_candidates() -> Vec<(String, Vec<String>)> {
     if let Ok(home) = std::env::var("USERPROFILE") {
         let wrapper = std::path::Path::new(&home).join("bin").join("codex.cmd");
         if wrapper.exists() {
-            candidates.push(("cmd".to_string(), vec!["/c".to_string(), wrapper.to_string_lossy().into_owned()]));
+            candidates.push((
+                "cmd".to_string(),
+                vec!["/c".to_string(), wrapper.to_string_lossy().into_owned()],
+            ));
         }
     }
     // macOS / Linux: installer and package-manager locations GuIs often miss via PATH.
@@ -123,7 +131,11 @@ fn run_codex(args: &[&str]) -> Result<String, String> {
     let mut spawned = false;
     let mut last_error = String::new();
     for (program, prefix) in codex_candidates() {
-        let argv: Vec<String> = prefix.iter().cloned().chain(args.iter().map(|s| s.to_string())).collect();
+        let argv: Vec<String> = prefix
+            .iter()
+            .cloned()
+            .chain(args.iter().map(|s| s.to_string()))
+            .collect();
         match std::process::Command::new(&program).args(&argv).output() {
             Ok(output) if output.status.success() => {
                 let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -161,7 +173,9 @@ pub fn mcp_registered(state: tauri::State<'_, Arc<McpBridge>>) -> bool {
     let Some(config_path) = codex_home_dir().map(|dir| dir.join("config.toml")) else {
         return false;
     };
-    let Ok(config) = std::fs::read_to_string(config_path) else { return false };
+    let Ok(config) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
     config.contains("infinite-canvas") && config.contains(&endpoint)
 }
 
@@ -179,6 +193,26 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::shell_quote;
+
+    #[test]
+    fn shell_quote_wraps_plain_paths() {
+        assert_eq!(shell_quote("/Users/demo/Canvas"), "'/Users/demo/Canvas'");
+    }
+
+    #[test]
+    fn shell_quote_escapes_single_quotes() {
+        assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
+    }
+
+    #[test]
+    fn shell_quote_handles_empty() {
+        assert_eq!(shell_quote(""), "''");
+    }
+}
+
 /// Open a system terminal in `cwd` (optional) and start an interactive `codex` session.
 #[tauri::command]
 pub fn open_codex_terminal(cwd: Option<String>) -> Result<(), String> {
@@ -190,9 +224,8 @@ pub fn open_codex_terminal(cwd: Option<String>) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
-        let script = format!(
-            "tell application \"Terminal\"\nactivate\ndo script \"cd {quoted} && exec codex\"\nend tell"
-        );
+        let script =
+            format!("tell application \"Terminal\"\nactivate\ndo script \"cd {quoted} && exec codex\"\nend tell");
         std::process::Command::new("osascript")
             .args(["-e", &script])
             .spawn()
@@ -203,7 +236,7 @@ pub fn open_codex_terminal(cwd: Option<String>) -> Result<(), String> {
                     error.to_string()
                 }
             })?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "windows")]
@@ -219,12 +252,20 @@ pub fn open_codex_terminal(cwd: Option<String>) -> Result<(), String> {
             ])
             .spawn()
             .map_err(|error| error.to_string())?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        for program in ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "xterm"] {
+        for program in [
+            "x-terminal-emulator",
+            "gnome-terminal",
+            "konsole",
+            "xfce4-terminal",
+            "alacritty",
+            "kitty",
+            "xterm",
+        ] {
             let result = match program {
                 "gnome-terminal" => std::process::Command::new(program)
                     .args(["--working-directory", &workdir, "--", "bash", "-lc", "codex"])
@@ -275,7 +316,13 @@ async fn mcp_post(State(bridge): State<Arc<McpBridge>>, Json(body): Json<Value>)
         single => vec![single],
     };
     // Notifications carry no id and expect no response body.
-    let is_notification_only = messages.iter().all(|m| m.get("id").is_none() || m.get("method").and_then(Value::as_str).map(|s| s.starts_with("notifications/")).unwrap_or(false));
+    let is_notification_only = messages.iter().all(|m| {
+        m.get("id").is_none()
+            || m.get("method")
+                .and_then(Value::as_str)
+                .map(|s| s.starts_with("notifications/"))
+                .unwrap_or(false)
+    });
     if is_notification_only {
         return (StatusCode::ACCEPTED, Json(Value::Null)).into_response();
     }
@@ -285,7 +332,11 @@ async fn mcp_post(State(bridge): State<Arc<McpBridge>>, Json(body): Json<Value>)
             responses.push(response);
         }
     }
-    let result = if is_batch { Value::Array(responses) } else { responses.into_iter().next().unwrap_or(Value::Null) };
+    let result = if is_batch {
+        Value::Array(responses)
+    } else {
+        responses.into_iter().next().unwrap_or(Value::Null)
+    };
     (StatusCode::OK, Json(result)).into_response()
 }
 
@@ -312,15 +363,29 @@ async fn handle_message(bridge: &Arc<McpBridge>, message: &Value) -> Option<Valu
 }
 
 async fn handle_tool_call(bridge: &Arc<McpBridge>, message: &Value) -> Result<Value, Value> {
-    let name = message.pointer("/params/name").and_then(Value::as_str).unwrap_or("").to_string();
-    let arguments = message.pointer("/params/arguments").cloned().unwrap_or_else(|| json!({}));
+    let name = message
+        .pointer("/params/name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let arguments = message
+        .pointer("/params/arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     if name.is_empty() {
         return Err(json!({ "code": -32602, "message": "missing tool name" }));
     }
     let request_id = bridge.next_request_id.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
-    bridge.pending.lock().map_err(|_| internal_error())?.insert(request_id, tx);
-    let emitted = bridge.app.emit("mcp:tool-call", json!({ "requestId": request_id, "name": name, "arguments": arguments }));
+    bridge
+        .pending
+        .lock()
+        .map_err(|_| internal_error())?
+        .insert(request_id, tx);
+    let emitted = bridge.app.emit(
+        "mcp:tool-call",
+        json!({ "requestId": request_id, "name": name, "arguments": arguments }),
+    );
     if emitted.is_err() {
         bridge.pending.lock().ok().map(|mut map| map.remove(&request_id));
         return Err(internal_error());
@@ -341,7 +406,10 @@ fn internal_error() -> Value {
 }
 
 fn obj(props: &[(&str, &str)]) -> Value {
-    let properties = props.iter().map(|(k, v)| (k.to_string(), json!({ "type": v }))).collect::<serde_json::Map<_, _>>();
+    let properties = props
+        .iter()
+        .map(|(k, v)| (k.to_string(), json!({ "type": v })))
+        .collect::<serde_json::Map<_, _>>();
     json!({ "type": "object", "properties": Value::Object(properties) })
 }
 

@@ -1,9 +1,9 @@
 //! HTTP client for the Tomato download platform.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use reqwest::{
+    header::{HeaderMap, HeaderValue, CONTENT_TYPE},
     Client,
-    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -164,8 +164,7 @@ impl TomatoClient {
         if !self.password.is_empty() {
             headers.insert(
                 "x-tomato-password",
-                HeaderValue::from_str(&self.password)
-                    .context("Invalid tomato password for HTTP header")?,
+                HeaderValue::from_str(&self.password).context("Invalid tomato password for HTTP header")?,
             );
         }
         Ok(headers)
@@ -211,17 +210,11 @@ impl TomatoClient {
             .await
             .context("preview request failed")?;
         let resp = Self::ensure_ok(resp).await?;
-        resp.json()
-            .await
-            .context("Failed to parse preview response")
+        resp.json().await.context("Failed to parse preview response")
     }
 
     pub async fn preview_cleanup(&self, book_id: &str) -> Result<()> {
-        let url = format!(
-            "{}/api/preview/{}/cleanup",
-            self.base,
-            urlencoding_path(book_id)
-        );
+        let url = format!("{}/api/preview/{}/cleanup", self.base, urlencoding_path(book_id));
         let resp = self
             .http
             .post(&url)
@@ -256,9 +249,7 @@ impl TomatoClient {
             .await
             .context("create job failed")?;
         let resp = Self::ensure_ok(resp).await?;
-        resp.json()
-            .await
-            .context("Failed to parse create-job response")
+        resp.json().await.context("Failed to parse create-job response")
     }
 
     pub async fn get_job(&self, id: u64) -> Result<Option<JobItem>> {
@@ -307,17 +298,12 @@ impl TomatoClient {
             .http
             .get(&url)
             .headers(self.auth_headers()?)
-            .query(&[
-                ("name", name),
-                ("start", if start { "true" } else { "false" }),
-            ])
+            .query(&[("name", name), ("start", if start { "true" } else { "false" })])
             .send()
             .await
             .context("library list failed")?;
         let resp = Self::ensure_ok(resp).await?;
-        resp.json()
-            .await
-            .context("Failed to parse library response")
+        resp.json().await.context("Failed to parse library response")
     }
 
     /// Fetch a cover (or any authenticated relative/absolute URL) as raw bytes.
@@ -436,21 +422,14 @@ fn urlencoding_path(value: &str) -> String {
 }
 
 fn encode_rel_path(rel_path: &str) -> String {
-    rel_path
-        .split('/')
-        .map(urlencoding_path)
-        .collect::<Vec<_>>()
-        .join("/")
+    rel_path.split('/').map(urlencoding_path).collect::<Vec<_>>().join("/")
 }
 
 fn parse_content_disposition_filename(header: &str) -> Option<String> {
     if let Some(idx) = header.find("filename*=") {
         let rest = &header[idx + "filename*=".len()..];
         let token = rest.split(';').next()?.trim().trim_matches('"');
-        if let Some(encoded) = token
-            .strip_prefix("UTF-8''")
-            .or_else(|| token.strip_prefix("utf-8''"))
-        {
+        if let Some(encoded) = token.strip_prefix("UTF-8''").or_else(|| token.strip_prefix("utf-8''")) {
             return percent_decode(encoded);
         }
     }

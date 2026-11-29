@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::{
-    client::{TomatoClient, job_failed_message, pick_preferred_format, unexpected_missing_job},
+    client::{job_failed_message, pick_preferred_format, unexpected_missing_job, TomatoClient},
     config::TomatoLibraryConfig,
     local::{sanitize_filename, unique_target_path},
 };
@@ -44,10 +44,7 @@ pub struct DownloadProgressEvent {
     pub percent: Option<u8>,
 }
 
-pub async fn download_book_to_library(
-    cfg: &TomatoLibraryConfig,
-    request: DownloadRequest,
-) -> Result<DownloadResult> {
+pub async fn download_book_to_library(cfg: &TomatoLibraryConfig, request: DownloadRequest) -> Result<DownloadResult> {
     download_book_to_library_with_progress(cfg, request, |_| {}).await
 }
 
@@ -147,10 +144,7 @@ pub async fn download_book_to_library_with_progress(
         Some(15),
     );
 
-    let mut author = preview
-        .as_ref()
-        .map(|p| p.author.clone())
-        .unwrap_or_default();
+    let mut author = preview.as_ref().map(|p| p.author.clone()).unwrap_or_default();
     let mut chosen_format = "epub".to_string();
 
     loop {
@@ -168,23 +162,19 @@ pub async fn download_book_to_library_with_progress(
 
         match job.state.as_str() {
             "queued" | "running" => {
-                let phase = if job.state == "queued" {
-                    "queued"
-                } else {
-                    "running"
-                };
+                let phase = if job.state == "queued" { "queued" } else { "running" };
                 let percent = if job.state == "queued" { 20 } else { 55 };
                 emit(
                     &mut on_progress,
                     &title,
                     phase,
-                    job.message
-                        .clone()
-                        .or_else(|| Some(if job.state == "queued" {
+                    job.message.clone().or_else(|| {
+                        Some(if job.state == "queued" {
                             "排队中…".into()
                         } else {
                             "下载中…".into()
-                        })),
+                        })
+                    }),
                     Some(job_id),
                     Some(percent),
                 );
@@ -192,8 +182,7 @@ pub async fn download_book_to_library_with_progress(
                     let value = options[0].clone();
                     client.set_book_name(job_id, &value).await?;
                     title = value;
-                } else if let Some(options) = job.format_options.as_ref().filter(|o| !o.is_empty())
-                {
+                } else if let Some(options) = job.format_options.as_ref().filter(|o| !o.is_empty()) {
                     let value = pick_preferred_format(options).unwrap_or_else(|| "epub".into());
                     client.set_format(job_id, &value).await?;
                     chosen_format = value;
@@ -228,8 +217,7 @@ pub async fn download_book_to_library_with_progress(
     });
     let filename = sanitize_filename(&filename);
     let target = unique_target_path(&library_dir, &filename);
-    std::fs::write(&target, &bytes)
-        .with_context(|| format!("Failed to write {}", target.display()))?;
+    std::fs::write(&target, &bytes).with_context(|| format!("Failed to write {}", target.display()))?;
 
     if let Some((cover_data, content_type)) = cover_bytes {
         if let Err(err) = crate::local::write_cover_bytes(&target, &cover_data, &content_type) {
@@ -282,10 +270,7 @@ pub async fn download_book_to_library_with_progress(
     })
 }
 
-async fn wait_for_remote_file(
-    client: &TomatoClient,
-    title: &str,
-) -> Result<crate::client::LibraryFileItem> {
+async fn wait_for_remote_file(client: &TomatoClient, title: &str) -> Result<crate::client::LibraryFileItem> {
     for attempt in 0..60 {
         let listing = client.list_library(title, attempt == 0).await?;
         if listing.running {
