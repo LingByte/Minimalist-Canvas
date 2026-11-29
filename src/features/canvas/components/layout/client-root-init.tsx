@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { App } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { warmPromptCaches } from "@canvas/services/api/prompts";
 import { createModelChannel, useConfigStore } from "@canvas/stores/use-config-store";
 import { usePromptSourceStore } from "@canvas/stores/use-prompt-source-store";
 
@@ -14,7 +15,10 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
     const loadSources = usePromptSourceStore((state) => state.loadSources);
 
     useEffect(() => {
-        void loadSources().catch(() => undefined);
+        // Hydrate source list, then warm prompt KV → memory so /prompts opens from RAM.
+        void loadSources()
+            .then(() => warmPromptCaches())
+            .catch(() => undefined);
     }, [loadSources]);
 
     useEffect(() => {

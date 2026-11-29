@@ -37,7 +37,10 @@ export function usePromptList({
         ? pages.length + 1
         : undefined,
     enabled,
-    // Local prompt cache is durable; do not auto-poll remotes.
+    // Local prompt cache is durable; keep the list warm and do not auto-poll remotes.
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
