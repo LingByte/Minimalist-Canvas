@@ -37,12 +37,38 @@ describe("regression: canvas list / project interactions", () => {
         expect(project).toContain("unsupportedFiles");
     });
 
-    it("localizes drop-import and open-folder copy", () => {
+    it("localizes drop-import and open-folder copy as projects", () => {
         const zh = read("src/features/canvas/i18n/locales/zh-CN.ts");
-        expect(zh).toContain('dropImportHint: "支持导出的 .zip 画布包"');
-        expect(zh).toContain('openFolder: "打开画布文件夹"');
+        expect(zh).toContain('dropImportHint: "支持导出的 .zip 项目包"');
+        expect(zh).toContain('openFolder: "打开项目文件夹"');
+        expect(zh).toContain('projects: "我的项目"');
+        expect(zh).toContain('libraryCount: "共 {{count}} 个项目"');
         const en = read("src/features/canvas/i18n/locales/en-US.ts");
-        expect(en).toContain('dropImportHint: "Accepts exported .zip canvas packages"');
-        expect(en).toContain('openFolder: "Open canvas folder"');
+        expect(en).toContain('dropImportHint: "Accepts exported .zip project packages"');
+        expect(en).toContain('openFolder: "Open project folder"');
+        expect(en).toContain('projects: "My Projects"');
+    });
+
+    it("scaffolds .git README and .minimalist on project create", () => {
+        const scaffold = read("src/features/canvas/lib/project-scaffold.ts");
+        expect(scaffold).toContain('MINIMALIST_DIR = ".minimalist"');
+        expect(scaffold).toContain("skills/humanizer-chinese/SKILL.md");
+        expect(scaffold).toContain("skills/aigc-check/SKILL.md");
+        expect(scaffold).toContain("characters/README.md");
+
+        const fsStore = read("src/features/canvas/services/fs-store.ts");
+        expect(fsStore).toContain("ensureMinimalistProjectWorkspace");
+        expect(fsStore).toContain('Command.create("git", ["init", "-b", "main"]');
+
+        const caps = read("src-tauri/capabilities/default.json");
+        expect(caps).toContain('"name": "git"');
+
+        expect(fs.existsSync(path.join(root, "skills/humanizer-chinese/SKILL.md"))).toBe(true);
+        expect(fs.existsSync(path.join(root, "skills/aigc-check/SKILL.md"))).toBe(true);
+
+        const home = read("src/features/canvas/pages/canvas/index.tsx");
+        expect(home).toContain("ensureMinimalistProjectWorkspace");
+        const project = read("src/features/canvas/pages/canvas/project.tsx");
+        expect(project).toContain("ensureMinimalistProjectWorkspace");
     });
 });

@@ -14,6 +14,7 @@ import type { CanvasExportFile } from "@canvas/types/canvas-export";
 import { useCanvasStore } from "@canvas/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@canvas/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@canvas/lib/canvas/canvas-export";
+import { ensureMinimalistProjectWorkspace, isTauri } from "@canvas/services/fs-store";
 import { cn } from "@canvas/lib/utils";
 
 import "./canvas-home.css";
@@ -62,11 +63,19 @@ export default function CanvasPage() {
         setCreateTitle(defaultTitle());
         setCreateOpen(true);
     };
+    const bootstrapProjectWorkspace = (id: string, title: string) => {
+        if (!isTauri()) return;
+        void ensureMinimalistProjectWorkspace(id, title).catch((error) => {
+            console.warn("[project] workspace scaffold failed", error);
+        });
+    };
+
     const confirmCreate = () => {
         const title = createTitle.trim() || defaultTitle();
         setCreating(true);
         try {
             const id = createProject(title);
+            bootstrapProjectWorkspace(id, title);
             setCreateOpen(false);
             enterProject(id);
         } finally {
@@ -169,11 +178,13 @@ export default function CanvasPage() {
     useEffect(() => {
         if (!projectsReady || autoOpenRef.current || (mode !== "new" && mode !== "recent")) return;
         autoOpenRef.current = true;
-        enterProject(
+        const title = t("canvas.defaultTitle", { count: projects.length + 1 });
+        const id =
             mode === "new"
-                ? createProject(t("canvas.defaultTitle", { count: projects.length + 1 }))
-                : projects[0]?.id || createProject(t("canvas.defaultTitle", { count: projects.length + 1 })),
-        );
+                ? createProject(title)
+                : projects[0]?.id || createProject(title);
+        if (mode === "new" || !projects[0]?.id) bootstrapProjectWorkspace(id, title);
+        enterProject(id);
     }, [createProject, mode, projects, projectsReady, t]);
 
     if (!projectsReady) {

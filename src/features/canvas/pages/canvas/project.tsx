@@ -31,7 +31,13 @@ import { useThemeStore } from "@canvas/stores/use-theme-store";
 import { collectImageStorageKeys, getImageBlob } from "@canvas/services/image-storage";
 import { collectMediaStorageKeys, getMediaBlob } from "@canvas/services/file-storage";
 import { readClipboardImage, readClipboardText } from "@canvas/services/clipboard";
-import { isTauri, openCanvasWorkspaceFolder, syncWorkspaceMedia, writeCanvasWorkspace } from "@canvas/services/fs-store";
+import {
+    ensureMinimalistProjectWorkspace,
+    isTauri,
+    openCanvasWorkspaceFolder,
+    syncWorkspaceMedia,
+    writeCanvasWorkspace,
+} from "@canvas/services/fs-store";
 import { compressImageBlob } from "@canvas/lib/image-compress";
 import { cropDataUrl, rotateFlipDataUrl, splitDataUrl, upscaleDataUrl } from "@canvas/lib/canvas/canvas-image-data";
 import { fitNodeSize, imageNodeSizeFromUpload, layoutMultiFilePositions, nodeSizeFromRatio } from "@canvas/lib/canvas/canvas-node-size";
@@ -1314,7 +1320,13 @@ function InfiniteCanvasPage() {
     }, [applyHistory]);
 
     const createAndOpenProject = useCallback(() => {
-        const id = createProject(t("canvas.defaultTitle", { count: useCanvasStore.getState().projects.length + 1 }));
+        const title = t("canvas.defaultTitle", { count: useCanvasStore.getState().projects.length + 1 });
+        const id = createProject(title);
+        if (isTauri()) {
+            void ensureMinimalistProjectWorkspace(id, title).catch((error) => {
+                console.warn("[project] workspace scaffold failed", error);
+            });
+        }
         navigate(`/canvas/${id}`);
     }, [createProject, navigate, t]);
 
