@@ -11,7 +11,11 @@ import { AgentPanelTabs } from "./agent-panel-tabs";
 import { AgentWorkLanding } from "./agent-work-landing";
 import { BuiltinAgentSkillsView } from "./builtin-agent-skills-view";
 import { AgentFileChangesBar } from "./agent-file-changes-bar";
+import { BriefCreateBookModal, type BriefCreateBookRequest } from "./brief-create-book-modal";
 import { CreativeProductionMenu } from "./creative-production-bar";
+import { ForecastCompareModal, type ForecastBranch } from "./forecast-compare-modal";
+import { ReferenceNovelModal, type ReferenceNovelBindRequest } from "./reference-novel-modal";
+import { RewriteWorkspaceModal } from "./rewrite-workspace-modal";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
 import { collectProfileSkillGuidance } from "@canvas/lib/agent/project-workspace-skills";
 import {
@@ -24,6 +28,7 @@ import {
 import type { ActionResult, CrewRoleId, HarnessActionId, SubAgentCard, SubAgentEvent } from "@canvas/lib/creative-harness";
 import {
     applySubAgentEvent,
+    chapterNumberFromPath,
     createTauriHarnessFileStore,
     loadCrewModelMapFromFiles,
     loadCrewModelMapLocal,
@@ -61,7 +66,7 @@ const MAX_BUILTIN_ATTACHMENTS = 8;
  */
 export function BuiltinAgentPanel() {
     const { message } = App.useApp();
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const { id: projectId = "default" } = useParams();
     const { logo } = useCanvasHost();
@@ -415,14 +420,154 @@ export function BuiltinAgentPanel() {
         );
     };
 
-    const runExplicitCreativeAction = async (action: HarnessActionId) => {
+    const [referenceModalOpen, setReferenceModalOpen] = useState(false);
+    const [briefModalOpen, setBriefModalOpen] = useState(false);
+    const [forecastModalOpen, setForecastModalOpen] = useState(false);
+    const [forecastLoading, setForecastLoading] = useState(false);
+    const [forecastBranches, setForecastBranches] = useState<ForecastBranch[]>([]);
+    const [forecastError, setForecastError] = useState<string | null>(null);
+    const [rewriteModalOpen, setRewriteModalOpen] = useState(false);
+    const [rewriteLoading, setRewriteLoading] = useState(false);
+    const [rewriteError, setRewriteError] = useState<string | null>(null);
+    const [rewriteChapter, setRewriteChapter] = useState<number | undefined>();
+    const [rewriteBefore, setRewriteBefore] = useState("");
+    const [rewriteAfter, setRewriteAfter] = useState("");
+    const [rewriteDiff, setRewriteDiff] = useState("");
+
+    const focusChapterNumber = () => {
+        const focus = threadsRef.current.find((item) => item.id === activeThreadId)?.focus;
+        return chapterNumberFromPath(focus?.chapterPath);
+    };
+
+    const openRewritePreview = async (chapterNumber: number) => {
+        setRewriteModalOpen(true);
+        setRewriteLoading(true);
+        setRewriteError(null);
+        setRewriteChapter(chapterNumber);
+        try {
+            const files = createTauriHarnessFileStore(projectId);
+            const { readRewriteWorkspace } = await import("@canvas/lib/creative-harness/rewrite-workspace");
+            const staged = await readRewriteWorkspace(files, chapterNumber);
+            if (!staged) {
+                setRewriteError(t("agent.creative.rewriteEmpty"));
+                setRewriteBefore("");
+                setRewriteAfter("");
+                setRewriteDiff("");
+                return;
+            }
+            setRewriteBefore(staged.before);
+            setRewriteAfter(staged.after);
+            setRewriteDiff(staged.diff);
+        } catch (error) {
+            setRewriteError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setRewriteLoading(false);
+        }
+    };
+
+    const runForecastCompareFlow = async () => {
+        setForecastModalOpen(true);
+        setForecastLoading(true);
+        setForecastError(null);
+        setForecastBranches([]);
+        try {
+            const payload = await runExplicitCreativeAction("forecast_branches", { count: 3 });
+            if (!payload?.ok) {
+                setForecastError(payload?.error || t("agent.creative.forecastModalEmpty"));
+                return;
+            }
+            const fromMeta = Array.isArray(payload.meta?.branches)
+                ? (payload.meta.branches as ForecastBranch[])
+                : [];
+            if (fromMeta.length) {
+                setForecastBranches(
+                    fromMeta.map((b, i) => ({
+                        id: String(b.id || i + 1),
+                        title: b.title || t("agent.creative.forecastBranchFallback", { n: i + 1 }),
+                        beats: b.beats,
+                        characterDecisions: b.characterDecisions,
+                        risks: b.risks,
+                        intentFit: b.intentFit,
+                    })),
+                );
+                return;
+            }
+            const files = createTauriHarnessFileStore(projectId);
+            if (await files.exists(".minimalist/forecast/latest.json")) {
+                const data = JSON.parse(await files.readText(".minimalist/forecast/latest.json")) as {
+                    branches?: ForecastBranch[];
+                };
+                setForecastBranches(
+                    (data.branches || []).map((b, i) => ({
+                        id: String(b.id || i + 1),
+                        title: b.title || t("agent.creative.forecastBranchFallback", { n: i + 1 }),
+                        beats: b.beats,
+                        characterDecisions: b.characterDecisions,
+                        risks: b.risks,
+                        intentFit: b.intentFit,
+                    })),
+                );
+            } else {
+                setForecastError(t("agent.creative.forecastModalEmpty"));
+            }
+        } catch (error) {
+            setForecastError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setForecastLoading(false);
+        }
+    };
+
+    const handleProductionAction = (action: HarnessActionId) => {
+        if (action === "create_book") {
+            setBriefModalOpen(true);
+            return;
+        }
+        if (action === "forecast_branches") {
+            void runForecastCompareFlow();
+            return;
+        }
+        if (
+            action === "imitation_create" ||
+            action === "fanfic_create" ||
+            action === "continuation_import" ||
+            action === "style_import"
+        ) {
+            setReferenceModalOpen(true);
+            return;
+        }
+        if (action === "preview_rewrite_workspace") {
+            const n = focusChapterNumber();
+            if (!n) {
+                message.warning(t("agent.creative.needChapterFocus"));
+                return;
+            }
+            void openRewritePreview(n);
+            return;
+        }
+        if (action === "rewrite_chapter" || action === "revise_chapter") {
+            const n = focusChapterNumber();
+            void runExplicitCreativeAction(action, n ? { chapterNumber: n } : undefined).then(async (payload) => {
+                if (!payload?.ok || !payload.meta?.staged) return;
+                const chapter = Number(payload.meta.chapterNumber) || n || focusChapterNumber();
+                if (!chapter) return;
+                void openRewritePreview(chapter);
+            });
+            return;
+        }
+        void runExplicitCreativeAction(action);
+    };
+
+    const runExplicitCreativeAction = async (
+        action: HarnessActionId,
+        extraArgs?: Record<string, unknown>,
+    ): Promise<ActionResult | undefined> => {
         const runThreadId = activeThreadId;
         if (runningThreadIds.has(runThreadId) || !ready || !textModel) {
             if (!ready) {
                 openConfigDialog(false, "channels");
                 message.warning(t("agent.connect.configureAiFirst"));
             }
-            return;
+            return undefined;
         }
         const userMessage: AgentChatItem = {
             id: randomId(),
@@ -432,8 +577,6 @@ export function BuiltinAgentPanel() {
         };
         const seeded = [...readThreadMessages(runThreadId, messages), userMessage];
         writeThreadMessages(runThreadId, seeded);
-        const controller = new AbortController();
-        abortByThreadRef.current.set(runThreadId, controller);
         markThreadRunning(runThreadId, true);
         if (activeThreadIdRef.current === runThreadId) {
             setAgentState({ sending: true, waiting: true, activeTab: "chat", prompt: "" });
@@ -445,6 +588,11 @@ export function BuiltinAgentPanel() {
         ]);
         try {
             const { executeBuiltinAgentTool } = await import("@canvas/lib/agent/builtin-agent-tools");
+            const { formatHarnessError } = await import("@canvas/lib/creative-harness");
+            // Create abort controller AFTER dynamic import so Strict Mode remount
+            // between awaits cannot cancel a controller that was never started.
+            const controller = new AbortController();
+            abortByThreadRef.current.set(runThreadId, controller);
             const result = await executeBuiltinAgentTool(
                 {
                     id: toolId,
@@ -454,6 +602,7 @@ export function BuiltinAgentPanel() {
                         args: {
                             source: "explicit",
                             ...(action === "revise_chapter" ? { mode: "polish" } : {}),
+                            ...(extraArgs || {}),
                         },
                     }),
                 },
@@ -472,9 +621,13 @@ export function BuiltinAgentPanel() {
             );
             const payload = result.result as ActionResult | undefined;
             if (payload?.ok) rememberFocus(runThreadId, payload);
+            const locale = (i18n.language || "").startsWith("zh") ? "zh" : "en";
             const summary = result.ok
-                ? t("agent.creative.explicitOk", { paths: (payload?.persistedPaths || []).slice(0, 6).join(", ") || "—" })
-                : payload?.error || result.summary;
+                ? t("agent.creative.explicitOk", {
+                      paths: (payload?.persistedPaths || []).slice(0, 6).join(", ") || "—",
+                  }) +
+                  ((payload?.observations || [])[0] ? `\n${(payload?.observations || [])[0]}` : "")
+                : formatHarnessError(payload?.error || result.summary, locale);
             writeThreadMessages(runThreadId, [
                 ...readThreadMessages(runThreadId, seeded),
             ].map((item) =>
@@ -486,8 +639,10 @@ export function BuiltinAgentPanel() {
                     ? [{ id: randomId(), role: "assistant" as const, text: summary, threadId: runThreadId }]
                     : [{ id: randomId(), role: "error" as const, text: summary, threadId: runThreadId }],
             ));
+            return payload;
         } catch (error) {
             message.error(friendlyAgentError(error, t("agent.creative.explicitFailed")));
+            return undefined;
         } finally {
             abortByThreadRef.current.delete(runThreadId);
             markThreadRunning(runThreadId, false);
@@ -746,7 +901,9 @@ export function BuiltinAgentPanel() {
 
     useEffect(
         () => () => {
-            for (const controller of abortByThreadRef.current.values()) controller.abort();
+            // Only abort on real teardown of this project panel — not on React Strict Mode
+            // remount (that was surfacing false `action_cancelled` for bind_reference_novel).
+            // Explicit stop still goes through stopThread().
             abortByThreadRef.current.clear();
         },
         [],
@@ -903,11 +1060,77 @@ export function BuiltinAgentPanel() {
                                         <CreativeProductionMenu
                                             theme={theme}
                                             disabled={!ready || activeBusy}
-                                            onAction={(action) => void runExplicitCreativeAction(action)}
+                                            onAction={handleProductionAction}
                                             onOpenCrewSettings={() => openConfigDialog(false, "creative")}
+                                            onOpenReferenceLibrary={() => setReferenceModalOpen(true)}
                                         />
                                     ) : null
                                 }
+                            />
+                            <ReferenceNovelModal
+                                open={referenceModalOpen}
+                                onCancel={() => setReferenceModalOpen(false)}
+                                onConfirm={(req: ReferenceNovelBindRequest) => {
+                                    setReferenceModalOpen(false);
+                                    void runExplicitCreativeAction("bind_reference_novel", {
+                                        libraryPath: req.libraryPath,
+                                        purpose: req.purpose,
+                                        title: req.title,
+                                        maxChapters: req.maxChapters,
+                                        fanficMode: req.fanficMode,
+                                        strategy: req.strategy,
+                                        fullIndex: req.fullIndex,
+                                    });
+                                }}
+                            />
+                            <BriefCreateBookModal
+                                open={briefModalOpen}
+                                onCancel={() => setBriefModalOpen(false)}
+                                onConfirm={(req: BriefCreateBookRequest) => {
+                                    setBriefModalOpen(false);
+                                    void runExplicitCreativeAction("create_book", {
+                                        title: req.title,
+                                        genre: req.genre,
+                                        brief: req.brief,
+                                    });
+                                }}
+                            />
+                            <ForecastCompareModal
+                                open={forecastModalOpen}
+                                theme={theme}
+                                loading={forecastLoading}
+                                branches={forecastBranches}
+                                error={forecastError}
+                                onCancel={() => setForecastModalOpen(false)}
+                                onSelect={(branchId) => {
+                                    setForecastModalOpen(false);
+                                    void runExplicitCreativeAction("select_forecast_branch", { branchId });
+                                }}
+                            />
+                            <RewriteWorkspaceModal
+                                open={rewriteModalOpen}
+                                theme={theme}
+                                loading={rewriteLoading}
+                                chapterNumber={rewriteChapter}
+                                before={rewriteBefore}
+                                after={rewriteAfter}
+                                diff={rewriteDiff}
+                                error={rewriteError}
+                                onCancel={() => setRewriteModalOpen(false)}
+                                onCommit={() => {
+                                    if (!rewriteChapter) return;
+                                    setRewriteModalOpen(false);
+                                    void runExplicitCreativeAction("commit_rewrite_workspace", {
+                                        chapterNumber: rewriteChapter,
+                                    });
+                                }}
+                                onDiscard={() => {
+                                    if (!rewriteChapter) return;
+                                    setRewriteModalOpen(false);
+                                    void runExplicitCreativeAction("discard_rewrite_workspace", {
+                                        chapterNumber: rewriteChapter,
+                                    });
+                                }}
                             />
                         </div>
                     </div>

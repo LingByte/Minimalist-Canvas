@@ -24,10 +24,15 @@ import {
 } from "@canvas/lib/creative-harness";
 import { CREW_ROSTER, type CrewRoleId } from "@canvas/lib/creative-harness/crew/roles";
 import { collectProfileSkillGuidance } from "@canvas/lib/agent/project-workspace-skills";
-import { isAiConfigReady, useEffectiveConfig } from "@canvas/stores/use-config-store";
+import {
+    encodeChannelModel,
+    guessCapability,
+    selectableModelsByCapability,
+    useConfigStore,
+    useEffectiveConfig,
+} from "@canvas/stores/use-config-store";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { isTauri } from "@canvas/services/fs-store";
-import { selectableModelsByCapability, encodeChannelModel, guessCapability } from "@canvas/stores/use-config-store";
 
 /**
  * Overnight schedule host: waits for model, hot-swaps env without aborting
@@ -43,6 +48,7 @@ export function ScheduleDaemonHost({
 }) {
     const { t } = useTranslation();
     const config = useEffectiveConfig();
+    const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const builtinSkills = useBuiltinSkillStore((s) => s.skills);
     const [job, setJob] = useState<ScheduleDaemonJob | null>(null);
     const crewModelsRef = useRef<CrewModelMap>(loadCrewModelMapLocal(projectId));

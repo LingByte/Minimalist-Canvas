@@ -285,7 +285,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
                   function: {
                       name: "creative_execute",
                       description:
-                          "Run a Creative Harness production action. Discussion is not enough—mutations must use this. Isolated sub-agents never inherit parent chat. Use spawn_crew_worker(roles[]) / crew_roundtable for parallel workers. Also: import_chapters, import_canon, ingest_material, retrieve_material, patch_chapter_text, rewrite_chapter, play_revise, play_edit, inspect_play, translation_revise, script_revise, storyboard_revise, cover_revise, set_author_intent, set_current_focus, list_works, grep_workspace, configure_notify, export_manuscript format=md|txt|html. Success is proven by ActionResult.persistedPaths + artifactRevision.",
+                          "Run a Creative Harness production action. Discussion is not enough—mutations must use this. Isolated sub-agents never inherit parent chat. Use spawn_crew_worker / crew_roundtable for parallel workers. Reference writing: bind_reference_novel({libraryPath,purpose:style|material|chapters|canon|import_story|imitation|fanfic|continuation}), or pass libraryPath into style_analyze/import_chapters/ingest_material/import_canon/imitation_create/fanfic_create. Also: retrieve_material, import_story, patch_chapter_text, rewrite_chapter, export_manuscript. Success = ActionResult.persistedPaths + artifactRevision.",
                       parameters: {
                           type: "object",
                           properties: {
@@ -295,6 +295,15 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
                           },
                           required: ["action"],
                       },
+                  },
+              },
+              {
+                  type: "function",
+                  function: {
+                      name: "novel_library_list",
+                      description:
+                          "List locally downloaded novels from the desktop novel library (path + name). Use a path as libraryPath with creative_execute bind_reference_novel or style_analyze/import_chapters.",
+                      parameters: { type: "object", properties: {} },
                   },
               },
           ]
@@ -492,6 +501,20 @@ export async function runBuiltinAgentTool(
             const undone = undoOps();
             return undone ? { ok: true, state: compactCanvasSnapshot(undone) } : undone;
         }
+        case "novel_library_list": {
+            const { listLocalNovels } = await import("@canvas/services/novel-library");
+            const items = await listLocalNovels();
+            return {
+                ok: true,
+                count: items.length,
+                items: items.slice(0, 80).map((item) => ({
+                    name: item.name,
+                    path: item.path,
+                    ext: item.ext,
+                    size: item.size,
+                })),
+            };
+        }
         case "workspace_list":
         case "workspace_read_file":
         case "workspace_write_file":
@@ -593,6 +616,7 @@ export function toolNeedsApproval(name: string, args: Record<string, unknown>, m
         } else if (
             action === "delete_latest_chapter" ||
             action === "rewrite_chapter" ||
+            action === "commit_rewrite_workspace" ||
             action === "replace_chapter_text" ||
             action === "schedule_write" ||
             action === "remove_node"
@@ -726,13 +750,32 @@ export async function executeBuiltinAgentTool(
 
 function summarizeBuiltinToolResult(name: string, result: unknown) {
     if (name === "creative_execute" && result && typeof result === "object") {
-        const data = result as { ok?: boolean; actionId?: string; persistedPaths?: string[]; error?: string; meta?: { crew?: Array<{ titleZh?: string; role?: string }> } };
+        const data = result as {
+            ok?: boolean;
+            actionId?: string;
+            persistedPaths?: string[];
+            error?: string;
+            observations?: string[];
+            meta?: { crew?: Array<{ titleZh?: string; role?: string }>; totalChapters?: number; purpose?: string };
+        };
         const crew = (data.meta?.crew || []).map((step) => step.titleZh || step.role).filter(Boolean).join(" → ");
         if (data.ok) {
             const paths = (data.persistedPaths || []).slice(0, 4).join(", ");
-            return crew ? `${data.actionId || "ok"} · ${crew}${paths ? ` · ${paths}` : ""}` : `${data.actionId || "ok"} · ${paths}`;
+            const note = (data.observations || [])[0];
+            const base = crew
+                ? `${data.actionId || "ok"} · ${crew}${paths ? ` · ${paths}` : ""}`
+                : `${data.actionId || "ok"} · ${paths}`;
+            return note ? `${base} · ${note}` : base;
         }
-        return data.error || "creative_execute failed";
+        // Lazy import avoided — keep mapping inline for cancel / confirm noise.
+        const err = String(data.error || "creative_execute failed");
+        if (err === "action_cancelled" || /^abort/i.test(err)) {
+            return "操作已中断（可能点了停止或会话被切换）。可直接重试。";
+        }
+        if (err.startsWith("confirmation_required:")) {
+            return `需要确认后才能执行：${err.slice("confirmation_required:".length)}`;
+        }
+        return err;
     }
     if (name === "search_meme_wiki" && result && typeof result === "object") {
         const hit = result as {

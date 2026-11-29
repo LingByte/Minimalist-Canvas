@@ -21,6 +21,8 @@ const PRIMARY: ProductionActionSpec[] = [
 const MORE: ProductionActionSpec[] = [
     { action: "resync_chapter_state", labelKey: "agent.creative.resync" },
     { action: "forecast_branches", labelKey: "agent.creative.forecast" },
+    { action: "rewrite_chapter", labelKey: "agent.creative.rewriteChapter" },
+    { action: "preview_rewrite_workspace", labelKey: "agent.creative.previewRewrite" },
     { action: "short_fiction_run", labelKey: "agent.creative.shortRun" },
     { action: "script_create", labelKey: "agent.creative.scriptCreate" },
     { action: "storyboard_create", labelKey: "agent.creative.storyboardCreate" },
@@ -33,9 +35,15 @@ const MORE: ProductionActionSpec[] = [
     { action: "crew_roundtable", labelKey: "agent.creative.roundtable" },
     { action: "detect_aigc", labelKey: "agent.creative.detect" },
     { action: "style_analyze", labelKey: "agent.creative.styleAnalyze" },
+    { action: "style_import", labelKey: "agent.creative.styleImport" },
     { action: "schedule_write", labelKey: "agent.creative.scheduleWrite" },
     { action: "analytics_snapshot", labelKey: "agent.creative.analytics" },
     { action: "import_chapters", labelKey: "agent.creative.importChapters" },
+    { action: "imitation_create", labelKey: "agent.creative.imitationCreate" },
+    { action: "fanfic_create", labelKey: "agent.creative.fanficCreate" },
+    { action: "continuation_import", labelKey: "agent.creative.continuationImport" },
+    { action: "ingest_material", labelKey: "agent.creative.ingestMaterial" },
+    { action: "retrieve_material", labelKey: "agent.creative.retrieveMaterial" },
     { action: "play_revise", labelKey: "agent.creative.playRevise" },
     { action: "set_current_focus", labelKey: "agent.creative.currentFocus" },
     { action: "book_status", labelKey: "agent.creative.bookStatus" },
@@ -47,11 +55,13 @@ export function CreativeProductionMenu({
     disabled,
     onAction,
     onOpenCrewSettings,
+    onOpenReferenceLibrary,
 }: {
     theme: CanvasTheme;
     disabled?: boolean;
     onAction: (action: HarnessActionId) => void;
     onOpenCrewSettings?: () => void;
+    onOpenReferenceLibrary?: () => void;
 }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
@@ -121,6 +131,20 @@ export function CreativeProductionMenu({
                         {t(item.labelKey)}
                     </button>
                 ))}
+                {onOpenReferenceLibrary ? (
+                    <button
+                        type="button"
+                        disabled={disabled}
+                        className="rounded-full border px-2.5 py-1 text-[11px] leading-4 disabled:opacity-40"
+                        style={{ borderColor: theme.node.stroke, color: theme.node.text, background: theme.toolbar.activeBg }}
+                        onClick={() => {
+                            setOpen(false);
+                            onOpenReferenceLibrary();
+                        }}
+                    >
+                        {t("agent.creative.refFromLibrary")}
+                    </button>
+                ) : null}
             </div>
             <div className="flex flex-wrap gap-1.5">
                 {MORE.map((item) => (
@@ -161,6 +185,7 @@ export function CreativeProductionBar(props: {
     disabled?: boolean;
     onAction: (action: HarnessActionId) => void;
     onOpenCrewSettings?: () => void;
+    onOpenReferenceLibrary?: () => void;
 }) {
     return (
         <div className="px-0.5 py-1">
