@@ -1,0 +1,733 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { mergeProjectSkills } from "../../src/features/canvas/lib/agent/project-workspace-skills";
+import {
+    applyThreadFocusToArgs,
+    commitAtomicFileSet,
+    createMemoryHarnessFileStore,
+    ensureNovelContinuityLedger,
+    executeHarnessAction,
+    getRegisteredAction,
+    listRegisteredActions,
+    twoThreadsCanTargetDifferentChapters,
+} from "../../src/features/canvas/lib/creative-harness";
+
+const root = path.resolve(import.meta.dirname, "../..");
+
+describe("creative harness parity", () => {
+    it("registers the full InkOS-parity action surface", () => {
+        const ids = listRegisteredActions().map((a) => a.actionId).sort();
+        expect(ids).toEqual(
+            [
+                "analytics_snapshot",
+                "connect_choice",
+                "continuation_import",
+                "create_book",
+                "crew_roundtable",
+                "detect_aigc",
+                "export_manuscript",
+                "forecast_branches",
+                "illustrate_play",
+                "import_story",
+                "market_research",
+                "schedule_write",
+                "select_forecast_branch",
+                "style_analyze",
+                "style_import",
+                "draft_structure",
+                "fanfic_create",
+                "generate_cover",
+                "imitation_create",
+                "interactive_film_create",
+                "play_start",
+                "play_step",
+                "remove_node",
+                "resync_chapter_state",
+                "review_chapter",
+                "revise_chapter",
+                "revise_foundation",
+                "spawn_crew_worker",
+                "script_create",
+                "short_fiction_revise",
+                "short_fiction_run",
+                "spinoff_create",
+                "storyboard_create",
+                "translation_create",
+                "write_chapters",
+                "cover_revise",
+                "set_author_intent",
+                "set_current_focus",
+                "write_truth_file",
+                "patch_chapter_text",
+                "replace_chapter_text",
+                "delete_latest_chapter",
+                "rename_entity",
+                "import_chapters",
+                "import_canon",
+                "refresh_fanfic_canon",
+                "ingest_material",
+                "retrieve_material",
+                "list_works",
+                "inspect_work",
+                "grep_workspace",
+                "get_forecast",
+                "play_revise",
+                "play_edit",
+                "inspect_play",
+                "inspect_story_graph",
+                "translation_revise",
+                "translation_export",
+                "script_revise",
+                "storyboard_revise",
+                "configure_notify",
+                "rewrite_chapter",
+                "apply_forecast_to_focus",
+                "recover_chapter",
+                "book_status",
+            ].sort(),
+        );
+        expect(getRegisteredAction("nope")).toBeUndefined();
+    });
+
+    it("rolls back atomic commits on failure", async () => {
+        const files = createMemoryHarnessFileStore({ "a.md": "old-a", "b.md": "old-b" });
+        let n = 0;
+        const flaky: typeof files = {
+            ...files,
+            async writeText(relativePath, content) {
+                n += 1;
+                if (n === 2) throw new Error("boom");
+                return files.writeText(relativePath, content);
+            },
+        };
+        const result = await commitAtomicFileSet(flaky, [
+            { path: "a.md", content: "new-a" },
+            { path: "b.md", content: "new-b" },
+        ]);
+        expect(result.ok).toBe(false);
+        expect(await files.readText("a.md")).toBe("old-a");
+        expect(await files.readText("b.md")).toBe("old-b");
+    });
+
+    it("parses fenced or wrapped JSON from crew workers", async () => {
+        const { parseJsonObject } = await import("../../src/features/canvas/lib/creative-harness/json-extract");
+        expect(
+            parseJsonObject<{ outlineMd?: string }>(
+                [
+                    "下面是你要的地基：",
+                    "",
+                    "```json",
+                    '{"outlineMd":"# 大纲","worldViewMd":"# 世界观"}',
+                    "```",
+                    "",
+                    "如果需要我可以继续细化。",
+                ].join("\n"),
+            ),
+        ).toEqual({ outlineMd: "# 大纲", worldViewMd: "# 世界观" });
+        expect(parseJsonObject<{ ok?: boolean }>("说明：{\"ok\":true}\n已完成。")).toEqual({ ok: true });
+    });
+
+    it("repairs invalid foundation output with a second JSON pass", async () => {
+        const files = createMemoryHarnessFileStore({});
+        let calls = 0;
+        const result = await executeHarnessAction({
+            actionId: "create_book",
+            args: { title: "测试书", brief: "少年冒险" },
+            env: {
+                projectId: "book",
+                files,
+                llm: async () => {
+                    calls += 1;
+                    if (calls === 1) return "下面是地基草案：主角先离家，再入城，最后见到遗迹。";
+                    return JSON.stringify({
+                        outlineMd: "# 大纲\n\n- 离家\n- 入城\n- 遗迹",
+                        worldViewMd: "# 世界观\n",
+                        writingRulesMd: "# 写作规则\n",
+                        currentStateMd: "# 当前状态\n",
+                        hooksMd: "# 伏笔池\n",
+                        volume01Md: "# 第1卷\n",
+                        authorIntentMd: "# 作者意图\n",
+                        currentFocusMd: "# 当前焦点\n",
+                        characterCards: [],
+                    });
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(calls).toBe(2);
+        expect(await files.readText(".minimalist/outline.md")).toContain("离家");
+    });
+
+    it("write_chapters settles ledger without rewriting via auditor-only path", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+            ".minimalist/outline.md": "# o",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/current-state.md": "# state\nloc: A",
+            ".minimalist/hooks.md": "# hooks\n",
+            ".minimalist/chapter-summaries.md": "",
+            ".minimalist/volumes/volume-01.md": "# v1",
+        });
+
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1 },
+            env: {
+                projectId: "test",
+                files,
+                llm: async ({ system }) => {
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "受保护状态：城内", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) {
+                        return "# 开端\n\n他走出了城门。";
+                    }
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章 开端：走出城门",
+                            currentStateMd: "# state\nloc: 城外",
+                            hooksMd: "# hooks\n| h1 | 城门咒 | 1 | open |",
+                            observations: ["注意：城门咒尚未兑现"],
+                        });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: ["注意：城门咒尚未兑现"] });
+                    }
+                    return JSON.stringify({ ok: true, issues: [], reconciliationRequired: false });
+                },
+            },
+        });
+
+        expect(result.ok).toBe(true);
+        expect(result.persistedPaths).toContain("chapters/chapter-01.md");
+        expect(result.persistedPaths).toContain(".minimalist/current-state.md");
+        expect(result.persistedPaths).toContain(".minimalist/runtime/chapter-01.prev.md");
+        expect(await files.readText("chapters/chapter-01.md")).toContain("走出了城门");
+        expect(await files.readText(".minimalist/current-state.md")).toContain("城外");
+        expect(result.observations?.[0]).toMatch(/城门咒/);
+        // Prose stays the draft; observations live beside it
+        expect(await files.readText(".minimalist/reviews/chapter-01.md")).toContain("城门咒");
+        const crew = (result.meta?.crew as Array<{ role: string }>) || [];
+        expect(crew.map((step) => step.role)).toEqual(["planner", "composer", "writer", "settler", "auditor", "validator"]);
+    });
+
+    it("keeps sub-agent sessions isolated from parent chat", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": "{}",
+            ".minimalist/outline.md": "# o",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/current-state.md": "# s",
+            ".minimalist/hooks.md": "# h",
+            ".minimalist/volumes/volume-01.md": "# v",
+        });
+        const systems: string[] = [];
+        await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1 },
+            env: {
+                projectId: "iso",
+                files,
+                llm: async ({ system }) => {
+                    systems.push(system);
+                    if (system.includes("Writer") || system.includes("写作代理")) return "# t\n\n正文";
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "t", intent: "i", beats: [] });
+                    }
+                    if (system.includes("Composer") || system.includes("编排")) return JSON.stringify({ packageMd: "p" });
+                    if (system.includes("Settler") || system.includes("结算")) {
+                        return JSON.stringify({ summaryLine: "- x", currentStateMd: "# s", hooksMd: "# h", observations: [] });
+                    }
+                    return JSON.stringify({ observations: [], ok: true, issues: [], reconciliationRequired: false });
+                },
+            },
+        });
+        expect(systems.length).toBeGreaterThanOrEqual(6);
+        expect(systems.every((s) => !s.includes("You are 至简未来AI, the Creative Harness agent"))).toBe(true);
+        expect(systems.some((s) => s.includes("规划代理"))).toBe(true);
+        expect(await files.exists(".minimalist/harness/trajectories.jsonl")).toBe(true);
+    });
+
+    it("applies live sub-agent events onto a card list", async () => {
+        const { applySubAgentEvent } = await import("../../src/features/canvas/lib/creative-harness/crew/events");
+        let cards = applySubAgentEvent([], { type: "start", runId: "r1", role: "planner", titleZh: "规划代理" });
+        cards = applySubAgentEvent(cards, { type: "delta", runId: "r1", role: "planner", titleZh: "规划代理", text: "..." });
+        cards = applySubAgentEvent(cards, { type: "end", runId: "r1", role: "planner", titleZh: "规划代理", text: "done" });
+        expect(cards).toHaveLength(1);
+        expect(cards[0].status).toBe("completed");
+    });
+
+    it("runs isolated sub-agents in parallel for a roundtable", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/outline.md": "# o",
+            ".minimalist/current-state.md": "# s",
+        });
+        const started: string[] = [];
+        const result = await executeHarnessAction({
+            actionId: "crew_roundtable",
+            args: { task: "下一章要不要摊牌", roles: ["planner", "auditor"] },
+            env: {
+                projectId: "rt",
+                files,
+                llm: async ({ system }) => {
+                    started.push(system.slice(0, 12));
+                    if (system.includes("合成")) {
+                        return JSON.stringify({ synthesisMd: "先摊牌", disagreements: [], nextActions: ["write_chapters"] });
+                    }
+                    return "意见";
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(result.persistedPaths[0]).toMatch(/roundtable/);
+        expect((result.meta?.roles as string[]).sort()).toEqual(["auditor", "planner"]);
+    });
+
+    it("writes a heuristic AIGC report without mutating chapters", async () => {
+        const files = createMemoryHarnessFileStore({
+            "chapters/chapter-01.md": "他不禁笑了。空气仿佛凝固。他不禁又笑了。目光深邃。他不禁第三次笑了。",
+        });
+        const result = await executeHarnessAction({
+            actionId: "detect_aigc",
+            args: { chapterNumber: 1 },
+            env: {
+                projectId: "d",
+                files,
+                llm: async () => JSON.stringify({ score: 70, flags: ["套话"], spans: [], summaryMd: "偏套话" }),
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.readText("chapters/chapter-01.md")).toContain("不禁");
+        expect(Number((result.meta as { score?: number })?.score)).toBeGreaterThan(0);
+    });
+
+    it("splits imported manuscripts on chapter headings", async () => {
+        const { splitImportedChapters } = await import("../../src/features/canvas/lib/creative-harness/chapter-split");
+        const parts = splitImportedChapters("第1章 开端\n出门。\n第2章 雨\n下雨。");
+        expect(parts.map((p) => p.number)).toEqual([1, 2]);
+        const files = createMemoryHarnessFileStore({});
+        const result = await executeHarnessAction({
+            actionId: "import_chapters",
+            args: { sourceText: "第1章 开端\n出门。\n第2章 雨\n下雨。" },
+            env: { projectId: "imp", files, llm: async () => "{}" },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.readText("chapters/chapter-02.md")).toContain("下雨");
+    });
+
+    it("patches chapter text without rewriting the rest", async () => {
+        const files = createMemoryHarnessFileStore({ "chapters/chapter-01.md": "# 一\n\n他走出了城门。\n" });
+        const result = await executeHarnessAction({
+            actionId: "patch_chapter_text",
+            args: { chapterNumber: 1, find: "城门", replace: "寨门" },
+            env: { projectId: "p", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.readText("chapters/chapter-01.md")).toContain("寨门");
+        expect(await files.readText(".minimalist/runtime/chapter-01.prev.md")).toContain("城门");
+    });
+
+    it("rejects unknown hook ids in settlement ops", async () => {
+        const { applyHookOps } = await import("../../src/features/canvas/lib/creative-harness/hook-ledger");
+        expect(() => applyHookOps([], { mention: ["ghost"] }, 1)).toThrow(/unknown id/);
+        const applied = applyHookOps([], { add: [{ content: "城门咒", payoff: "兑现" }] }, 2);
+        expect(applied.hooks[0].status).toBe("open");
+        expect(applied.markdown).toContain("城门咒");
+    });
+
+    it("reports book status from the ledger", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": "{}",
+            ".minimalist/outline.md": "# o",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/current-state.md": "# s",
+            ".minimalist/hooks.md": "| h1 | 咒 | 1 | open |\n",
+            ".minimalist/volumes/volume-01.md": "# v",
+        });
+        const result = await executeHarnessAction({
+            actionId: "book_status",
+            env: { projectId: "st", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        expect((result.meta as { openHooks?: string[] }).openHooks).toContain("h1");
+    });
+
+    it("resolves the latest Play work when workId is omitted", async () => {
+        const { resolveWorkRoot } = await import("../../src/features/canvas/lib/creative-harness/resolve-work");
+        const files = createMemoryHarnessFileStore({
+            "works/play-old/work.json": JSON.stringify({ profileId: "interactive-world" }),
+            "works/play-new/work.json": JSON.stringify({ profileId: "interactive-world" }),
+            "works/play-new/source/world-state.json": "{}",
+        });
+        const root = await resolveWorkRoot(files, {}, { profileId: "interactive-world", prefix: "play-" });
+        expect(root).toBe("works/play-new");
+        const revise = await executeHarnessAction({
+            actionId: "play_revise",
+            args: { instruction: "把天气改成雨夜" },
+            env: {
+                projectId: "p",
+                files,
+                llm: async () => JSON.stringify({ worldState: { weather: "rain" }, narration: "雨", options: [] }),
+            },
+        });
+        expect(revise.ok).toBe(true);
+        expect(revise.workId).toBe("works/play-new");
+    });
+
+    it("exposes the InkOS-style multi-agent roster", async () => {
+        const { CREW_ROSTER } = await import("../../src/features/canvas/lib/creative-harness/crew/roles");
+        expect(CREW_ROSTER.map((role) => role.id)).toContain("planner");
+        expect(CREW_ROSTER.map((role) => role.id)).toContain("writer");
+        expect(CREW_ROSTER.map((role) => role.id)).toContain("settler");
+        expect(CREW_ROSTER.length).toBeGreaterThanOrEqual(12);
+    });
+
+    it("keeps per-thread chapter targets isolated", () => {
+        expect(
+            twoThreadsCanTargetDifferentChapters(
+                { chapterPath: "chapters/chapter-01.md" },
+                { chapterPath: "chapters/chapter-02.md" },
+            ),
+        ).toBe(true);
+        const args = applyThreadFocusToArgs("review_chapter", {}, { chapterPath: "chapters/chapter-03.md" });
+        expect(args.chapterNumber).toBe(3);
+        expect(applyThreadFocusToArgs("review_chapter", { chapterNumber: 9 }, { chapterPath: "chapters/chapter-03.md" }).chapterNumber).toBe(9);
+    });
+
+    it("ensure ledger fills missing hooks only", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/current-state.md": "KEEP-ME",
+            ".minimalist/project.json": "{}",
+            ".minimalist/outline.md": "# o",
+            ".minimalist/world-view.md": "# w",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/chapter-summaries.md": "",
+            ".minimalist/style-sample.md": "",
+            ".minimalist/volumes/volume-01.md": "# v",
+            ".minimalist/characters/_template.md": "# t",
+            ".minimalist/characters/README.md": "# c",
+            ".minimalist/AGENTS.md": "# a",
+            ".minimalist/skills/novel-continuity/SKILL.md": "# s",
+        });
+        const { created } = await ensureNovelContinuityLedger(files, "TestBook");
+        expect(created.some((p) => p.endsWith("hooks.md"))).toBe(true);
+        expect(await files.readText(".minimalist/current-state.md")).toBe("KEEP-ME");
+    });
+
+    it("merges project skills without clobbering global installs", () => {
+        const merged = mergeProjectSkills(
+            [{ name: "longform-writing", description: "global", instructions: "g", path: "global" }],
+            [
+                { name: "longform-writing", description: "project", instructions: "p", path: "project" },
+                { name: "novel-continuity", description: "proj", instructions: "c", path: "project" },
+            ],
+        );
+        expect(merged.find((s) => s.name === "longform-writing")?.path).toBe("global");
+        expect(merged.some((s) => s.name === "novel-continuity")).toBe(true);
+    });
+
+    it("openspec change documents full capability parity", () => {
+        const proposal = readFileSync(path.join(root, "openspec/changes/creative-harness-parity/proposal.md"), "utf8");
+        expect(proposal).toMatch(/longform-novel-pipeline/);
+        expect(proposal).toMatch(/interactive-world-pipeline/);
+        expect(proposal).toMatch(/clean-room|干净室|AGPL/i);
+    });
+
+    it("ranks materials with BM25 and rebuilds index on ingest", async () => {
+        const { bm25Rank } = await import("../../src/features/canvas/lib/creative-harness/retrieval/bm25");
+        const hits = bm25Rank("龙骑士 火息", [
+            { id: "a", path: "a.md", text: "龙骑士在峡谷练习火息与骑枪。" },
+            { id: "b", path: "b.md", text: "海港贸易与香料价格。" },
+        ]);
+        expect(hits[0]?.path).toBe("a.md");
+        expect(hits[0]!.score).toBeGreaterThan(0);
+
+        const files = createMemoryHarnessFileStore({});
+        const result = await executeHarnessAction({
+            actionId: "ingest_material",
+            args: { title: "dragon", sourceText: "龙骑士火息训练手册", purpose: "canon", source: "explicit" },
+            env: { projectId: "m", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.exists(".minimalist/materials/_index.json")).toBe(true);
+    });
+
+    it("blocks agent destructive actions without confirmation", async () => {
+        const files = createMemoryHarnessFileStore({
+            "chapters/chapter-01.md": "# 1\n",
+        });
+        const denied = await executeHarnessAction({
+            actionId: "delete_latest_chapter",
+            args: { source: "agent" },
+            env: { projectId: "d", files, llm: async () => "" },
+        });
+        expect(denied.ok).toBe(false);
+        expect(denied.meta?.confirmationRequired).toBe(true);
+
+        const allowed = await executeHarnessAction({
+            actionId: "delete_latest_chapter",
+            args: { source: "explicit" },
+            env: { projectId: "d", files, llm: async () => "" },
+        });
+        expect(allowed.ok).toBe(true);
+    });
+
+    it("fail-closes write_chapters when validator requires reconciliation", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+            ".minimalist/outline.md": "# o",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/current-state.md": "# state\nloc: A",
+            ".minimalist/hooks.md": "# hooks\n",
+            ".minimalist/chapter-summaries.md": "",
+            ".minimalist/volumes/volume-01.md": "# v1",
+        });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "val",
+                files,
+                llm: async ({ system }) => {
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "pkg", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) return "# 开端\n\n他走了。";
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章",
+                            currentStateMd: "# state\nloc: B",
+                            hooksMd: "# hooks\n",
+                            observations: [],
+                        });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: [] });
+                    }
+                    return JSON.stringify({ ok: false, issues: ["状态与正文冲突"], reconciliationRequired: true });
+                },
+            },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.meta?.reconciliationRequired).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+        expect(await files.exists(".minimalist/runtime/chapter-01.hold.md")).toBe(true);
+    });
+
+    it("normalizes and validates interactive story graphs", async () => {
+        const { normalizeStoryGraph, validateStoryGraph } = await import(
+            "../../src/features/canvas/lib/creative-harness/story-graph"
+        );
+        const graph = normalizeStoryGraph({
+            nodes: [
+                { id: "a", title: "A", body: "start" },
+                { id: "b", title: "B", body: "end" },
+            ],
+            edges: [{ from: "a", to: "b", label: "go" }],
+            startId: "a",
+        });
+        expect(validateStoryGraph(graph).ok).toBe(true);
+        expect(validateStoryGraph({ ...graph, edges: [] }).issues.some((i) => i.includes("unreachable"))).toBe(true);
+    });
+
+    it("reduces play turns with inventory and history", async () => {
+        const { emptyPlayWorld, reducePlayStep } = await import("../../src/features/canvas/lib/creative-harness/play-state");
+        const stepped = reducePlayStep(emptyPlayWorld("酒馆"), "拿起钥匙", {
+            narration: "你摸到一把铜钥匙。",
+            options: ["开门", "询问店主"],
+            inventoryAdd: ["铜钥匙"],
+            flagOps: { hasKey: true },
+        });
+        expect(stepped.worldState.turn).toBe(1);
+        expect(stepped.worldState.inventory).toContain("铜钥匙");
+        expect(stepped.worldState.flags.hasKey).toBe(true);
+        expect(stepped.worldState.history).toHaveLength(1);
+    });
+
+    it("builds a real EPUB zip with mimetype, NCX, and chapter xhtml", async () => {
+        const { buildEpubPackage } = await import("../../src/features/canvas/lib/creative-harness/export/epub");
+        const { unzipSync, strFromU8 } = await import("fflate");
+        const bytes = buildEpubPackage({
+            title: "测试书",
+            chapters: [
+                { id: "c1", title: "第一章", bodyMarkdown: "# 第一章\n\n他走出了城门。" },
+                { id: "c2", title: "第二章", bodyMarkdown: "# 第二章\n\n雨开始下了。" },
+            ],
+        });
+        expect(bytes.byteLength).toBeGreaterThan(100);
+        const files = unzipSync(bytes);
+        expect(strFromU8(files.mimetype)).toBe("application/epub+zip");
+        expect(files["META-INF/container.xml"]).toBeTruthy();
+        expect(files["OEBPS/content.opf"]).toBeTruthy();
+        expect(files["OEBPS/toc.ncx"]).toBeTruthy();
+        expect(files["OEBPS/chapters/chap-001.xhtml"]).toBeTruthy();
+        const opf = strFromU8(files["OEBPS/content.opf"]);
+        expect(opf).toContain('media-type="application/x-dtbncx+xml"');
+        expect(opf).toContain('spine toc="ncx"');
+        const ncx = strFromU8(files["OEBPS/toc.ncx"]);
+        expect(ncx).toContain("<ncx");
+        expect(ncx).toContain("第一章");
+        expect(ncx).toContain("chap-001.xhtml");
+        const opfId = opf.match(/urn:uuid:([a-f0-9-]+)/i)?.[1];
+        const ncxId = ncx.match(/urn:uuid:([a-f0-9-]+)/i)?.[1];
+        expect(opfId).toBeTruthy();
+        expect(ncxId).toBe(opfId);
+    });
+
+    it("preserves pause when user pauses after tick marks running", async () => {
+        // Incomplete foundation → writeChapters fails closed without LLM.
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+        });
+        const { buildScheduleJob, writeScheduleJob, tickScheduleDaemon, pauseScheduleDaemon } =
+            await import("../../src/features/canvas/lib/creative-harness/schedule-daemon");
+        const job = buildScheduleJob({ count: 2, intervalMs: 0, maxRetries: 1 });
+        await writeScheduleJob(files, job);
+
+        const originalWrite = files.writeText.bind(files);
+        let pausedMidFlight = false;
+        files.writeText = async (path, content) => {
+            await originalWrite(path, content);
+            if (!pausedMidFlight && path.includes("schedule-daemon") && content.includes('"running"')) {
+                pausedMidFlight = true;
+                await pauseScheduleDaemon(files, "pause-race");
+            }
+        };
+
+        const ticked = await tickScheduleDaemon({
+            projectId: "pause-race",
+            files,
+            llm: async () => "",
+        } as never);
+        expect(pausedMidFlight).toBe(true);
+        expect(ticked.job.status).toBe("paused");
+    });
+
+    it("uses local calendar dayKey (not UTC)", async () => {
+        const { dayKey } = await import("../../src/features/canvas/lib/creative-harness/schedule-daemon");
+        const local = new Date(2024, 0, 2, 1, 0, 0); // Jan 2 local
+        expect(dayKey(local)).toBe("2024-01-02");
+    });
+
+    it("builds safe FTS MATCH queries for CJK without operator injection", async () => {
+        const { buildFtsMatchQuery } = await import("../../src/features/canvas/lib/creative-harness/retrieval/bm25");
+        expect(buildFtsMatchQuery("龙骑士")).toContain("龙");
+        expect(buildFtsMatchQuery("龙骑士")).toContain(" OR ");
+        expect(buildFtsMatchQuery('foo AND bar "baz"')).not.toMatch(/\bAND\b/);
+        expect(buildFtsMatchQuery("NEAR(a,b)")).not.toContain("NEAR");
+        expect(buildFtsMatchQuery("")).toBe("");
+    });
+
+    it("resolves multi-volume chapter ownership", async () => {
+        const { resolveVolumeForChapter } = await import("../../src/features/canvas/lib/creative-harness/volumes");
+        const volumes = [
+            { index: 1, path: ".minimalist/volumes/volume-01.md", title: "上卷", body: "", chapterStart: 1, chapterEnd: 20 },
+            { index: 2, path: ".minimalist/volumes/volume-02.md", title: "下卷", body: "", chapterStart: 21, chapterEnd: 40 },
+        ];
+        expect(resolveVolumeForChapter(volumes, 5)?.title).toBe("上卷");
+        expect(resolveVolumeForChapter(volumes, 25)?.title).toBe("下卷");
+    });
+
+    it("queues overnight schedule daemon without blocking sync write", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+            ".minimalist/outline.md": "# o",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/current-state.md": "# state",
+            ".minimalist/hooks.md": "# hooks",
+            ".minimalist/chapter-summaries.md": "",
+            ".minimalist/volumes/volume-01.md": "# v1",
+        });
+        const result = await executeHarnessAction({
+            actionId: "schedule_write",
+            args: { count: 5, mode: "daemon", intervalMinutes: 30, dailyCap: 3, source: "explicit" },
+            env: { projectId: "sched", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        expect(result.meta?.mode).toBe("daemon");
+        expect(await files.exists(".minimalist/harness/schedule-daemon.json")).toBe(true);
+        const job = JSON.parse(await files.readText(".minimalist/harness/schedule-daemon.json")) as {
+            remaining: number;
+            intervalMs: number;
+            dailyCap: number;
+            maxRetries?: number;
+            keepAlive?: boolean;
+            status: string;
+        };
+        expect(job.remaining).toBe(5);
+        expect(job.intervalMs).toBe(30 * 60_000);
+        expect(job.dailyCap).toBe(3);
+        expect(job.maxRetries).toBe(3);
+        expect(job.keepAlive).toBe(true);
+        expect(job.status).toBe("queued");
+    });
+
+    it("auto-retries failed schedule ticks with backoff then marks failed", async () => {
+        // Incomplete foundation → writeChapters fails closed without LLM.
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+        });
+        const {
+            buildScheduleJob,
+            writeScheduleJob,
+            tickScheduleDaemon,
+            pauseScheduleDaemon,
+            resumeScheduleDaemon,
+            stopScheduleDaemonLoop,
+        } = await import("../../src/features/canvas/lib/creative-harness/schedule-daemon");
+        const job = buildScheduleJob({ count: 2, intervalMs: 1000, maxRetries: 2 });
+        await writeScheduleJob(files, job);
+
+        const env = { projectId: "retry", files, llm: async () => "" };
+
+        const t1 = await tickScheduleDaemon(env as never);
+        expect(t1.job.retryCount).toBe(1);
+        expect(t1.job.status).toBe("queued");
+        expect(t1.waited).toBe(true);
+        expect(t1.job.lastError).toMatch(/Foundation|not ready/i);
+
+        await writeScheduleJob(files, { ...t1.job, nextAt: new Date(0).toISOString() });
+        const t2 = await tickScheduleDaemon(env as never);
+        expect(t2.job.retryCount).toBe(2);
+        expect(t2.job.status).toBe("queued");
+
+        await writeScheduleJob(files, { ...t2.job, nextAt: new Date(0).toISOString() });
+        const t3 = await tickScheduleDaemon(env as never);
+        expect(t3.job.retryCount).toBe(3);
+        expect(t3.job.status).toBe("failed");
+
+        const paused = await pauseScheduleDaemon(files, "retry");
+        expect(paused?.status).toBe("paused");
+        const resumed = await resumeScheduleDaemon(files, "retry");
+        expect(resumed?.status).toBe("queued");
+        stopScheduleDaemonLoop("retry", true);
+    });
+
+    it("rebuilds FTS5 materials index when sql.js is available", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/materials/dragon.md": "---\npurpose: canon\n---\n\n龙骑士火息训练\n",
+        });
+        const result = await executeHarnessAction({
+            actionId: "ingest_material",
+            args: { title: "harbor", sourceText: "海港香料贸易", purpose: "lore", source: "explicit" },
+            env: { projectId: "fts", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        const retrieved = await executeHarnessAction({
+            actionId: "retrieve_material",
+            args: { query: "龙骑士", source: "explicit" },
+            env: { projectId: "fts", files, llm: async () => "" },
+        });
+        expect(retrieved.ok).toBe(true);
+        expect(retrieved.meta?.engine === "fts5" || retrieved.meta?.engine === "bm25").toBe(true);
+        const hits = retrieved.meta?.hits as Array<{ path: string }> | undefined;
+        expect(hits?.some((h) => h.path.includes("dragon"))).toBe(true);
+    });
+});

@@ -1,5 +1,6 @@
 mod mcp;
 mod media_api;
+mod overnight;
 mod tomato;
 
 use tauri::Manager;
@@ -47,6 +48,8 @@ pub fn run() {
             tomato::library_install_downloader,
             tomato::library_start_downloader,
             tomato::library_stop_downloader,
+            overnight::overnight_set_relaunch,
+            overnight::overnight_get_pending,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
