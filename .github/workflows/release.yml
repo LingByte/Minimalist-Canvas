@@ -14,7 +14,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read Bun version
+        id: bun
+        run: echo "version=$(tr -d '[:space:]' < .bun-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+
+      - name: Cache Bun install
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+            crates/tomato-library -> target
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Frontend check (typecheck / lint / vitest / scripts)
+        run: bun run check
+
+      - name: Coverage gate
+        run: bun run test:coverage
+
+      - name: Bundled skills integrity
+        run: bun run skills:sync:check
+
+      - name: Production frontend build
+        run: bun run build
+
+      - name: Assert dist output
+        run: test -f dist/index.html
+
+      - name: Format + clippy + cargo test
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/tomato-library/Cargo.toml -- --check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path crates/tomato-library/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path crates/tomato-library/Cargo.toml
+
   create-release:
+    needs: preflight
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.release.outputs.id }}
@@ -22,12 +83,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read version
+      - name: Read version and guard tag
         id: meta
         run: |
+          set -euo pipefail
           version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          expected="v${version}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${expected}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            pushed="${{ github.ref_name }}"
+            if [ "$pushed" != "$expected" ]; then
+              echo "::error::Git tag (${pushed}) must match tauri.conf.json version (${expected}). Bump with node scripts/bump-version.mjs then retag."
+              exit 1
+            fi
+          fi
 
       - name: Create or reuse GitHub release
         id: release
@@ -47,7 +117,7 @@ jobs:
           echo "Using release id ${id} for ${tag}"
 
   publish:
-    needs: create-release
+    needs: [create-release, preflight]
     strategy:
       fail-fast: false
       matrix:
@@ -88,8 +158,23 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Read Bun version
+        id: bun
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .bun-version)" >> "$GITHUB_OUTPUT"
+
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+
+      - name: Cache Bun install
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile

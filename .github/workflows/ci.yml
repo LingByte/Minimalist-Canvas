@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read Bun version
+        id: bun
+        run: echo "version=$(tr -d '[:space:]' < .bun-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+
+      - name: Cache Bun install
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Unit + integration + regression tests
+        run: bun run test
+
+      - name: Coverage gate
+        run: bun run test:coverage
+
+      - name: Script / release contract tests
+        run: bun run test:scripts
+
+      - name: Bundled skills integrity
+        run: bun run skills:sync:check
+
+      - name: Production frontend build
+        run: bun run build
+
+      - name: Assert dist output
+        run: test -f dist/index.html
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+            crates/tomato-library -> target
+
+      - name: Format check (Tauri crate)
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+
+      - name: Format check (tomato-library)
+        run: cargo fmt --manifest-path crates/tomato-library/Cargo.toml -- --check
+
+      - name: Clippy (Tauri crate)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Clippy (tomato-library)
+        run: cargo clippy --manifest-path crates/tomato-library/Cargo.toml --all-targets -- -D warnings
+
+      - name: Cargo test (Tauri crate)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Cargo test (tomato-library)
+        run: cargo test --manifest-path crates/tomato-library/Cargo.toml
+
+  deny:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          command: check
+          arguments: --all-features
