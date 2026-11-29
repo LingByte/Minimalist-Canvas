@@ -144,7 +144,42 @@ function* walkFiles(dir) {
     }
 }
 
+function checkBundled() {
+    const manifestPath = join(outDir, "manifest.json");
+    if (!existsSync(manifestPath)) {
+        console.error("Missing skills/bundled/manifest.json");
+        process.exit(1);
+    }
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const skillDirs = readdirSync(outDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && existsSync(join(outDir, entry.name, "SKILL.md")))
+        .map((entry) => entry.name)
+        .sort();
+    const listed = (manifest.skills || []).map((item) => item.name).sort();
+    if (manifest.count !== skillDirs.length) {
+        console.error(`manifest.count=${manifest.count} but found ${skillDirs.length} SKILL.md dirs`);
+        process.exit(1);
+    }
+    if (listed.length !== skillDirs.length || listed.some((name, i) => name !== skillDirs[i])) {
+        console.error("manifest.skills names do not match skills/bundled/*/SKILL.md directories");
+        console.error("manifest:", listed.join(", "));
+        console.error("dirs:", skillDirs.join(", "));
+        process.exit(1);
+    }
+    for (const name of listed) {
+        if (!existsSync(join(outDir, name, "SKILL.md"))) {
+            console.error(`missing SKILL.md for ${name}`);
+            process.exit(1);
+        }
+    }
+    console.log(`skills:sync --check ok (${manifest.count} skills)`);
+}
+
 function main() {
+    if (process.argv.includes("--check")) {
+        checkBundled();
+        return;
+    }
     const shouldFetch = process.argv.includes("--fetch");
     if (shouldFetch) ensureVendor();
     if (!existsSync(vendorDir)) {
