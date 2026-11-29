@@ -155,7 +155,7 @@ bun run tauri:build
 | `bun run check` | typecheck + lint + test + scripts |
 | `bun run ci` | check + coverage + build + Rust + skills check |
 
-See [docs/TESTING.md](./docs/TESTING.md). Version source of truth: `package.json` / `src-tauri/tauri.conf.json` / `src/features/canvas/VERSION`.
+See [docs/TESTING.md](./docs/TESTING.md). Spec-driven changes: [docs/OPENSPEC.md](./docs/OPENSPEC.md). Version source of truth: `package.json` / `src-tauri/tauri.conf.json` / `src/features/canvas/VERSION`.
 
 Build artifacts typically land under:
 
@@ -183,6 +183,7 @@ src-tauri/target/release/bundle/nsis/
 - **Releases**: [github.com/LingByte/Minimalist-Canvas/releases](https://github.com/LingByte/Minimalist-Canvas/releases)
 - **Auto-update notes**: [docs/AUTO_UPDATE.md](./docs/AUTO_UPDATE.md)
 - **Release guide**: [docs/RELEASE.md](./docs/RELEASE.md)
+- **OpenSpec**: [docs/OPENSPEC.md](./docs/OPENSPEC.md)
 
 ---
 

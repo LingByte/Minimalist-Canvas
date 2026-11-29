@@ -1,0 +1,42 @@
+schema: spec-driven
+
+# Project-wide facts for OpenSpec artifacts / apply / archive.
+# Keep this short — prefer facts agents cannot infer from the tree alone.
+context: |
+  Product: Minimalist Canvas / 至简画布 — local-first Tauri desktop creative studio
+  (canvas storyboard, image/video/voice workbenches, prompts, assets, skills).
+  Stack: Bun + Rsbuild + React + Tauri 2; canvas feature lives at src/features/canvas
+  with `@canvas` alias (not infinite-canvas path). Branding must stay 至简画布 /
+  Minimalist Canvas; do not resurrect “无限画布” / Infinite Canvas product naming.
+  Package manager: Bun (pin in .bun-version). Gates: `bun run check` / `bun run ci`.
+  Tests: Vitest unit + integration + regressions under tests/; no Playwright e2e.
+  Desktop release: GitHub Actions release.yml (macOS dmg + Windows nsis + latest.json);
+  bump with `node scripts/bump-version.mjs <version>` (package / tauri / Cargo / VERSION).
+  Prefer source-contract regressions for product invariants over new e2e suites.
+  UI copy: zh-CN + en-US locales must stay in parity for user-facing surfaces.
+
+rules:
+  proposal:
+    - State platform impact (macOS / Windows / web preview) when behavior differs.
+    - Call out whether CHANGELOG Unreleased / VERSION bump is required.
+    - Keep out-of-scope explicit (especially unrelated refactors).
+  specs:
+    - Prefer concrete scenarios (WHEN/THEN) for user-visible flows.
+    - Name storage keys, routes, and Tauri commands when they are part of the contract.
+  design:
+    - Prefer extending src/features/canvas over new top-level feature folders.
+    - Call out Tauri vs web-only constraints (fs-store, media API :17373, updater).
+  tasks:
+    - Include a verification task that runs the relevant bun / cargo gate.
+    - Split frontend vs Rust/Tauri work when both change.
+
+operations:
+  apply:
+    guidance:
+      - Do not commit unless the user asks.
+      - Run focused tests for touched surfaces; use `bun run check` before claiming done on wide changes.
+      - Keep branding and `@canvas` path invariants intact.
+  archive:
+    guidance:
+      - Summarize what landed vs what was deferred.
+      - Note any follow-ups for CHANGELOG / release if shipping behavior changed.

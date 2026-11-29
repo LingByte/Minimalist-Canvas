@@ -155,7 +155,7 @@ bun run tauri:build
 | `bun run check` | typecheck + lint + test + scripts |
 | `bun run ci` | check + coverage + build + Rust + skills check |
 
-测试分层说明见 [docs/TESTING.md](./docs/TESTING.md)。版本以 `package.json` / `src-tauri/tauri.conf.json` / `src/features/canvas/VERSION` 为准。
+测试分层说明见 [docs/TESTING.md](./docs/TESTING.md)。规格驱动改动见 [docs/OPENSPEC.md](./docs/OPENSPEC.md)。版本以 `package.json` / `src-tauri/tauri.conf.json` / `src/features/canvas/VERSION` 为准。
 
 构建产物大致在：
 
@@ -183,6 +183,7 @@ src-tauri/target/release/bundle/nsis/
 - **发布页**：[github.com/LingByte/Minimalist-Canvas/releases](https://github.com/LingByte/Minimalist-Canvas/releases)
 - **自动更新说明**：[docs/AUTO_UPDATE.md](./docs/AUTO_UPDATE.md)
 - **发版指南**：[docs/RELEASE.md](./docs/RELEASE.md)
+- **OpenSpec**：[docs/OPENSPEC.md](./docs/OPENSPEC.md)
 
 ---
 
