@@ -143,8 +143,19 @@ bun run tauri:build
 | `bun run tauri:build` | Production installers |
 | `bun run typecheck` | TypeScript check |
 | `bun run lint` | oxlint |
+| `bun run test` | Vitest (unit + integration + regression) |
+| `bun run test:unit` | Colocated unit tests |
+| `bun run test:integration` | Multi-module integration tests |
+| `bun run test:regression` | Business / branding / version contracts |
+| `bun run test:coverage` | Vitest coverage gate |
+| `bun run test:scripts` | Release / CI contracts (`node:test`) |
+| `bun run test:rust` | Cargo tests (Tauri + tomato-library) |
+| `bun run build` | Production frontend (`dist/`) |
+| `bun run skills:sync:check` | Bundled skills manifest integrity |
+| `bun run check` | typecheck + lint + test + scripts |
+| `bun run ci` | check + coverage + build + Rust + skills check |
 
-Version source of truth: `package.json` / `src-tauri/tauri.conf.json`.
+See [docs/TESTING.md](./docs/TESTING.md). Version source of truth: `package.json` / `src-tauri/tauri.conf.json` / `src/features/canvas/VERSION`.
 
 Build artifacts typically land under:
 

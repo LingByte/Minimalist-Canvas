@@ -143,8 +143,19 @@ bun run tauri:build
 | `bun run tauri:build` | 生产安装包 |
 | `bun run typecheck` | TypeScript 检查 |
 | `bun run lint` | oxlint |
+| `bun run test` | Vitest（单元 + 集成 + 回归） |
+| `bun run test:unit` | 源码旁单元测试 |
+| `bun run test:integration` | 多模块集成测试 |
+| `bun run test:regression` | 业务 / 品牌 / 版本契约 |
+| `bun run test:coverage` | Vitest 覆盖率门禁 |
+| `bun run test:scripts` | 发包 / CI 契约（node:test） |
+| `bun run test:rust` | Cargo 测试（Tauri + tomato-library） |
+| `bun run build` | 前端生产构建（`dist/`） |
+| `bun run skills:sync:check` | 内置技能包清单完整性 |
+| `bun run check` | typecheck + lint + test + scripts |
+| `bun run ci` | check + coverage + build + Rust + skills check |
 
-版本以 `package.json` / `src-tauri/tauri.conf.json` 为准。
+测试分层说明见 [docs/TESTING.md](./docs/TESTING.md)。版本以 `package.json` / `src-tauri/tauri.conf.json` / `src/features/canvas/VERSION` 为准。
 
 构建产物大致在：
 
