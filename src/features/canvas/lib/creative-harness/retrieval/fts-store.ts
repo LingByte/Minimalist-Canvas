@@ -40,17 +40,19 @@ function canResolveNodeWasm(): boolean {
 async function loadSql(): Promise<SqlJsStatic> {
     if (!sqlPromise) {
         sqlPromise = (async () => {
-            const mod = await import("sql.js/dist/sql-wasm.js");
+            // Node/Vitest: classic sql-wasm.js (sync file locate works).
+            // Browser/Tauri: sql-wasm-browser.js (no __filename/__dirname parse warnings).
+            const mod = canResolveNodeWasm()
+                ? await import("sql.js/dist/sql-wasm.js")
+                : await import("sql.js/dist/sql-wasm-browser.js");
             const initSqlJs =
                 (mod as { default?: (cfg?: unknown) => Promise<SqlJsStatic> }).default ||
                 (mod as unknown as (cfg?: unknown) => Promise<SqlJsStatic>);
             return initSqlJs({
                 locateFile: (file: string) => {
                     if (canResolveNodeWasm()) {
-                        // Vitest / Node: absolute path under repo.
                         return `${process.cwd()}/node_modules/sql.js/dist/${file}`;
                     }
-                    // Tauri / real browser: public/sql-wasm.wasm
                     return `/${file}`;
                 },
             });

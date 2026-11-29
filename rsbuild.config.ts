@@ -48,6 +48,11 @@ export default defineConfig(({ envMode }) => {
         'react-dom': path.resolve(__dirname, './node_modules/react-dom'),
         'react/jsx-runtime': path.resolve(__dirname, './node_modules/react/jsx-runtime.js'),
         'react/jsx-dev-runtime': path.resolve(__dirname, './node_modules/react/jsx-dev-runtime.js'),
+        // Keep the Node sql.js build out of the browser graph (avoids __filename/__dirname warnings).
+        'sql.js/dist/sql-wasm.js': path.resolve(
+          __dirname,
+          './node_modules/sql.js/dist/sql-wasm-browser.js',
+        ),
       },
     },
     tools: {
@@ -64,6 +69,18 @@ export default defineConfig(({ envMode }) => {
           'node:path': false,
           'node:crypto': false,
         }
+        config.node = {
+          ...(typeof config.node === 'object' && config.node ? config.node : {}),
+          __filename: true,
+          __dirname: true,
+        }
+        config.ignoreWarnings = [
+          ...(Array.isArray(config.ignoreWarnings) ? config.ignoreWarnings : []),
+          {
+            module: /sql\.js/,
+            message: /__filename|__dirname/,
+          },
+        ]
         // sql.js embeds a Node branch with require("node:fs"); ignore node: URIs in the browser graph.
         config.plugins = [
           ...(config.plugins || []),

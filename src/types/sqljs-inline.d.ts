@@ -25,3 +25,8 @@ declare module "sql.js/dist/sql-wasm.js" {
     const initSqlJs: InitSqlJs;
     export default initSqlJs;
 }
+
+declare module "sql.js/dist/sql-wasm-browser.js" {
+    const initSqlJs: InitSqlJs;
+    export default initSqlJs;
+}
