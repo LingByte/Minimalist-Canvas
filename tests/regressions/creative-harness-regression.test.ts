@@ -17,75 +17,80 @@ import {
 const root = path.resolve(import.meta.dirname, "../..");
 
 describe("creative harness parity", () => {
-    it("registers the full InkOS-parity action surface", () => {
+    it("registers the full creative harness action surface", () => {
         const ids = listRegisteredActions().map((a) => a.actionId).sort();
         expect(ids).toEqual(
             [
                 "analytics_snapshot",
+                "apply_forecast_to_focus",
+                "bind_reference_novel",
+                "book_status",
+                "commit_rewrite_workspace",
+                "configure_notify",
+                "configure_research_api",
                 "connect_choice",
                 "continuation_import",
+                "cover_revise",
                 "create_book",
                 "crew_roundtable",
+                "delete_latest_chapter",
                 "detect_aigc",
-                "export_manuscript",
-                "forecast_branches",
-                "illustrate_play",
-                "import_story",
-                "market_research",
-                "schedule_write",
-                "select_forecast_branch",
-                "style_analyze",
-                "style_import",
+                "discard_rewrite_workspace",
                 "draft_structure",
+                "export_manuscript",
                 "fanfic_create",
+                "forecast_branches",
                 "generate_cover",
+                "get_forecast",
+                "grep_workspace",
+                "illustrate_play",
                 "imitation_create",
+                "import_canon",
+                "import_chapters",
+                "import_story",
+                "ingest_material",
+                "inspect_play",
+                "inspect_story_graph",
+                "inspect_work",
                 "interactive_film_create",
+                "list_works",
+                "market_research",
+                "patch_chapter_text",
+                "play_edit",
+                "play_revise",
                 "play_start",
                 "play_step",
+                "preview_rewrite_workspace",
+                "recover_chapter",
+                "refresh_fanfic_canon",
                 "remove_node",
+                "rename_entity",
+                "replace_chapter_text",
+                "retrieve_material",
                 "resync_chapter_state",
                 "review_chapter",
                 "revise_chapter",
                 "revise_foundation",
-                "spawn_crew_worker",
+                "rewrite_chapter",
+                "schedule_write",
                 "script_create",
-                "short_fiction_revise",
-                "short_fiction_run",
-                "spinoff_create",
-                "storyboard_create",
-                "translation_create",
-                "write_chapters",
-                "cover_revise",
+                "script_revise",
+                "select_forecast_branch",
                 "set_author_intent",
                 "set_current_focus",
-                "write_truth_file",
-                "patch_chapter_text",
-                "replace_chapter_text",
-                "delete_latest_chapter",
-                "rename_entity",
-                "import_chapters",
-                "import_canon",
-                "refresh_fanfic_canon",
-                "ingest_material",
-                "retrieve_material",
-                "list_works",
-                "inspect_work",
-                "grep_workspace",
-                "get_forecast",
-                "play_revise",
-                "play_edit",
-                "inspect_play",
-                "inspect_story_graph",
-                "translation_revise",
-                "translation_export",
-                "script_revise",
+                "short_fiction_revise",
+                "short_fiction_run",
+                "spawn_crew_worker",
+                "spinoff_create",
+                "storyboard_create",
                 "storyboard_revise",
-                "configure_notify",
-                "rewrite_chapter",
-                "apply_forecast_to_focus",
-                "recover_chapter",
-                "book_status",
+                "style_analyze",
+                "style_import",
+                "translation_create",
+                "translation_export",
+                "translation_revise",
+                "write_chapters",
+                "write_truth_file",
             ].sort(),
         );
         expect(getRegisteredAction("nope")).toBeUndefined();
@@ -616,6 +621,51 @@ describe("creative harness parity", () => {
         expect(dayKey(local)).toBe("2024-01-02");
     });
 
+    it("bind_reference_novel persists provenance and ingests material purpose", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+            ".minimalist/outline.md": "# o",
+            ".minimalist/writing-rules.md": "# r",
+            ".minimalist/current-state.md": "# state",
+            ".minimalist/hooks.md": "# hooks",
+            ".minimalist/chapter-summaries.md": "",
+        });
+        const result = await executeHarnessAction({
+            actionId: "bind_reference_novel",
+            args: {
+                purpose: "material",
+                title: "参考书甲",
+                sourceText: "第一章\n\n他在雨里走了很久。句式短促，口吻克制。\n\n第二章\n\n她没有回头。",
+                source: "explicit",
+            },
+            env: { projectId: "ref", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        expect(result.persistedPaths.some((p) => p.includes(".minimalist/references/"))).toBe(true);
+        expect(result.persistedPaths.some((p) => p.includes(".minimalist/materials/"))).toBe(true);
+    });
+
+    it("slugifies reference titles for material paths", async () => {
+        const { slugifyReferenceTitle } = await import("../../src/features/canvas/lib/creative-harness/library-reference");
+        expect(slugifyReferenceTitle("大奉打更人!!")).toContain("大奉打更人");
+        expect(slugifyReferenceTitle("")).toBe("reference");
+    });
+
+    it("spread-samples long novels instead of only the first chapters", async () => {
+        const { pickChapterIndexes } = await import("../../src/features/canvas/lib/creative-harness/library-reference");
+        const picked = pickChapterIndexes(700, 16, "spread");
+        expect(picked[0]).toBe(0);
+        expect(picked[picked.length - 1]).toBe(699);
+        expect(picked.length).toBeLessThanOrEqual(16);
+        expect(picked.some((i) => i > 100 && i < 600)).toBe(true);
+    });
+
+    it("formats harness cancel errors for humans", async () => {
+        const { formatHarnessError } = await import("../../src/features/canvas/lib/creative-harness/harness-errors");
+        expect(formatHarnessError("action_cancelled", "zh")).toMatch(/中断/);
+        expect(formatHarnessError("confirmation_required:rewrite_chapter", "zh")).toMatch(/确认/);
+    });
+
     it("builds safe FTS MATCH queries for CJK without operator injection", async () => {
         const { buildFtsMatchQuery } = await import("../../src/features/canvas/lib/creative-harness/retrieval/bm25");
         expect(buildFtsMatchQuery("龙骑士")).toContain("龙");
@@ -729,5 +779,83 @@ describe("creative harness parity", () => {
         expect(retrieved.meta?.engine === "fts5" || retrieved.meta?.engine === "bm25").toBe(true);
         const hits = retrieved.meta?.hits as Array<{ path: string }> | undefined;
         expect(hits?.some((h) => h.path.includes("dragon"))).toBe(true);
+    });
+
+    it("stages rewrite workspace then commits atomically", async () => {
+        const { stageRewriteWorkspace, commitRewriteWorkspace, buildUnifiedDiff, buildLengthBill } = await import(
+            "../../src/features/canvas/lib/creative-harness"
+        );
+        const bill = buildLengthBill(1000, 2000);
+        expect(bill.inHardRange).toBe(false);
+        expect(bill.note).toMatch(/未截断/);
+        expect(buildUnifiedDiff("a\nb", "a\nc").includes("-b")).toBe(true);
+
+        const files = createMemoryHarnessFileStore({
+            "chapters/chapter-01.md": "# 一\n\n旧稿\n",
+        });
+        const staged = await stageRewriteWorkspace(files, {
+            chapterNumber: 1,
+            nextBody: "# 一\n\n新稿\n",
+            mode: "rework",
+        });
+        expect(staged.paths.some((p) => p.includes(".workspace.md"))).toBe(true);
+        expect(await files.readText("chapters/chapter-01.md")).toContain("旧稿");
+        const committed = await commitRewriteWorkspace(files, 1);
+        expect(committed.ok).toBe(true);
+        expect(await files.readText("chapters/chapter-01.md")).toContain("新稿");
+
+        const settleFiles = createMemoryHarnessFileStore({
+            "chapters/chapter-01.md": "# 一\n\n旧\n",
+            ".minimalist/current-state.md": "# 状态\n",
+            ".minimalist/hooks.md": "# 伏笔\n",
+            ".minimalist/chapter-summaries.md": "",
+            ".minimalist/runtime/chapter-01.workspace.md": "# 一\n\n新\n",
+            ".minimalist/runtime/chapter-01.prev.md": "# 一\n\n旧\n",
+            ".minimalist/runtime/chapter-01.workspace.json": JSON.stringify({
+                version: 1,
+                chapterNumber: 1,
+                mode: "rework",
+                stagedAt: new Date().toISOString(),
+                sourcePath: "chapters/chapter-01.md",
+                workspacePath: ".minimalist/runtime/chapter-01.workspace.md",
+                prevPath: ".minimalist/runtime/chapter-01.prev.md",
+                status: "staged",
+            }),
+            ".minimalist/runtime/chapter-01.diff.md": "diff\n",
+        });
+        const viaAction = await executeHarnessAction({
+            actionId: "commit_rewrite_workspace",
+            args: { chapterNumber: 1, source: "explicit" },
+            env: {
+                projectId: "rw",
+                files: settleFiles,
+                llm: async () =>
+                    JSON.stringify({
+                        currentStateMd: "# 状态\n新结算\n",
+                        hooksMd: "# 伏笔\n",
+                        summaryLine: "- 第1章结算",
+                        observations: ["settled"],
+                    }),
+            },
+        });
+        expect(viaAction.ok).toBe(true);
+        expect(viaAction.persistedPaths).toContain(".minimalist/current-state.md");
+        expect(await settleFiles.readText(".minimalist/current-state.md")).toContain("新结算");
+        expect((viaAction.observations || []).join(" ")).toMatch(/Committed|settled/i);
+    });
+
+    it("stores notify config with channel inference", async () => {
+        const files = createMemoryHarnessFileStore({});
+        const result = await executeHarnessAction({
+            actionId: "configure_notify",
+            args: {
+                webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test",
+                source: "explicit",
+            },
+            env: { projectId: "n", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(true);
+        const cfg = JSON.parse(await files.readText(".minimalist/harness/notify.json")) as { channel?: string };
+        expect(cfg.channel).toBe("feishu");
     });
 });
