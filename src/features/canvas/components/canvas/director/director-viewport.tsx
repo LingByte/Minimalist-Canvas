@@ -277,7 +277,7 @@ export const DirectorViewport = forwardRef<DirectorViewportHandle, DirectorViewp
 
     return (
         // data-renderer-ready 直接来自 directorCaptureUsable：capture context 已登记且未 lost。
-        // 这是真实就绪信号，供 E2E 在触发 context loss 前确定监听器已安装。
+        // Real readiness signal — listeners must be installed before any context-loss probe.
         <div ref={shellRef} className="director-viewport-shell" data-drawing-actor-path={props.drawActorPath ? "true" : "false"} data-drawing-camera-path={props.drawCameraPath ? "true" : "false"} data-renderer-ready={directorCaptureUsable(capture) ? "true" : "false"}>
             <DirectorViewportErrorBoundary key={`boundary-${retryKey}`} onRelease={releaseCapture} onRetry={retry}>
                 <DirectorCanvasSurface

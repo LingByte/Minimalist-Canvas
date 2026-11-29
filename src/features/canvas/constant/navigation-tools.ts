@@ -93,10 +93,7 @@ export type NavigationVisibility = {
     desktop?: boolean;
 };
 
-export function isNavigationToolVisible(
-    tool: (typeof navigationTools)[number] | NavigationTool,
-    visibility: NavigationVisibility = {},
-) {
+export function isNavigationToolVisible(tool: NavigationTool, visibility: NavigationVisibility = {}) {
     if (tool.requiresStorage && !visibility.storageReady) return false;
     if (tool.requiresDesktop && !visibility.desktop) return false;
     return true;
@@ -122,8 +119,8 @@ export function navigationToolHref(slug: NavigationToolSlug | string) {
 
 export function navigationToolActive(slug: NavigationToolSlug | string, pathSlug: string | undefined) {
     if (!pathSlug) return false;
-    const tool = navigationTools.find((item) => item.slug === slug);
+    const tool = navigationTools.find((item) => item.slug === slug) as NavigationTool | undefined;
     if (!tool) return false;
-    if (tool.matchSlugs) return tool.matchSlugs.includes(pathSlug);
+    if (tool.matchSlugs?.length) return tool.matchSlugs.includes(pathSlug);
     return tool.slug === pathSlug;
 }

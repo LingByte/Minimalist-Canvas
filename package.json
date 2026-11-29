@@ -3,6 +3,10 @@
   "version": "0.1.16",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.4.0",
+  "engines": {
+    "bun": ">=1.4.0"
+  },
   "scripts": {
     "dev": "rsbuild dev",
     "build": "rsbuild build",
@@ -12,7 +16,18 @@
     "tauri:build": "tauri build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:regression": "vitest run --project regression",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:scripts": "node --test scripts/*.test.mjs",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path crates/tomato-library/Cargo.toml",
+    "check": "bun run typecheck && bun run lint && bun run test && bun run test:scripts",
+    "ci": "bun run check && bun run test:coverage && bun run build && bun run test:rust && bun run skills:sync:check",
     "skills:sync": "bun scripts/sync-bundled-skills.mjs",
+    "skills:sync:check": "bun scripts/sync-bundled-skills.mjs --check",
     "skills:fetch": "bun scripts/sync-bundled-skills.mjs --fetch"
   },
   "dependencies": {
@@ -76,15 +91,21 @@
     "@rsbuild/plugin-react": "^2.1.0",
     "@rsbuild/plugin-tailwindcss": "^2.0.3",
     "@tauri-apps/cli": "^2.1.0",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
     "@types/file-saver": "^2.0.7",
     "@types/node": "^26.1.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@types/three": "^0.186.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "@xyflow/react": "^12.11.1",
+    "jsdom": "^31.0.1",
     "oxlint": "^1.72.0",
     "shadcn": "^4.12.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "react": "19.2.8",

@@ -29,6 +29,9 @@ src-tauri/gen/
 # Temp
 *.tmp
 
+# Test / coverage
+coverage/
+
 # Updater signing keys (never commit)
 .tauri/
 
