@@ -1,0 +1,128 @@
+/* Editor markdown preview — denser prose + mermaid chrome */
+.mc-md-preview {
+  background: transparent;
+}
+
+.mc-md-streamdown {
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.mc-md-streamdown h1,
+.mc-md-streamdown h2,
+.mc-md-streamdown h3,
+.mc-md-streamdown h4 {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  scroll-margin-top: 1rem;
+}
+
+.mc-md-streamdown h1 {
+  font-size: 1.55rem;
+  margin: 0 0 0.75rem;
+}
+
+.mc-md-streamdown h2 {
+  font-size: 1.25rem;
+  margin: 1.4rem 0 0.55rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.mc-md-streamdown h3 {
+  font-size: 1.05rem;
+  margin: 1.15rem 0 0.4rem;
+}
+
+.mc-md-streamdown p,
+.mc-md-streamdown ul,
+.mc-md-streamdown ol,
+.mc-md-streamdown blockquote,
+.mc-md-streamdown pre,
+.mc-md-streamdown table {
+  margin-block: 0.65rem;
+}
+
+.mc-md-streamdown blockquote {
+  border-left: 3px solid color-mix(in srgb, currentColor 22%, transparent);
+  padding-left: 0.85rem;
+  opacity: 0.88;
+}
+
+.mc-md-streamdown hr {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  margin: 1.25rem 0;
+}
+
+.mc-md-streamdown img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.mc-md-streamdown table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.mc-md-streamdown th,
+.mc-md-streamdown td {
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding: 0.4rem 0.65rem;
+  text-align: left;
+}
+
+.mc-md-streamdown th {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-weight: 600;
+}
+
+.mc-md-streamdown [data-streamdown="mermaid-block"],
+.mc-md-streamdown .mermaid,
+.mc-md-streamdown figure {
+  margin: 1rem 0;
+}
+
+.mc-md-streamdown [data-streamdown="mermaid-block"] svg,
+.mc-md-streamdown .mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.mc-md-mermaid-error {
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, #ef4444 35%, transparent);
+  background: color-mix(in srgb, #ef4444 8%, transparent);
+}
+
+.mc-md-mermaid-error-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.mc-md-mermaid-error-detail {
+  font-size: 12px;
+  opacity: 0.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mc-md-mermaid-retry {
+  margin-top: 0.55rem;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font-size: 11px;
+  cursor: pointer;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+
+.mc-md-mermaid-retry:hover {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}

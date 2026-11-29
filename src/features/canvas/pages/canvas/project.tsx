@@ -79,8 +79,10 @@ import { useCanvasSidePanelStore } from "@canvas/stores/use-canvas-side-panel-st
 import { useGenerationLogsBadgeStore } from "@canvas/stores/use-generation-logs-badge-store";
 import { CanvasZoomControls } from "@canvas/components/canvas/canvas-zoom-controls";
 import { CanvasToolsDrawer } from "@canvas/components/canvas/canvas-tools-drawer";
+import { ProjectEditorShell } from "@canvas/components/project/project-editor-shell";
 import { useAgentStore } from "@canvas/stores/use-agent-store";
 import { useCanvasStore, type CanvasProject } from "@canvas/stores/canvas/use-canvas-store";
+import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
 import { useAgentBridge } from "@canvas/pages/canvas/hooks/use-agent-bridge";
 import { usePluginHost } from "@canvas/pages/canvas/hooks/use-plugin-host";
 import { useCanvasHost } from "@canvas/integration/canvas-host-context";
@@ -309,6 +311,22 @@ function InfiniteCanvasPage() {
     const projectId = params.id || "";
     const agentPanelOpen = useAgentStore((state) => state.panelOpen);
     const toggleAgentPanel = useAgentStore((state) => state.togglePanel);
+    const openAgentPanel = useAgentStore((state) => state.openPanel);
+    const setAgentState = useAgentStore((state) => state.setAgentState);
+    const workspaceMode = useProjectWorkspaceModeStore((state) => state.mode);
+    const bindWorkspaceProject = useProjectWorkspaceModeStore((state) => state.bindProject);
+    const setWorkspaceMode = useProjectWorkspaceModeStore((state) => state.setMode);
+
+    useEffect(() => {
+        bindWorkspaceProject(projectId);
+    }, [bindWorkspaceProject, projectId]);
+
+    useEffect(() => {
+        if (workspaceMode !== "editor") return;
+        openAgentPanel();
+        const width = useAgentStore.getState().width;
+        if (width < 440) setAgentState({ width: 480 });
+    }, [openAgentPanel, setAgentState, workspaceMode]);
     const containerRef = useRef<HTMLDivElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const uploadTargetRef = useRef<{ nodeId?: string; position?: Position } | null>(null);
@@ -1321,14 +1339,15 @@ function InfiniteCanvasPage() {
 
     const createAndOpenProject = useCallback(() => {
         const title = t("canvas.defaultTitle", { count: useCanvasStore.getState().projects.length + 1 });
-        const id = createProject(title);
+        const kind = useCanvasStore.getState().projects.find((item) => item.id === projectId)?.kind || "novel";
+        const id = createProject(title, { kind });
         if (isTauri()) {
-            void ensureMinimalistProjectWorkspace(id, title).catch((error) => {
+            void ensureMinimalistProjectWorkspace(id, title, kind).catch((error) => {
                 console.warn("[project] workspace scaffold failed", error);
             });
         }
         navigate(`/canvas/${id}`);
-    }, [createProject, navigate, t]);
+    }, [createProject, navigate, projectId, t]);
 
     const deleteCurrentProject = useCallback(async () => {
         try {
@@ -4933,7 +4952,9 @@ function InfiniteCanvasPage() {
 
     return (
         <main className="flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
-            <CanvasSidePanel nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={focusNode} onPreviewNode={setPreviewNodeId} />
+            {workspaceMode === "canvas" ? (
+                <CanvasSidePanel nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={focusNode} onPreviewNode={setPreviewNodeId} />
+            ) : null}
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 <CanvasTopBar
                     projectId={projectId}
@@ -4966,8 +4987,20 @@ function InfiniteCanvasPage() {
                     onVersionRestored={(project) => void handleVersionRestored(project)}
                     agentOpen={agentPanelOpen}
                     onToggleAgent={toggleAgentPanel}
+                    workspaceMode={workspaceMode}
+                    onWorkspaceModeChange={setWorkspaceMode}
                 />
 
+                {workspaceMode === "editor" ? (
+                    <ProjectEditorShell
+                        projectId={projectId}
+                        title={currentProject?.title || t("canvas.projectPage.untitledCanvas")}
+                        onOpenFolder={isTauri() ? openCanvasFolder : undefined}
+                    />
+                ) : null}
+
+                {workspaceMode === "canvas" ? (
+                <>
                 <InfiniteCanvas
                     containerRef={containerRef}
                     viewport={viewport}
@@ -5173,6 +5206,8 @@ function InfiniteCanvasPage() {
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
 
                 <CanvasZoomControls scale={viewport.k} onScaleChange={setZoomScale} onReset={resetViewport} onFit={() => setViewport(viewportToFitNodes(nodesRef.current, size))} onArrange={arrangeNodes} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
+                </>
+                ) : null}
                 <CloudUploadProgress />
                 <CanvasToolsDrawer
                     open={toolsDrawerOpen}

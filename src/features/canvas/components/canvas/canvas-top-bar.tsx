@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, CloudUpload, Download, FolderOpen, History, Images, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
+import { Bot, Check, ChevronDown, CloudUpload, Download, FolderOpen, History, Images, LayoutTemplate, PenLine, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown, Tooltip } from "antd";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,7 @@ import { UserStatusActions } from "@canvas/components/layout/user-status-actions
 import { useCanvasHost } from "@canvas/integration/canvas-host-context";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { useCanvasStore, type CanvasProject } from "@canvas/stores/canvas/use-canvas-store";
+import type { ProjectWorkspaceMode } from "@canvas/stores/use-project-workspace-mode-store";
 import { useThemeStore } from "@canvas/stores/use-theme-store";
 
 export function CanvasTopBar({
@@ -36,6 +37,8 @@ export function CanvasTopBar({
     onVersionRestored,
     agentOpen,
     onToggleAgent,
+    workspaceMode = "canvas",
+    onWorkspaceModeChange,
 }: {
     projectId: string;
     title: string;
@@ -61,6 +64,8 @@ export function CanvasTopBar({
     onVersionRestored: (project: CanvasProject) => void;
     agentOpen: boolean;
     onToggleAgent: () => void;
+    workspaceMode?: ProjectWorkspaceMode;
+    onWorkspaceModeChange?: (mode: ProjectWorkspaceMode) => void;
 }) {
     const colorTheme = useThemeStore((state) => state.theme);
     const { t } = useTranslation();
@@ -211,12 +216,42 @@ export function CanvasTopBar({
                 </div>
 
                 <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+                    {onWorkspaceModeChange ? (
+                        <div
+                            className="flex h-10 items-center gap-0.5 rounded-xl border p-0.5 shadow-lg backdrop-blur"
+                            style={chipStyle}
+                            role="group"
+                            aria-label={t("canvas.workspaceMode.label")}
+                        >
+                            {(
+                                [
+                                    { mode: "canvas" as const, icon: LayoutTemplate, label: t("canvas.workspaceMode.canvas") },
+                                    { mode: "editor" as const, icon: PenLine, label: t("canvas.workspaceMode.editor") },
+                                ] as const
+                            ).map(({ mode, icon: Icon, label }) => {
+                                const active = workspaceMode === mode;
+                                return (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition"
+                                        style={active ? activeBtn : { color: theme.node.text }}
+                                        aria-pressed={active}
+                                        onClick={() => onWorkspaceModeChange(mode)}
+                                    >
+                                        <Icon className="size-3.5 opacity-80" />
+                                        <span className="hidden sm:inline">{label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    ) : null}
                     <Tooltip title={saveHint}>
                         <Button
                             type="text"
                             loading={saveSaving}
                             onClick={onSaveProject}
-                            className="!flex !h-10 !items-center !gap-1.5 !rounded-xl !px-2.5"
+                            className="!relative !grid !h-10 !w-10 !place-items-center !rounded-xl !p-0"
                             style={{
                                 background: saveDirty ? theme.toolbar.activeBg : theme.toolbar.panel,
                                 color: theme.node.text,
@@ -226,8 +261,9 @@ export function CanvasTopBar({
                             icon={!saveSaving ? <CloudUpload className="size-4" /> : undefined}
                             aria-label={saveLabel}
                         >
-                            <span className="hidden text-xs font-medium sm:inline">{saveLabel}</span>
-                            {saveDirty && !saveSaving ? <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" /> : null}
+                            {saveDirty && !saveSaving ? (
+                                <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                            ) : null}
                         </Button>
                     </Tooltip>
                     <div className="flex h-10 items-center gap-0.5 rounded-xl border px-1 shadow-lg backdrop-blur" style={chipStyle}>

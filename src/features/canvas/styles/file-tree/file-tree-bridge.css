@@ -1,0 +1,92 @@
+/* Map CinyuVerse file-tree tokens onto Minimalist Canvas surfaces. */
+.file-tree-panel.mc-file-tree {
+  --radius: 8px;
+  --_accent: 0 0% 96%;
+  --_secondary: 0 0% 96%;
+  --_background: 0 0% 100%;
+  --_foreground: 24 10% 10%;
+  --_muted-foreground: 25 5% 45%;
+  --_border: 20 6% 90%;
+  --text-low: 25 5% 55%;
+  --error: 0 72% 51%;
+  --_warning: 38 92% 50%;
+  --primary: 24 10% 10%;
+  --destructive: 0 72% 51%;
+  --success: 142 71% 35%;
+  --warning: 38 92% 50%;
+  color: hsl(var(--_foreground));
+  background: transparent;
+}
+
+.dark .file-tree-panel.mc-file-tree,
+[data-theme="dark"] .file-tree-panel.mc-file-tree {
+  --_accent: 30 5% 16%;
+  --_secondary: 30 5% 14%;
+  --_background: 30 6% 10%;
+  --_foreground: 40 10% 96%;
+  --_muted-foreground: 30 5% 65%;
+  --_border: 30 5% 22%;
+  --text-low: 30 5% 55%;
+  --primary: 40 10% 96%;
+}
+
+.file-tree-panel.mc-file-tree .file-tree-top-zone {
+  background: transparent;
+  backdrop-filter: none;
+  padding: 4px 6px 6px;
+}
+
+.file-tree-panel.mc-file-tree .file-tree-list {
+  padding: 0 4px 8px;
+}
+
+.file-tree-panel.mc-file-tree .ghost.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.file-tree-panel.mc-file-tree .ghost.icon-button:hover:not(:disabled) {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.file-tree-panel.mc-file-tree .ghost.icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.file-tree-panel.mc-file-tree .file-tree-inline-new-row {
+  pointer-events: auto;
+}
+
+.file-tree-panel.mc-file-tree .file-tree-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid hsl(var(--_border));
+  border-radius: calc(var(--radius) - 2px);
+  background: hsl(var(--_background));
+  color: hsl(var(--_foreground));
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.file-tree-panel.mc-file-tree .file-tree-inline-input::placeholder {
+  color: hsl(var(--_muted-foreground));
+  opacity: 0.7;
+}
+
+.file-tree-panel.mc-file-tree .file-tree-inline-input:focus {
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+}
