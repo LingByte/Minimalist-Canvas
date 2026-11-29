@@ -1,19 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Popover, Tooltip } from "antd";
-import {
-    ChevronDown,
-    MessageSquare,
-    Plus,
-    Settings2,
-    Sparkles,
-    Trash2,
-} from "lucide-react";
+import { App, Tooltip } from "antd";
+import { MessageSquare, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { AgentChatTimeline } from "./agent-chat";
 import { AgentChatComposer } from "./agent-chat-composer";
+import { AgentConversationTabs } from "./agent-conversation-tabs";
 import { AgentPanelTabs } from "./agent-panel-tabs";
+import { AgentWorkLanding } from "./agent-work-landing";
 import { BuiltinAgentSkillsView } from "./builtin-agent-skills-view";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
 import {
@@ -32,6 +27,7 @@ import { randomId } from "@canvas/lib/utils";
 import { assertCanvasMediaUploadSize, MAX_CANVAS_UPLOAD_BYTES } from "@canvas/services/object-storage";
 import { useAgentStore, type AgentAttachment, type AgentChatItem, type AgentModel, type AgentPanelTab } from "@canvas/stores/use-agent-store";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
+import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
 import {
     encodeChannelModel,
     guessCapability,
@@ -59,20 +55,31 @@ export function BuiltinAgentPanel() {
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const updateConfig = useConfigStore((state) => state.updateConfig);
-    const { prompt, sending, waiting, messages, activeTab, attachments } = useAgentStore();
+    const { prompt, messages, activeTab, attachments } = useAgentStore();
     const setAgentState = useAgentStore((state) => state.setAgentState);
     const objectStorage = useConfigStore((state) => state.objectStorage);
     const loadBuiltinSkills = useBuiltinSkillStore((state) => state.load);
     const builtinSkills = useBuiltinSkillStore((state) => state.skills);
     const selectedBuiltinName = useBuiltinSkillStore((state) => state.selectedName);
-    const abortRef = useRef<AbortController | null>(null);
+    const abortByThreadRef = useRef(new Map<string, AbortController>());
     const [threads, setThreads] = useState<BuiltinAgentThread[]>(() => loadBuiltinAgentThreads(projectId));
     const [activeThreadId, setActiveThreadId] = useState(() => {
         const loaded = loadBuiltinAgentThreads(projectId);
         return loaded[0]?.id || randomId();
     });
-    const [sessionsOpen, setSessionsOpen] = useState(false);
+    const [runningThreadIds, setRunningThreadIds] = useState<Set<string>>(() => new Set());
+    const activeThreadIdRef = useRef(activeThreadId);
+    const threadsRef = useRef(threads);
     const hydratedRef = useRef(false);
+
+    useEffect(() => {
+        activeThreadIdRef.current = activeThreadId;
+    }, [activeThreadId]);
+    useEffect(() => {
+        threadsRef.current = threads;
+    }, [threads]);
+
+    const activeBusy = runningThreadIds.has(activeThreadId);
 
     const textModels = useMemo(() => {
         const listed = selectableModelsByCapability(config, "text");
@@ -89,6 +96,7 @@ export function BuiltinAgentPanel() {
         return textModels[0] || "";
     }, [config.model, config.textModel, textModels]);
     const ready = Boolean(textModel) && isAiConfigReady(config, textModel);
+    const workspaceMode = useProjectWorkspaceModeStore((state) => state.mode);
 
     useEffect(() => {
         const loaded = loadBuiltinAgentThreads(projectId);
@@ -106,7 +114,7 @@ export function BuiltinAgentPanel() {
     }, [loadBuiltinSkills, projectId, setAgentState]);
 
     useEffect(() => {
-        if (!hydratedRef.current || sending || waiting || !messages.length) return;
+        if (!hydratedRef.current || activeBusy || !messages.length) return;
         const thread: BuiltinAgentThread = {
             id: activeThreadId,
             title: titleFromMessages(messages, t("agent.history.untitled")),
@@ -114,7 +122,7 @@ export function BuiltinAgentPanel() {
             messages,
         };
         setThreads(upsertBuiltinAgentThread(projectId, thread));
-    }, [activeThreadId, messages, projectId, sending, t, waiting]);
+    }, [activeBusy, activeThreadId, messages, projectId, t]);
 
     useEffect(() => {
         if (!textModel) return;
@@ -149,9 +157,21 @@ export function BuiltinAgentPanel() {
         });
     }, [ready, setAgentState, textModel]);
 
-    const stopTurn = () => {
-        abortRef.current?.abort();
-        abortRef.current = null;
+    const markThreadRunning = (threadId: string, running: boolean) => {
+        setRunningThreadIds((prev) => {
+            const next = new Set(prev);
+            if (running) next.add(threadId);
+            else next.delete(threadId);
+            return next;
+        });
+    };
+
+    const stopThread = (threadId: string) => {
+        const controller = abortByThreadRef.current.get(threadId);
+        controller?.abort();
+        abortByThreadRef.current.delete(threadId);
+        markThreadRunning(threadId, false);
+        if (activeThreadIdRef.current !== threadId) return;
         const latest = useAgentStore.getState().messages;
         setAgentState({
             sending: false,
@@ -160,10 +180,10 @@ export function BuiltinAgentPanel() {
         });
     };
 
-    const persistCurrentThread = (nextMessages = messages) => {
+    const persistThread = (threadId: string, nextMessages: AgentChatItem[]) => {
         if (!nextMessages.length) return;
         const thread: BuiltinAgentThread = {
-            id: activeThreadId,
+            id: threadId,
             title: titleFromMessages(nextMessages, t("agent.history.untitled")),
             updatedAt: Date.now(),
             messages: nextMessages,
@@ -171,24 +191,36 @@ export function BuiltinAgentPanel() {
         setThreads(upsertBuiltinAgentThread(projectId, thread));
     };
 
+    const writeThreadMessages = (threadId: string, nextMessages: AgentChatItem[]) => {
+        persistThread(threadId, nextMessages);
+        if (activeThreadIdRef.current === threadId) {
+            setAgentState({ messages: nextMessages });
+        }
+    };
+
     const startNewThread = () => {
-        stopTurn();
-        persistCurrentThread();
+        persistThread(activeThreadId, useAgentStore.getState().messages);
         const nextId = randomId();
         setActiveThreadId(nextId);
-        setSessionsOpen(false);
-        setAgentState({ messages: [], prompt: "", attachments: [], connectError: "", activeTab: "chat" });
+        setAgentState({
+            messages: [],
+            prompt: "",
+            attachments: [],
+            connectError: "",
+            activeTab: "chat",
+            sending: false,
+            waiting: false,
+        });
     };
 
     const resumeThread = (threadId: string) => {
-        setSessionsOpen(false);
         if (threadId === activeThreadId) {
             setAgentState({ activeTab: "chat" });
             return;
         }
-        stopTurn();
-        persistCurrentThread();
+        persistThread(activeThreadId, useAgentStore.getState().messages);
         const thread = threads.find((item) => item.id === threadId);
+        const busy = runningThreadIds.has(threadId);
         setActiveThreadId(threadId);
         setAgentState({
             messages: thread?.messages || [],
@@ -196,16 +228,19 @@ export function BuiltinAgentPanel() {
             attachments: [],
             connectError: "",
             activeTab: "chat",
+            sending: busy,
+            waiting: busy,
         });
     };
 
     const removeThread = (threadId: string) => {
-        stopTurn();
+        stopThread(threadId);
         const next = deleteBuiltinAgentThread(projectId, threadId);
         setThreads(next);
         if (threadId !== activeThreadId) return;
         const fallback = next[0];
         const nextId = fallback?.id || randomId();
+        const busy = runningThreadIds.has(nextId);
         setActiveThreadId(nextId);
         setAgentState({
             messages: fallback?.messages || [],
@@ -213,6 +248,8 @@ export function BuiltinAgentPanel() {
             attachments: [],
             connectError: "",
             activeTab: "chat",
+            sending: busy,
+            waiting: busy,
         });
     };
 
@@ -284,11 +321,17 @@ export function BuiltinAgentPanel() {
         setAgentState({ attachments: useAgentStore.getState().attachments.filter((item) => item.id !== id) });
     };
 
+    const readThreadMessages = (threadId: string, fallback: AgentChatItem[] = []) => {
+        if (activeThreadIdRef.current === threadId) return useAgentStore.getState().messages;
+        return threadsRef.current.find((item) => item.id === threadId)?.messages || fallback;
+    };
+
     const sendPrompt = async (overrideText?: string) => {
+        const runThreadId = activeThreadId;
         const text = (overrideText ?? prompt).trim();
         const promptForModel = text.replace(/\$[a-z0-9]+(?:-[a-z0-9]+)*/gi, "").replace(/[ \t]{2,}/g, " ").trim();
         const files = useAgentStore.getState().attachments;
-        if ((!promptForModel && !files.length) || sending || waiting) return;
+        if ((!promptForModel && !files.length) || runningThreadIds.has(runThreadId)) return;
         if (!ready || !textModel) {
             openConfigDialog(false, "channels");
             message.warning(t("agent.connect.configureAiFirst"));
@@ -308,7 +351,7 @@ export function BuiltinAgentPanel() {
             id: randomId(),
             role: "user",
             text: displayText,
-            threadId: activeThreadId,
+            threadId: runThreadId,
             attachments: files.map(({ id, name, url, type, size, width, height, dataUrl }) => ({
                 id,
                 name,
@@ -323,23 +366,40 @@ export function BuiltinAgentPanel() {
                 ? { name: selectedSkill.name, path: selectedSkill.path, displayName: selectedSkill.name }
                 : undefined,
         };
-        const history = [...messages]
+        const baseMessages = readThreadMessages(runThreadId, messages);
+        const history = [...baseMessages]
             .filter((item) => item.role === "user" || item.role === "assistant")
             .map((item) => ({ role: item.role as "user" | "assistant", content: item.text }));
 
-        abortRef.current?.abort();
+        const previous = abortByThreadRef.current.get(runThreadId);
+        previous?.abort();
         const controller = new AbortController();
-        abortRef.current = controller;
-        setAgentState({
-            prompt: "",
-            attachments: [],
-            sending: true,
-            waiting: true,
-            messages: [...messages, userMessage],
-            connectError: "",
-            activity: t("agent.panel.builtinStreaming"),
-            activeTab: "chat",
-        });
+        abortByThreadRef.current.set(runThreadId, controller);
+        markThreadRunning(runThreadId, true);
+
+        const seeded = [...baseMessages, userMessage];
+        writeThreadMessages(runThreadId, seeded);
+        if (activeThreadIdRef.current === runThreadId) {
+            setAgentState({
+                prompt: "",
+                attachments: [],
+                sending: true,
+                waiting: true,
+                connectError: "",
+                activity: t("agent.panel.builtinStreaming"),
+                activeTab: "chat",
+            });
+        } else {
+            setAgentState({ prompt: "", attachments: [] });
+        }
+
+        const patchThread = (mutator: (latest: AgentChatItem[]) => AgentChatItem[]) => {
+            const latest =
+                activeThreadIdRef.current === runThreadId
+                    ? useAgentStore.getState().messages
+                    : threadsRef.current.find((item) => item.id === runThreadId)?.messages || seeded;
+            writeThreadMessages(runThreadId, mutator(latest));
+        };
 
         try {
             const canvasContext = useAgentStore.getState().canvasContext;
@@ -354,13 +414,12 @@ export function BuiltinAgentPanel() {
                 handlers: {
                     onAssistantDelta: (assistantId, delta) => {
                         if (!delta.trim()) return;
-                        const latest = useAgentStore.getState().messages;
-                        const exists = latest.some((item) => item.id === assistantId);
-                        setAgentState({
-                            messages: exists
+                        patchThread((latest) => {
+                            const exists = latest.some((item) => item.id === assistantId);
+                            return exists
                                 ? latest.map((item) =>
                                       item.id === assistantId
-                                          ? { ...item, text: delta, streamId: assistantId, threadId: activeThreadId }
+                                          ? { ...item, text: delta, streamId: assistantId, threadId: runThreadId }
                                           : item,
                                   )
                                 : [
@@ -370,24 +429,17 @@ export function BuiltinAgentPanel() {
                                           role: "assistant",
                                           text: delta,
                                           streamId: assistantId,
-                                          threadId: activeThreadId,
+                                          threadId: runThreadId,
                                       },
-                                  ],
+                                  ];
                         });
                     },
                     onAssistantFinalize: (assistantId, finalText) => {
-                        const latest = useAgentStore.getState().messages;
                         const trimmed = finalText.trim();
-                        if (!trimmed) {
-                            // Tool-only rounds shouldn't leave empty assistant bubbles.
-                            setAgentState({
-                                messages: latest.filter((item) => item.id !== assistantId),
-                            });
-                            return;
-                        }
-                        const exists = latest.some((item) => item.id === assistantId);
-                        setAgentState({
-                            messages: exists
+                        patchThread((latest) => {
+                            if (!trimmed) return latest.filter((item) => item.id !== assistantId);
+                            const exists = latest.some((item) => item.id === assistantId);
+                            return exists
                                 ? latest.map((item) =>
                                       item.id === assistantId
                                           ? { ...item, text: trimmed, streamId: undefined }
@@ -399,30 +451,34 @@ export function BuiltinAgentPanel() {
                                           id: assistantId,
                                           role: "assistant",
                                           text: trimmed,
-                                          threadId: activeThreadId,
+                                          threadId: runThreadId,
                                       },
-                                  ],
+                                  ];
                         });
                     },
                     onToolStart: (item) => {
-                        const latest = useAgentStore.getState().messages;
-                        // Drop empty streaming placeholders left from the previous model turn.
-                        const cleaned = latest.filter((entry) => !(entry.role === "assistant" && !entry.text?.trim()));
-                        setAgentState({
-                            messages: [...cleaned, { ...item, threadId: activeThreadId }],
-                            activity: item.title || item.text,
+                        patchThread((latest) => {
+                            const cleaned = latest.filter((entry) => !(entry.role === "assistant" && !entry.text?.trim()));
+                            return [...cleaned, { ...item, threadId: runThreadId }];
                         });
+                        if (activeThreadIdRef.current === runThreadId) {
+                            setAgentState({ activity: item.title || item.text });
+                        }
                     },
                     onToolFinish: (itemId, patch) => {
-                        const latest = useAgentStore.getState().messages;
-                        setAgentState({
-                            messages: latest.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
-                        });
+                        patchThread((latest) => latest.map((item) => (item.id === itemId ? { ...item, ...patch } : item)));
                     },
-                    onActivity: (value) => setAgentState({ activity: value }),
+                    onActivity: (value) => {
+                        if (activeThreadIdRef.current === runThreadId) setAgentState({ activity: value });
+                    },
                 },
             });
-            let finalized = useAgentStore.getState().messages;
+
+            let finalized =
+                activeThreadIdRef.current === runThreadId
+                    ? useAgentStore.getState().messages
+                    : threadsRef.current.find((item) => item.id === runThreadId)?.messages || seeded;
+
             if (harnessResult.toolsDisabled) {
                 finalized = [
                     ...finalized,
@@ -430,7 +486,7 @@ export function BuiltinAgentPanel() {
                         id: randomId(),
                         role: "error",
                         text: t("agent.builtin.noToolsSupport"),
-                        threadId: activeThreadId,
+                        threadId: runThreadId,
                     },
                 ];
             } else if (harnessResult.toolRounds >= BUILTIN_AGENT_MAX_TOOL_ROUNDS) {
@@ -440,25 +496,30 @@ export function BuiltinAgentPanel() {
                         id: randomId(),
                         role: "assistant",
                         text: t("agent.builtin.toolLimitReached", { count: BUILTIN_AGENT_MAX_TOOL_ROUNDS }),
-                        threadId: activeThreadId,
+                        threadId: runThreadId,
                     },
                 ];
             }
-            setAgentState({
-                messages: finalized,
-                sending: false,
-                waiting: false,
-                activity: textModel ? modelOptionName(textModel) : "",
-            });
-            persistCurrentThread(finalized);
+            writeThreadMessages(runThreadId, finalized);
+            if (activeThreadIdRef.current === runThreadId) {
+                setAgentState({
+                    sending: false,
+                    waiting: false,
+                    activity: textModel ? modelOptionName(textModel) : "",
+                });
+            }
         } catch (error) {
             if (controller.signal.aborted) {
-                setAgentState({ sending: false, waiting: false, activity: textModel ? modelOptionName(textModel) : "" });
+                if (activeThreadIdRef.current === runThreadId) {
+                    setAgentState({ sending: false, waiting: false, activity: textModel ? modelOptionName(textModel) : "" });
+                }
                 return;
             }
             const errText = friendlyAgentError(error, t("apiErrors.networkRequestFailed"));
-            const latest = useAgentStore.getState().messages;
-            // If a previous assistant stream already wrote "Load failed", replace it with a clear error card.
+            const latest =
+                activeThreadIdRef.current === runThreadId
+                    ? useAgentStore.getState().messages
+                    : threadsRef.current.find((item) => item.id === runThreadId)?.messages || seeded;
             const cleaned = latest.map((item) =>
                 item.role === "assistant" && isRawNetworkFailureText(item.text)
                     ? { ...item, text: t("agent.message.interruptedByNetwork") }
@@ -466,33 +527,37 @@ export function BuiltinAgentPanel() {
             );
             const withError: AgentChatItem[] = [
                 ...cleaned,
-                { id: randomId(), role: "error", text: errText, threadId: activeThreadId },
+                { id: randomId(), role: "error", text: errText, threadId: runThreadId },
             ];
-            const draft = useAgentStore.getState();
-            setAgentState({
-                messages: withError,
-                sending: false,
-                waiting: false,
-                connectError: errText,
-                activity: t("agent.status.failed"),
-                // Restore draft if user hasn't started a new one during the failed turn.
-                ...(draft.prompt || draft.attachments.length ? {} : { prompt: text, attachments: files }),
-            });
-            persistCurrentThread(withError);
+            writeThreadMessages(runThreadId, withError);
+            if (activeThreadIdRef.current === runThreadId) {
+                const draft = useAgentStore.getState();
+                setAgentState({
+                    sending: false,
+                    waiting: false,
+                    connectError: errText,
+                    activity: t("agent.status.failed"),
+                    ...(draft.prompt || draft.attachments.length ? {} : { prompt: text, attachments: files }),
+                });
+            }
             message.error(errText);
         } finally {
-            if (abortRef.current === controller) abortRef.current = null;
+            if (abortByThreadRef.current.get(runThreadId) === controller) {
+                abortByThreadRef.current.delete(runThreadId);
+            }
+            markThreadRunning(runThreadId, false);
         }
     };
 
-    useEffect(() => () => abortRef.current?.abort(), []);
+    useEffect(
+        () => () => {
+            for (const controller of abortByThreadRef.current.values()) controller.abort();
+            abortByThreadRef.current.clear();
+        },
+        [],
+    );
 
-    const conversationTitle = useMemo(() => {
-        const saved = threads.find((item) => item.id === activeThreadId)?.title;
-        if (saved && messages.length) return saved;
-        return titleFromMessages(messages, t("agent.runtime.newConversation"));
-    }, [activeThreadId, messages, t, threads]);
-    const sessionRows = useMemo(() => {
+    const conversationTabs = useMemo(() => {
         const listed = [...threads];
         if (!listed.some((item) => item.id === activeThreadId)) {
             listed.unshift({
@@ -502,8 +567,23 @@ export function BuiltinAgentPanel() {
                 messages: [],
             });
         }
-        return listed;
-    }, [activeThreadId, t, threads]);
+        // Keep active near the front, then recent.
+        return listed
+            .sort((a, b) => {
+                if (a.id === activeThreadId) return -1;
+                if (b.id === activeThreadId) return 1;
+                return b.updatedAt - a.updatedAt;
+            })
+            .slice(0, 12)
+            .map((thread) => ({
+                id: thread.id,
+                title:
+                    thread.id === activeThreadId && messages.length
+                        ? titleFromMessages(messages, thread.title || t("agent.runtime.newConversation"))
+                        : thread.title || t("agent.runtime.newConversation"),
+                running: runningThreadIds.has(thread.id),
+            }));
+    }, [activeThreadId, messages, runningThreadIds, t, threads]);
     const panelTab: AgentPanelTab = activeTab === "skills" ? "skills" : "chat";
 
     return (
@@ -523,134 +603,60 @@ export function BuiltinAgentPanel() {
                     </Tooltip>
                 }
                 center={
-                    <Popover
-                        trigger="click"
-                        placement="bottomLeft"
-                        open={sessionsOpen}
-                        onOpenChange={setSessionsOpen}
-                        arrow={false}
-                        content={
-                            <div className="w-[280px]">
-                                <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                                    <div className="text-xs" style={{ color: theme.node.muted }}>
-                                        {sessionRows.length
-                                            ? t("agent.history.count", { count: sessionRows.length })
-                                            : t("agent.history.empty")}
-                                    </div>
-                                    <Button
-                                        size="small"
-                                        type="text"
-                                        className="!h-7"
-                                        icon={<Plus className="size-3.5" />}
-                                        disabled={sending || waiting}
-                                        onClick={startNewThread}
-                                    >
-                                        {t("agent.history.newThread")}
-                                    </Button>
-                                </div>
-                                <div className="thin-scrollbar max-h-72 space-y-1 overflow-y-auto">
-                                    {sessionRows.map((thread) => {
-                                        const active = thread.id === activeThreadId;
-                                        return (
-                                            <div
-                                                key={thread.id}
-                                                className="group flex items-start gap-1 rounded-xl px-2 py-2 transition hover:bg-black/[.04] dark:hover:bg-white/[.06]"
-                                                style={{
-                                                    background: active ? theme.toolbar.activeBg : "transparent",
-                                                }}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className="min-w-0 flex-1 text-left"
-                                                    onClick={() => resumeThread(thread.id)}
-                                                >
-                                                    <div className="truncate text-sm font-medium leading-5">{thread.title}</div>
-                                                    <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: theme.node.muted }}>
-                                                        {new Date(thread.updatedAt).toLocaleString()}
-                                                        {active ? ` · ${t("agent.history.current")}` : ""}
-                                                    </div>
-                                                </button>
-                                                {threads.some((item) => item.id === thread.id) ? (
-                                                    <button
-                                                        type="button"
-                                                        className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
-                                                        style={{ color: theme.node.muted }}
-                                                        aria-label={t("agent.history.deleteCount", { count: 1 })}
-                                                        onClick={() => removeThread(thread.id)}
-                                                    >
-                                                        <Trash2 className="size-3.5" />
-                                                    </button>
-                                                ) : null}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        }
-                    >
-                        <button
-                            type="button"
-                            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-left transition hover:bg-black/[.04] dark:hover:bg-white/[.06]"
-                            aria-label={t("agent.history.selectThread", { name: conversationTitle })}
-                        >
-                            <MessageSquare className="size-3.5 shrink-0 opacity-55" />
-                            <span className="min-w-0 truncate text-sm font-medium leading-5">{conversationTitle}</span>
-                            <ChevronDown className="size-3.5 shrink-0 opacity-45" />
-                        </button>
-                    </Popover>
+                    panelTab === "chat" ? (
+                        <AgentConversationTabs
+                            tabs={conversationTabs}
+                            activeId={activeThreadId}
+                            theme={theme}
+                            onSelect={resumeThread}
+                            onClose={removeThread}
+                            onNew={startNewThread}
+                        />
+                    ) : (
+                        <div className="min-w-0 flex-1 truncate px-1 text-sm font-medium">
+                            {t("agent.panel.skills")}
+                        </div>
+                    )
                 }
                 items={[]}
                 onChange={() => undefined}
                 right={
-                    <>
-                        <nav className="mr-1 flex items-center gap-0.5 text-sm" role="tablist" aria-label={t("agent.panel.content")}>
-                            {(
-                                [
-                                    { value: "chat" as const, label: t("agent.panel.chat"), icon: <MessageSquare className="size-3.5" /> },
-                                    {
-                                        value: "skills" as const,
-                                        label: t("agent.panel.skills"),
-                                        icon: <Sparkles className="size-3.5" />,
-                                        count: builtinSkills.length || undefined,
-                                    },
-                                ] as const
-                            ).map((item) => {
-                                const active = panelTab === item.value;
-                                return (
-                                    <button
-                                        key={item.value}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={active}
-                                        className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 transition"
-                                        style={{
-                                            background: active ? theme.toolbar.activeBg : "transparent",
-                                            color: active ? theme.node.text : theme.node.muted,
-                                            fontWeight: active ? 600 : 400,
-                                        }}
-                                        onClick={() => setAgentState({ activeTab: item.value })}
-                                    >
-                                        {item.icon}
-                                        <span>{item.label}</span>
-                                        {"count" in item && item.count ? (
-                                            <span className="text-[10px] tabular-nums opacity-60">{item.count > 99 ? "99+" : item.count}</span>
-                                        ) : null}
-                                    </button>
-                                );
-                            })}
-                        </nav>
-                        <Tooltip title={t("agent.history.newThread")} placement="bottom">
-                            <Button
-                                size="small"
-                                type="text"
-                                className="!h-8 !w-8 !min-w-8 !px-0"
-                                aria-label={t("agent.history.newThread")}
-                                disabled={sending || waiting}
-                                icon={<Plus className="size-3.5" />}
-                                onClick={startNewThread}
-                            />
-                        </Tooltip>
-                    </>
+                    <nav className="flex items-center gap-0.5 text-sm" role="tablist" aria-label={t("agent.panel.content")}>
+                        {(
+                            [
+                                { value: "chat" as const, label: t("agent.panel.chat"), icon: <MessageSquare className="size-3.5" /> },
+                                {
+                                    value: "skills" as const,
+                                    label: t("agent.panel.skills"),
+                                    icon: <Sparkles className="size-3.5" />,
+                                    count: builtinSkills.length || undefined,
+                                },
+                            ] as const
+                        ).map((item) => {
+                            const active = panelTab === item.value;
+                            return (
+                                <button
+                                    key={item.value}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={active}
+                                    className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 transition"
+                                    style={{
+                                        background: active ? theme.toolbar.activeBg : "transparent",
+                                        color: active ? theme.node.text : theme.node.muted,
+                                        fontWeight: active ? 600 : 400,
+                                    }}
+                                    onClick={() => setAgentState({ activeTab: item.value })}
+                                >
+                                    {item.icon}
+                                    <span className="hidden @[420px]:inline">{item.label}</span>
+                                    {"count" in item && item.count ? (
+                                        <span className="text-[10px] tabular-nums opacity-60">{item.count > 99 ? "99+" : item.count}</span>
+                                    ) : null}
+                                </button>
+                            );
+                        })}
+                    </nav>
                 }
             />
 
@@ -662,86 +668,20 @@ export function BuiltinAgentPanel() {
                         theme={theme}
                         pendingTool={null}
                         pendingApprovals={[]}
-                        sending={sending}
-                        waiting={waiting}
+                        sending={activeBusy}
+                        waiting={activeBusy}
                         onRejectTool={() => undefined}
                         onApproveTool={() => undefined}
                         onApprovalDecision={() => undefined}
                         emptyState={
-                            <div className="flex h-full min-h-[280px] flex-col items-center justify-center px-6 py-10 text-center">
-                                <div
-                                    className="mb-4 grid size-12 place-items-center overflow-hidden rounded-2xl ring-1 ring-black/5 dark:ring-white/10"
-                                    style={{ background: theme.toolbar.activeBg, color: theme.node.text }}
-                                >
-                                    <SmartImage src={logo} alt="" className="size-7 object-contain" fallbackIconClassName="size-5" />
-                                </div>
-                                <div className="text-base font-semibold leading-6">{t("agent.chat.emptyTitle")}</div>
-                                {ready ? (
-                                    <>
-                                        <div className="mt-1.5 max-w-[280px] text-sm leading-5" style={{ color: theme.node.muted }}>
-                                            {t("agent.chat.emptyHint")}
-                                        </div>
-                                        <div className="mt-5 flex max-w-[320px] flex-wrap justify-center gap-2">
-                                            {(
-                                                [
-                                                    "agent.chat.suggestions.storyboard",
-                                                    "agent.chat.suggestions.memeStoryboard",
-                                                    "agent.chat.suggestions.shotList",
-                                                ] as const
-                                            ).map((key) => (
-                                                <button
-                                                    key={key}
-                                                    type="button"
-                                                    className="rounded-full border px-3 py-1.5 text-left text-xs leading-4 transition hover:bg-black/5 dark:hover:bg-white/10"
-                                                    style={{ borderColor: theme.node.stroke, color: theme.node.text }}
-                                                    onClick={() => setAgentState({ prompt: t(key), activeTab: "chat" })}
-                                                >
-                                                    {t(key)}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </>
-                                ) : (
-                                    <>
-                                        <div className="mt-1.5 max-w-[260px] text-sm leading-5" style={{ color: theme.node.muted }}>
-                                            {t("agent.connect.configureAiFirst")}
-                                        </div>
-                                        <div
-                                            className="mt-4 w-full max-w-[280px] rounded-2xl border px-4 py-3 text-left"
-                                            style={{ borderColor: `${theme.node.stroke}88`, background: `${theme.toolbar.activeBg}` }}
-                                        >
-                                            <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.04em]" style={{ color: theme.node.muted }}>
-                                                {t("agent.connect.configureAiFirstHint")}
-                                            </div>
-                                            <ol className="space-y-2 text-sm leading-5" style={{ color: theme.node.text }}>
-                                                {[
-                                                    "agent.connect.configureAiStepChannel",
-                                                    "agent.connect.configureAiStepCredentials",
-                                                    "agent.connect.configureAiStepModel",
-                                                ].map((key, index) => (
-                                                    <li key={key} className="flex items-start gap-2.5">
-                                                        <span
-                                                            className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold"
-                                                            style={{ background: theme.node.stroke, color: theme.node.text }}
-                                                        >
-                                                            {index + 1}
-                                                        </span>
-                                                        <span>{t(key)}</span>
-                                                    </li>
-                                                ))}
-                                            </ol>
-                                        </div>
-                                        <Button
-                                            className="mt-5"
-                                            type="primary"
-                                            icon={<Settings2 className="size-4" />}
-                                            onClick={() => openConfigDialog(false, "channels")}
-                                        >
-                                            {t("agent.connect.openAiConfig")}
-                                        </Button>
-                                    </>
-                                )}
-                            </div>
+                            <AgentWorkLanding
+                                variant={workspaceMode === "editor" ? "work" : "canvas"}
+                                ready={ready}
+                                logo={logo}
+                                theme={theme}
+                                onPickSuggestion={(text) => setAgentState({ prompt: text, activeTab: "chat" })}
+                                onOpenConfig={() => openConfigDialog(false, "channels")}
+                            />
                         }
                     />
                     <div
@@ -752,9 +692,13 @@ export function BuiltinAgentPanel() {
                             prompt={prompt}
                             attachments={attachments.map(({ id, name, url, type }) => ({ id, name, url, type }))}
                             disabled={!ready}
-                            sending={sending || waiting}
+                            sending={activeBusy}
                             placeholder={
-                                ready ? t("agent.panel.placeholderBuiltinMention") : t("agent.connect.configureAiFirst")
+                                ready
+                                    ? workspaceMode === "editor"
+                                        ? t("agent.panel.placeholderWork")
+                                        : t("agent.panel.placeholderBuiltinMention")
+                                    : t("agent.connect.configureAiFirst")
                             }
                             theme={theme}
                             models={composerModels}
@@ -762,7 +706,7 @@ export function BuiltinAgentPanel() {
                             onModelChange={changeModel}
                             onPromptChange={(next) => setAgentState({ prompt: next })}
                             onSubmit={() => void sendPrompt()}
-                            onStop={stopTurn}
+                            onStop={() => stopThread(activeThreadId)}
                             onAddFiles={addAttachments}
                             onRemoveAttachment={removeAttachment}
                         />
