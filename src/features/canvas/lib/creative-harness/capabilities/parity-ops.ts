@@ -494,20 +494,34 @@ export const coverRevise: ActionHandler = async (env, args) => {
 export const configureNotify: ActionHandler = async (env, args) => {
     const url = String(args.webhookUrl || args.url || "").trim();
     if (!url.startsWith("http")) return fail("configure_notify", "webhookUrl required");
+    const channelRaw = String(args.channel || "").toLowerCase();
+    const channel =
+        channelRaw === "feishu" || channelRaw === "wecom" || channelRaw === "webhook"
+            ? channelRaw
+            : /feishu\.cn|larksuite\.com/i.test(url)
+              ? "feishu"
+              : /qyapi\.weixin\.qq\.com/i.test(url)
+                ? "wecom"
+                : "webhook";
     const path = ".minimalist/harness/notify.json";
     await env.files.writeText(
         path,
         JSON.stringify(
             {
+                channel,
                 webhookUrl: url,
-                events: args.events || ["chapter-complete", "pipeline-error"],
+                events: args.events || ["chapter-complete", "pipeline-error", "critical-pause", "schedule-done"],
                 secret: String(args.secret || ""),
+                signSecret: String(args.signSecret || ""),
             },
             null,
             2,
         ),
     );
-    return ok("configure_notify", [path], { capabilityId: "workspace", observations: ["Webhook stored in project harness config. Secrets stay on disk, not in chat."] });
+    return ok("configure_notify", [path], {
+        capabilityId: "workspace",
+        observations: [`Notify channel=${channel} stored. Real POST fires on overnight events.`],
+    });
 };
 
 export const rewriteChapter: ActionHandler = async (env, args) => {
@@ -515,8 +529,128 @@ export const rewriteChapter: ActionHandler = async (env, args) => {
     if (!n) return fail("rewrite_chapter", "chapterNumber required");
     const path = chapterPath(n);
     if (!(await env.files.exists(path))) return fail("rewrite_chapter", `Missing ${path}`);
-    const prev = await env.files.readText(path);
-    await env.files.writeText(`${LONGFORM.runtimeDir}/chapter-${String(n).padStart(2, "0")}.prev.md`, prev);
-    const result = await reviseChapter(env, { ...args, mode: "rework", chapterNumber: n });
+    const result = await reviseChapter(env, { ...args, mode: "rework", chapterNumber: n, stage: true });
     return { ...result, actionId: "rewrite_chapter" };
+};
+
+export const commitRewriteWorkspace: ActionHandler = async (env, args) => {
+    const n = Number(args.chapterNumber);
+    if (!n) return fail("commit_rewrite_workspace", "chapterNumber required");
+    const { commitRewriteWorkspace: commitWs, readRewriteWorkspace } = await import("../rewrite-workspace");
+    const staged = await readRewriteWorkspace(env.files, n);
+    if (!staged) return fail("commit_rewrite_workspace", `no staged rewrite for chapter ${n}`);
+    const result = await commitWs(env.files, n);
+    if (!result.ok) return fail("commit_rewrite_workspace", result.error);
+
+    const written = [...result.written];
+    const observations = [`Committed staged rewrite for chapter ${n} into canon.`];
+    const mode = staged.meta.mode;
+    const shouldResettle = mode === "rewrite" || mode === "rework";
+    if (shouldResettle) {
+        try {
+            const crew = createCrewRun();
+            const currentState = await readOptional(env, LONGFORM.currentState);
+            const hooks = await readOptional(env, LONGFORM.hooks);
+            const settle = await runCrewJson<{
+                currentStateMd?: string;
+                hooksMd?: string;
+                summaryLine?: string;
+                observations?: string[];
+            }>(
+                env,
+                crew,
+                "settler",
+                [
+                    `章号：${n}`,
+                    "—— 旧状态 ——",
+                    currentState,
+                    "—— 旧伏笔 ——",
+                    hooks,
+                    "—— 新正文 ——",
+                    staged.after.slice(0, 12000),
+                ].join("\n\n"),
+            );
+            const mutations: Array<{ path: string; content: string }> = [];
+            if (settle?.currentStateMd) mutations.push({ path: LONGFORM.currentState, content: settle.currentStateMd });
+            if (settle?.hooksMd) mutations.push({ path: LONGFORM.hooks, content: settle.hooksMd });
+            if (settle?.summaryLine) {
+                const prev = await readOptional(env, LONGFORM.summaries);
+                mutations.push({
+                    path: LONGFORM.summaries,
+                    content: `${prev.trim()}\n${settle.summaryLine}\n`.replace(/^\n+/, ""),
+                });
+            }
+            if (mutations.length) {
+                const settled = await commitAtomicFileSet(env.files, mutations);
+                if (settled.ok) written.push(...settled.written);
+                else observations.push("prose committed; settle ledger failed — run resync_chapter_state");
+            }
+            if (Array.isArray(settle?.observations)) observations.push(...settle.observations);
+        } catch {
+            observations.push("prose committed; settle-after-commit failed — run resync_chapter_state");
+        }
+    }
+
+    return ok("commit_rewrite_workspace", written, {
+        observations,
+        meta: { chapterNumber: n, mode, resettled: shouldResettle },
+    });
+};
+
+export const discardRewriteWorkspace: ActionHandler = async (env, args) => {
+    const n = Number(args.chapterNumber);
+    if (!n) return fail("discard_rewrite_workspace", "chapterNumber required");
+    const { discardRewriteWorkspace: discardWs } = await import("../rewrite-workspace");
+    const result = await discardWs(env.files, n);
+    if (!result.ok) return fail("discard_rewrite_workspace", result.error);
+    return ok("discard_rewrite_workspace", result.written, {
+        observations: [`Discarded staged rewrite for chapter ${n}.`],
+        meta: { chapterNumber: n },
+    });
+};
+
+export const previewRewriteWorkspace: ActionHandler = async (env, args) => {
+    const n = Number(args.chapterNumber);
+    if (!n) return fail("preview_rewrite_workspace", "chapterNumber required");
+    const { readRewriteWorkspace } = await import("../rewrite-workspace");
+    const staged = await readRewriteWorkspace(env.files, n);
+    if (!staged) return fail("preview_rewrite_workspace", `no staged rewrite for chapter ${n}`);
+    return ok("preview_rewrite_workspace", [staged.meta.workspacePath, staged.meta.prevPath], {
+        observations: [staged.diff.slice(0, 4000)],
+        meta: {
+            chapterNumber: n,
+            before: staged.before.slice(0, 12000),
+            after: staged.after.slice(0, 12000),
+            diff: staged.diff.slice(0, 12000),
+            workspace: staged.meta,
+        },
+    });
+};
+
+export const configureResearchApi: ActionHandler = async (env, args) => {
+    const baseUrl = String(args.baseUrl || args.url || "").trim();
+    const apiKey = String(args.apiKey || args.key || "").trim();
+    const enabled = args.enabled !== false && Boolean(baseUrl && apiKey);
+    const path = ".minimalist/harness/research-api.json";
+    await env.files.writeText(
+        path,
+        JSON.stringify(
+            {
+                enabled,
+                baseUrl,
+                apiKey,
+                path: String(args.path || "/v1/genre-intel"),
+            },
+            null,
+            2,
+        ),
+    );
+    return ok("configure_research_api", [path], {
+        capabilityId: "workspace",
+        observations: [
+            enabled
+                ? "External genre research API configured. market_research will try it first."
+                : "Research API disabled or incomplete — market_research stays crew-only.",
+        ],
+    });
 };

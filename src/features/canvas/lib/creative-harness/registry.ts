@@ -45,9 +45,12 @@ import {
     translationCreate,
 } from "./capabilities/other-pipelines";
 import {
+    commitRewriteWorkspace,
     configureNotify,
+    configureResearchApi,
     coverRevise,
     deleteLatestChapter,
+    discardRewriteWorkspace,
     getForecast,
     grepWorkspace,
     importCanon,
@@ -60,6 +63,7 @@ import {
     patchChapterText,
     playEdit,
     playRevise,
+    previewRewriteWorkspace,
     refreshFanficCanon,
     renameEntity,
     replaceChapterText,
@@ -73,6 +77,7 @@ import {
     translationRevise,
     writeTruthFile,
 } from "./capabilities/parity-ops";
+import { bindReferenceNovel } from "./capabilities/reference-ops";
 import type { HarnessActionId, RegisteredAction, WorkProfileId } from "./contracts";
 import { requireProfile } from "./profiles";
 
@@ -124,16 +129,27 @@ const ACTIONS: RegisteredAction[] = [
     { capabilityId: "longform", actionId: "import_canon", profileId: "longform-novel", risk: "recoverable-write", handler: importCanon },
     { capabilityId: "longform", actionId: "refresh_fanfic_canon", profileId: "longform-novel", risk: "recoverable-write", handler: refreshFanficCanon },
     { capabilityId: "longform", actionId: "rewrite_chapter", profileId: "longform-novel", risk: "recoverable-write", requiresConfirmation: true, handler: rewriteChapter },
+    { capabilityId: "longform", actionId: "commit_rewrite_workspace", profileId: "longform-novel", risk: "recoverable-write", requiresConfirmation: true, handler: commitRewriteWorkspace },
+    { capabilityId: "longform", actionId: "discard_rewrite_workspace", profileId: "longform-novel", risk: "recoverable-write", handler: discardRewriteWorkspace },
+    { capabilityId: "longform", actionId: "preview_rewrite_workspace", profileId: "longform-novel", risk: "read", handler: previewRewriteWorkspace },
     { capabilityId: "longform", actionId: "apply_forecast_to_focus", profileId: "longform-novel", risk: "recoverable-write", handler: applyForecastToFocus },
     { capabilityId: "longform", actionId: "recover_chapter", profileId: "longform-novel", risk: "recoverable-write", handler: recoverChapter },
     { capabilityId: "longform", actionId: "book_status", profileId: "longform-novel", risk: "read", handler: bookStatus },
     { capabilityId: "longform", actionId: "get_forecast", profileId: "longform-novel", risk: "read", handler: getForecast },
+    {
+        capabilityId: "workspace",
+        actionId: "bind_reference_novel",
+        profileId: "workspace-default",
+        risk: "recoverable-write",
+        handler: bindReferenceNovel,
+    },
     { capabilityId: "workspace", actionId: "ingest_material", profileId: "workspace-default", risk: "recoverable-write", handler: ingestMaterial },
     { capabilityId: "workspace", actionId: "retrieve_material", profileId: "workspace-default", risk: "read", handler: retrieveMaterial },
     { capabilityId: "workspace", actionId: "list_works", profileId: "workspace-default", risk: "read", handler: listWorks },
     { capabilityId: "workspace", actionId: "inspect_work", profileId: "workspace-default", risk: "read", handler: inspectWork },
     { capabilityId: "workspace", actionId: "grep_workspace", profileId: "workspace-default", risk: "read", handler: grepWorkspace },
     { capabilityId: "workspace", actionId: "configure_notify", profileId: "workspace-default", risk: "recoverable-write", handler: configureNotify },
+    { capabilityId: "workspace", actionId: "configure_research_api", profileId: "workspace-default", risk: "recoverable-write", handler: configureResearchApi },
     { capabilityId: "interactive-world", actionId: "play_revise", profileId: "interactive-world", risk: "recoverable-write", handler: playRevise },
     { capabilityId: "interactive-world", actionId: "play_edit", profileId: "interactive-world", risk: "recoverable-write", handler: playEdit },
     { capabilityId: "interactive-world", actionId: "inspect_play", profileId: "interactive-world", risk: "read", handler: inspectPlay },

@@ -71,7 +71,17 @@ export async function executeHarnessAction(input: ExecuteActionInput): Promise<A
 
     return withWorkLock(lockKey, async () => {
         try {
-            const result = await action.handler(input.env, args);
+            let resolvedArgs = args;
+            // Allow any text-consuming action to take libraryPath (local novel download).
+            if (
+                (args.libraryPath || args.novelPath || args.tomatoPath) &&
+                !args.sourceText &&
+                action.actionId !== "bind_reference_novel"
+            ) {
+                const { injectLibrarySourceArgs } = await import("./capabilities/reference-ops");
+                resolvedArgs = await injectLibrarySourceArgs(input.env, args);
+            }
+            const result = await action.handler(input.env, resolvedArgs);
             await appendEpisode(input.env.files, episodeFromResult(result.ok ? "finished" : "failed", result)).catch(
                 () => undefined,
             );

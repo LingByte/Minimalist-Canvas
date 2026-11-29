@@ -50,11 +50,19 @@ export function applyThreadFocusToArgs(
     const next = { ...args };
     if (focus?.workId && next.workId == null) next.workId = focus.workId;
     const chapterNumber = chapterNumberFromPath(focus?.chapterPath);
-    if (
-        chapterNumber &&
-        next.chapterNumber == null &&
-        (actionId === "review_chapter" || actionId === "revise_chapter" || actionId === "resync_chapter_state")
-    ) {
+    const chapterActions = new Set([
+        "review_chapter",
+        "revise_chapter",
+        "resync_chapter_state",
+        "rewrite_chapter",
+        "preview_rewrite_workspace",
+        "commit_rewrite_workspace",
+        "discard_rewrite_workspace",
+        "patch_chapter_text",
+        "replace_chapter_text",
+        "recover_chapter",
+    ]);
+    if (chapterNumber && next.chapterNumber == null && chapterActions.has(actionId)) {
         next.chapterNumber = chapterNumber;
     }
     return next;

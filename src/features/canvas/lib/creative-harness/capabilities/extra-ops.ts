@@ -279,39 +279,142 @@ export const scheduleWrite: ActionHandler = async (env, args) => {
 
 export const selectForecastBranch: ActionHandler = async (env, args) => {
     const latest = ".minimalist/forecast/latest.md";
-    if (!(await env.files.exists(latest))) return fail("select_forecast_branch", "no forecast — run forecast_branches first");
-    const md = await env.files.readText(latest);
+    const latestJson = ".minimalist/forecast/latest.json";
+    if (!(await env.files.exists(latest)) && !(await env.files.exists(latestJson))) {
+        return fail("select_forecast_branch", "no forecast — run forecast_branches first");
+    }
     const want = String(args.branchId || args.id || "").trim();
-    const blocks = md.split(/^## /m).slice(1);
-    const picked = want ? blocks.find((b) => b.includes(want) || b.startsWith(`分支 ${want}`)) : blocks[0];
-    if (!picked) return fail("select_forecast_branch", `branch not found: ${want || "(first)"}`);
+    let pickedMd = "";
+    let pickedId = want || "1";
+    if (await env.files.exists(latestJson)) {
+        try {
+            const data = JSON.parse(await env.files.readText(latestJson)) as {
+                branches?: Array<{ id?: string; title?: string; beats?: string[]; risks?: string[]; intentFit?: string; characterDecisions?: string[] }>;
+            };
+            const branches = data.branches || [];
+            const hit = want
+                ? branches.find((b) => String(b.id) === want || (b.title || "").includes(want))
+                : branches[0];
+            if (hit) {
+                pickedId = String(hit.id || pickedId);
+                pickedMd = [
+                    `分支 ${hit.id} · ${hit.title || ""}`,
+                    `- 节拍：${(hit.beats || []).join(" / ")}`,
+                    `- 人物决定：${(hit.characterDecisions || []).join("；")}`,
+                    `- 风险：${(hit.risks || []).join("；")}`,
+                    `- 与作者意图匹配：${hit.intentFit || ""}`,
+                ].join("\n");
+            }
+        } catch {
+            /* fall through to md */
+        }
+    }
+    if (!pickedMd && (await env.files.exists(latest))) {
+        const md = await env.files.readText(latest);
+        const blocks = md.split(/^## /m).slice(1);
+        const picked = want ? blocks.find((b) => b.includes(want) || b.startsWith(`分支 ${want}`)) : blocks[0];
+        if (!picked) return fail("select_forecast_branch", `branch not found: ${want || "(first)"}`);
+        pickedMd = picked.trim();
+    }
+    if (!pickedMd) return fail("select_forecast_branch", `branch not found: ${want || "(first)"}`);
     const path = ".minimalist/forecast/selected-branch-plan.md";
+    const selectedJson = ".minimalist/forecast/selected.json";
     await env.files.writeText(
         path,
-        `# 已选候选计划（不正史）\n\n选中：${want || "第一分支"}\n\n## ${picked.trim()}\n`,
+        `# 已选候选计划（不正史）\n\n选中：${pickedId}\n\n## ${pickedMd}\n`,
     );
-    return ok("select_forecast_branch", [path, latest], {
+    await env.files.writeText(selectedJson, JSON.stringify({ branchId: pickedId, selectedAt: new Date().toISOString() }, null, 2));
+    return ok("select_forecast_branch", [path, latest, selectedJson].filter(Boolean), {
         observations: ["Selected branch is a candidate plan only; canon files were not mutated."],
+        meta: { branchId: pickedId },
     });
 };
 
 export const analyticsSnapshot: ActionHandler = async (env) => {
+    const { countGlyphs, buildLengthBill } = await import("../length-metrics");
     const listing = await env.files.list("chapters").catch(() => ({ files: [] as string[], directories: [] as string[] }));
     const chapters = listing.files.filter((f) => /chapter-\d+\.md$/i.test(f.split("/").pop() || "")).sort();
-    const rows: string[] = ["| 章 | 字数 |", "| --- | ---: |"];
+    let targetWords = 0;
+    try {
+        if (await env.files.exists(".minimalist/harness/project.json")) {
+            const proj = JSON.parse(await env.files.readText(".minimalist/harness/project.json")) as { targetWords?: number };
+            targetWords = Number(proj.targetWords) || 0;
+        }
+    } catch {
+        /* ignore */
+    }
+    const rows: string[] = ["| 章 | 字数 | 区间 |", "| --- | ---: | --- |"];
+    const chapterMetrics: Array<Record<string, unknown>> = [];
     let words = 0;
     for (const file of chapters) {
         const rel = file.startsWith("chapters/") ? file : `chapters/${file}`;
         const text = await env.files.readText(rel);
-        const n = [...text.replace(/\s/g, "")].length;
-        words += n;
-        rows.push(`| ${rel} | ${n} |`);
+        const metrics = countGlyphs(text);
+        const actual = metrics.zhChars || metrics.glyphs;
+        words += actual;
+        const bill = buildLengthBill(actual, targetWords || undefined);
+        const band =
+            !targetWords
+                ? "—"
+                : bill.inSoftRange
+                  ? "软区间内"
+                  : bill.inHardRange
+                    ? "硬区间内·偏软"
+                    : "超硬区间";
+        rows.push(`| ${rel} | ${actual} | ${band} |`);
+        chapterMetrics.push({ path: rel, ...metrics, length: bill });
+        const pad = (rel.match(/chapter-(\d+)/i) || [])[1];
+        if (pad) {
+            const tracePath = `.minimalist/runtime/chapter-${pad}.trace.json`;
+            if (await env.files.exists(tracePath)) {
+                try {
+                    const trace = JSON.parse(await env.files.readText(tracePath)) as { length?: unknown };
+                    if (trace.length) chapterMetrics[chapterMetrics.length - 1].traceLength = trace.length;
+                } catch {
+                    /* ignore */
+                }
+            }
+        }
     }
     const reviews = await env.files.list(".minimalist/reviews").catch(() => ({ files: [] as string[], directories: [] as string[] }));
     const path = ".minimalist/analytics/snapshot.md";
+    const jsonPath = ".minimalist/analytics/snapshot.json";
+    const targetNote = targetWords
+        ? `- 目标字数：${targetWords}（软 ±15% / 硬 ±30%；超标只记 observation，不截断）`
+        : `- 目标字数：未设置（可在 project.json 写 targetWords）`;
     await env.files.writeText(
         path,
-        [`# 作品观测`, "", `- 章数：${chapters.length}`, `- 合计字数：${words}`, `- 审稿记录：${reviews.files.length}`, "", ...rows, ""].join("\n"),
+        [
+            `# 作品观测`,
+            "",
+            `- 章数：${chapters.length}`,
+            `- 合计字数：${words}`,
+            targetNote,
+            `- 审稿记录：${reviews.files.length}`,
+            "",
+            ...rows,
+            "",
+        ].join("\n"),
     );
-    return ok("analytics_snapshot", [path], { meta: { chapterCount: chapters.length, words } });
+    await env.files.writeText(
+        jsonPath,
+        JSON.stringify(
+            {
+                version: 1,
+                at: new Date().toISOString(),
+                chapterCount: chapters.length,
+                words,
+                targetWords: targetWords || undefined,
+                chapters: chapterMetrics,
+            },
+            null,
+            2,
+        ),
+    );
+    return ok("analytics_snapshot", [path, jsonPath], {
+        meta: { chapterCount: chapters.length, words, targetWords, chapters: chapterMetrics },
+        observations: targetWords
+            ? [`目标 ${targetWords}；合计 ${words}。超区间只观测不截断。`]
+            : [`合计 ${words} 字；未设目标区间。`],
+    });
 };

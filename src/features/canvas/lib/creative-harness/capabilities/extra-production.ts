@@ -131,19 +131,41 @@ export const importStory: ActionHandler = async (env, args) => {
 export const marketResearch: ActionHandler = async (env, args) => {
     const crew = createCrewRun();
     const outline = await readOptional(env, LONGFORM.outline);
-    const brief = `题材/指令：${String(args.instruction || args.brief || "")}\n\n大纲：\n${outline.slice(0, 6000)}`;
+    const query = String(args.instruction || args.brief || outline.slice(0, 200) || "网文题材");
+    const brief = `题材/指令：${query}\n\n大纲：\n${outline.slice(0, 6000)}`;
+
+    let externalBlock = "";
+    const observations: string[] = [];
+    try {
+        const { fetchExternalGenreIntel } = await import("../research-api");
+        const ext = await fetchExternalGenreIntel(env.files, query);
+        if (ext?.hits?.length) {
+            externalBlock = [
+                "—— 外部题材 API ——",
+                `来源：${ext.source}`,
+                ...ext.hits.map((h) => `- ${h.title}${h.summary ? `：${h.summary}` : ""}${(h.tags || []).length ? ` 〔${h.tags!.join(", ")}〕` : ""}`),
+            ].join("\n");
+            observations.push(`External genre API returned ${ext.hits.length} hit(s).`);
+        } else {
+            observations.push("External genre API skipped or empty (configure_research_api when you have keys).");
+        }
+    } catch {
+        observations.push("External genre API unavailable; crew-only research.");
+    }
+
     const [radarVote] = await runCrewWorkersParallel(env, crew, [{ role: "radar", user: brief }]);
     const parsed = await runCrewJson<{ reportMd?: string; comps?: string[]; risks?: string[]; opportunities?: string[] }>(
         env,
         crew,
         "researcher",
-        `${brief}\n\n雷达意见：\n${radarVote.text.slice(0, 4000)}`,
+        `${brief}\n\n${externalBlock}\n\n雷达意见：\n${radarVote.text.slice(0, 4000)}`,
     );
     if (!parsed) return fail("market_research", "Invalid research JSON");
     const path = ".minimalist/research/market.md";
     const body = [
         parsed.reportMd || "# 调研",
         "",
+        externalBlock ? `${externalBlock}\n` : "",
         "## 对标",
         ...(parsed.comps || []).map((c) => `- ${c}`),
         "",
@@ -155,7 +177,7 @@ export const marketResearch: ActionHandler = async (env, args) => {
         "",
     ].join("\n");
     await env.files.writeText(path, body);
-    return ok("market_research", [path], { meta: { crew: crew.trace } });
+    return ok("market_research", [path], { meta: { crew: crew.trace }, observations });
 };
 
 export const exportManuscript: ActionHandler = async (env, args) => {

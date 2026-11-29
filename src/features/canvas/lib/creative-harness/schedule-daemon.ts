@@ -229,13 +229,14 @@ export async function tickScheduleDaemon(env: HarnessEnvironment): Promise<{
     const userStopped = disk?.status === "paused" || disk?.status === "aborted";
 
     if (!result.ok) {
+        const critical = Boolean(result.meta?.critical || result.meta?.reconciliationRequired);
         const retryCount = (job.retryCount || 0) + 1;
         const maxRetries = job.maxRetries ?? 3;
-        const canRetry = retryCount <= maxRetries && !userStopped;
+        const canRetry = !critical && retryCount <= maxRetries && !userStopped;
         const backoffMs = Math.min(60 * 60 * 1000, Math.max(job.intervalMs || 5_000, 5_000) * retryCount);
         job = {
             ...(disk || job),
-            status: userStopped ? disk!.status : canRetry ? "queued" : "failed",
+            status: userStopped ? disk!.status : critical ? "paused" : canRetry ? "queued" : "failed",
             remaining: disk?.remaining ?? job.remaining,
             retryCount,
             lastError: result.error,
@@ -244,8 +245,20 @@ export async function tickScheduleDaemon(env: HarnessEnvironment): Promise<{
             log: [...(disk?.log || job.log), entry].slice(-100),
         };
         await writeScheduleJob(env.files, job);
-        if (job.status === "failed") {
+        if (job.status === "failed" || job.status === "paused") {
             await maybeDisableRelaunch(env.files, job, env.projectId);
+        }
+        const { dispatchNotify } = await import("./notify");
+        if (critical || job.status === "failed") {
+            void dispatchNotify(env.files, {
+                event: critical ? "critical-pause" : "pipeline-error",
+                title: critical ? "隔夜写章已暂停（关键）" : "隔夜写章失败",
+                body: result.error || "unknown error",
+                projectId: env.projectId,
+                chapter: entry.chapter,
+                at: entry.at,
+                meta: { reconciliationRequired: result.meta?.reconciliationRequired },
+            });
         }
         return { job, result, waited: canRetry };
     }
@@ -275,6 +288,25 @@ export async function tickScheduleDaemon(env: HarnessEnvironment): Promise<{
     await writeScheduleJob(env.files, job);
     if (job.status === "done" || job.status === "aborted") {
         await maybeDisableRelaunch(env.files, job, env.projectId);
+    }
+    const { dispatchNotify } = await import("./notify");
+    void dispatchNotify(env.files, {
+        event: "chapter-complete",
+        title: "隔夜写章完成一章",
+        body: `第 ${entry.chapter ?? "?"} 章已落盘；剩余 ${remaining}`,
+        projectId: env.projectId,
+        chapter: entry.chapter,
+        at: entry.at,
+        meta: { length: result.meta?.length },
+    });
+    if (job.status === "done") {
+        void dispatchNotify(env.files, {
+            event: "schedule-done",
+            title: "隔夜写章任务完成",
+            body: `共完成 ${job.done} 章`,
+            projectId: env.projectId,
+            at: entry.at,
+        });
     }
     return { job, result };
 }

@@ -1,4 +1,4 @@
-/** Clean-room Creative Harness contracts (InkOS-inspired; no AGPL code). */
+/** Clean-room Creative Harness contracts. */
 
 export type CapabilityId =
     | "workspace"
@@ -87,10 +87,15 @@ export type HarnessActionId =
     | "storyboard_revise"
     | "cover_revise"
     | "configure_notify"
+    | "configure_research_api"
     | "rewrite_chapter"
+    | "commit_rewrite_workspace"
+    | "discard_rewrite_workspace"
+    | "preview_rewrite_workspace"
     | "apply_forecast_to_focus"
     | "recover_chapter"
-    | "book_status";
+    | "book_status"
+    | "bind_reference_novel";
 
 export type ReviseMode = "spot-fix" | "polish" | "rewrite" | "rework" | "anti-detect";
 

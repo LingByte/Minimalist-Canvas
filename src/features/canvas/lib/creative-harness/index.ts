@@ -51,9 +51,24 @@ export {
     type OvernightPending,
 } from "./schedule-daemon";
 export { buildFtsMatchQuery } from "./retrieval/bm25";
+export { loadLibraryReferenceSample, slugifyReferenceTitle } from "./library-reference";
+export type { ReferencePurpose } from "./capabilities/reference-ops";
+export { formatHarnessError, isHarnessCancelError } from "./harness-errors";
+export { pickChapterIndexes } from "./library-reference";
 export { normalizeStoryGraph, validateStoryGraph } from "./story-graph";
 export { normalizePlayWorld, reducePlayStep } from "./play-state";
 export { actionNeedsConfirmation } from "./confirmation";
+export { buildLengthBill, countGlyphs, lengthObservation } from "./length-metrics";
+export {
+    buildUnifiedDiff,
+    rewriteWorkspacePaths,
+    stageRewriteWorkspace,
+    commitRewriteWorkspace,
+    discardRewriteWorkspace,
+    readRewriteWorkspace,
+} from "./rewrite-workspace";
+export { NOTIFY_CONFIG_PATH, dispatchNotify } from "./notify";
+export { RESEARCH_API_CONFIG_PATH } from "./research-api";
 
 /** Lazy FTS helpers — prefer these over static barrel imports in UI entry paths. */
 export async function loadFtsStore() {

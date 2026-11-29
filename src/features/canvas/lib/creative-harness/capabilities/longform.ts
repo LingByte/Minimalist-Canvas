@@ -4,8 +4,17 @@ import type { ActionHandler, ActionResult, HarnessEnvironment, ReviseMode } from
 import { createCrewRun, runCrewJson, runCrewWorker } from "../crew/run-worker";
 import { ensureNovelContinuityLedger, isLongformFoundationReady } from "../ledger-ensure";
 import { applyHookOps, parseHooksMarkdown, type HookOps } from "../hook-ledger";
-import { countGlyphs, lengthObservation } from "../length-metrics";
+import {
+    buildLengthBill,
+    type ChapterContextBill,
+    type ChapterTraceBill,
+    type ContextLayer,
+    type RetrievalHitBill,
+    runtimeChapterPad,
+} from "../chapter-runtime";
+import { countGlyphs } from "../length-metrics";
 import { chapterPath, LONGFORM } from "../paths";
+import { stageRewriteWorkspace } from "../rewrite-workspace";
 import { formatVolumesForPlanner, listVolumeDocuments, resolveVolumeForChapter } from "../volumes";
 
 function fail(
@@ -61,7 +70,12 @@ export const createBook: ActionHandler = async (env, args) => {
     const { created } = await ensureNovelContinuityLedger(env.files, title);
 
     const genre = String(args.genre || "其他");
-    const brief = String(args.brief || args.instruction || "").trim();
+    let brief = String(args.brief || args.instruction || "").trim();
+    const briefPath = String(args.briefPath || args.briefFile || "").trim();
+    if (!brief && briefPath) {
+        if (!(await env.files.exists(briefPath))) return fail("create_book", `briefPath missing: ${briefPath}`);
+        brief = (await env.files.readText(briefPath)).trim();
+    }
 
     env.onStage?.("create_book", "architect");
     const crew = createCrewRun();
@@ -206,7 +220,9 @@ async function writeOneChapter(
     const volumes = await listVolumeDocuments(env.files);
     const activeVolume = resolveVolumeForChapter(volumes, chapterNumber);
     const volumeBlock = formatVolumesForPlanner(volumes, activeVolume);
-    const materials = await retrieveRelevantMaterials(env, `${instruction} ${outline.slice(0, 200)} ${activeVolume?.title || ""}`);
+    const retrievalQuery = `${instruction} ${outline.slice(0, 200)} ${activeVolume?.title || ""}`;
+    const materialsPack = await retrieveRelevantMaterials(env, retrievalQuery);
+    const materials = materialsPack.text;
 
     const planObj =
         (await runCrewJson<{
@@ -369,8 +385,17 @@ async function writeOneChapter(
 
     const reconciliationRequired = Boolean(validation?.reconciliationRequired) || validation?.ok === false;
     if (reconciliationRequired) {
-        const holdPath = `${LONGFORM.runtimeDir}/chapter-${String(chapterNumber).padStart(2, "0")}.hold.md`;
-        const holdReview = `${LONGFORM.reviewsDir}/chapter-${String(chapterNumber).padStart(2, "0")}.hold.md`;
+        const padHold = runtimeChapterPad(chapterNumber);
+        const holdPath = `${LONGFORM.runtimeDir}/chapter-${padHold}.hold.md`;
+        const holdReview = `${LONGFORM.reviewsDir}/chapter-${padHold}.hold.md`;
+        const holdTrace: ChapterTraceBill = {
+            version: 1,
+            chapterNumber,
+            at: new Date().toISOString(),
+            crew: crew.trace,
+            reconciliationRequired: true,
+            observations: validation?.issues || ["reconciliationRequired"],
+        };
         await commitAtomicFileSet(env.files, [
             { path: holdPath, content: `${body.trim()}\n` },
             {
@@ -382,6 +407,10 @@ async function writeOneChapter(
                     "",
                 ].join("\n"),
             },
+            {
+                path: `${LONGFORM.runtimeDir}/chapter-${padHold}.trace.json`,
+                content: JSON.stringify(holdTrace, null, 2),
+            },
         ]);
         return fail("write_chapters", "validator blocked commit: reconciliation required", {
             observations: validation?.issues,
@@ -389,6 +418,7 @@ async function writeOneChapter(
                 chapterNumber,
                 title,
                 reconciliationRequired: true,
+                critical: true,
                 heldPaths: [holdPath, holdReview],
                 crew: crew.trace,
             },
@@ -396,8 +426,13 @@ async function writeOneChapter(
     }
 
     const metrics = countGlyphs(body);
-    const lengthNote = lengthObservation(metrics.zhChars || metrics.glyphs, targetWords || undefined);
-    const obs = [...(settle.observations || []), ...(audit?.observations || []), ...(validation?.issues || []), ...(lengthNote ? [lengthNote] : [])];
+    const lengthBill = buildLengthBill(metrics.zhChars || metrics.glyphs, targetWords || undefined);
+    const obs = [
+        ...(settle.observations || []),
+        ...(audit?.observations || []),
+        ...(validation?.issues || []),
+        ...(lengthBill.note ? [lengthBill.note] : []),
+    ];
     const reviewMd = [
         `# 第${chapterNumber}章 审阅观察`,
         "",
@@ -407,9 +442,50 @@ async function writeOneChapter(
         "",
     ].join("\n");
 
+    const layers = (
+        [
+            { id: "writing-rules", path: LONGFORM.writingRules, protection: "protected" as const, chars: rules.length, excerpt: rules.slice(0, 120) },
+            { id: "current-state", path: LONGFORM.currentState, protection: "protected" as const, chars: currentState.length, excerpt: currentState.slice(0, 120) },
+            { id: "hooks", path: LONGFORM.hooks, protection: "compressible" as const, chars: hooks.length },
+            { id: "summaries", path: LONGFORM.summaries, protection: "compressible" as const, chars: summaries.length },
+            { id: "volume", path: activeVolume?.path, protection: "compressible" as const, chars: (activeVolume?.body || "").length },
+            { id: "style", path: LONGFORM.styleSample, protection: "compressible" as const, chars: style.length },
+            { id: "character-matrix", path: LONGFORM.characterMatrix, protection: "compressible" as const, chars: matrix.length },
+            { id: "canon-boundary", path: ".minimalist/canon/boundary.md", protection: "protected" as const, chars: canon.length },
+            { id: "materials", protection: "retrieved" as const, chars: materials.length },
+        ] satisfies ContextLayer[]
+    ).filter((layer) => layer.chars > 0);
+
+    const contextBill: ChapterContextBill = {
+        version: 1,
+        chapterNumber,
+        title,
+        at: new Date().toISOString(),
+        instruction: instruction || undefined,
+        targetWords: targetWords || undefined,
+        plan: planObj as Record<string, unknown>,
+        layers,
+        retrieval: {
+            query: retrievalQuery.slice(0, 500),
+            engine: materialsPack.engine,
+            hits: materialsPack.hits,
+        },
+        packageChars: contextPackage.length,
+    };
+    const traceBill: ChapterTraceBill = {
+        version: 1,
+        chapterNumber,
+        at: contextBill.at,
+        crew: crew.trace,
+        metrics,
+        length: lengthBill,
+        reconciliationRequired: false,
+        observations: obs,
+    };
+
     env.onStage?.("persist", `chapter ${chapterNumber}`);
     throwIfAborted(env, "write_chapters cancelled before persist");
-    const pad = String(chapterNumber).padStart(2, "0");
+    const pad = runtimeChapterPad(chapterNumber);
     const prevSnap = `${LONGFORM.runtimeDir}/chapter-${pad}.prev.md`;
     const prevBody = (await env.files.exists(path)) ? await env.files.readText(path) : "";
     const commit = await commitAtomicFileSet(env.files, [
@@ -436,11 +512,11 @@ async function writeOneChapter(
         },
         {
             path: `${LONGFORM.runtimeDir}/chapter-${pad}.context.json`,
-            content: JSON.stringify({ chapterNumber, title, plan: planObj, packageChars: contextPackage.length }, null, 2),
+            content: JSON.stringify(contextBill, null, 2),
         },
         {
             path: `${LONGFORM.runtimeDir}/chapter-${pad}.trace.json`,
-            content: JSON.stringify({ crew: crew.trace, metrics, lengthNote }, null, 2),
+            content: JSON.stringify(traceBill, null, 2),
         },
     ]);
     if (!commit.ok) return fail("write_chapters", commit.error || "atomic commit failed");
@@ -448,7 +524,17 @@ async function writeOneChapter(
     return ok("write_chapters", commit.written, {
         workId: "default",
         observations: obs,
-        meta: { chapterNumber, title, plan: planObj, crew: crew.trace, reconciliationRequired: false, snapshot: prevSnap },
+        meta: {
+            chapterNumber,
+            title,
+            plan: planObj,
+            crew: crew.trace,
+            reconciliationRequired: false,
+            snapshot: prevSnap,
+            length: lengthBill,
+            contextPath: `${LONGFORM.runtimeDir}/chapter-${pad}.context.json`,
+            tracePath: `${LONGFORM.runtimeDir}/chapter-${pad}.trace.json`,
+        },
     });
 }
 
@@ -533,11 +619,54 @@ export const reviseChapter: ActionHandler = async (env, args) => {
         ].join("\n"),
     );
 
-    const nextBody = revised.trim().startsWith("#") ? revised.trim() : body;
-    const shouldResettle = mode === "rewrite" || mode === "rework";
+    const revisedTrim = revised.trim();
+    const nextBody =
+        revisedTrim.startsWith("#") || (revisedTrim.length > 80 && revisedTrim !== body.trim())
+            ? revisedTrim
+            : body;
+    /** Studio/explicit heavy rewrites stage for Diff; agent callers still commit unless stage:true. */
+    const heavy = mode === "rewrite" || mode === "rework";
+    const source = String(args.source || "agent");
+    const fromStudio = source === "explicit" || source === "ui";
+    const stageOnly =
+        args.commit !== true && (args.stage === true || (heavy && fromStudio && args.stage !== false));
+    if (stageOnly) {
+        try {
+            const staged = await stageRewriteWorkspace(env.files, {
+                chapterNumber,
+                nextBody,
+                mode,
+                instruction: instruction || undefined,
+                prevBody: body,
+            });
+            return ok("revise_chapter", staged.paths, {
+                workId: "default",
+                observations: [
+                    `revise mode=${mode} staged — preview diff then commit_rewrite_workspace`,
+                    `workspace ${staged.meta.workspacePath}`,
+                ],
+                meta: {
+                    chapterNumber,
+                    mode,
+                    crew: crew.trace,
+                    staged: true,
+                    workspace: staged.meta,
+                },
+            });
+        } catch (error) {
+            return fail("revise_chapter", error instanceof Error ? error.message : String(error));
+        }
+    }
 
+    const shouldResettle = mode === "rewrite" || mode === "rework";
     const mutations = [{ path, content: `${nextBody}\n` }];
     const observations: string[] = [`revise mode=${mode}`];
+    try {
+        const { discardRewriteWorkspace } = await import("../rewrite-workspace");
+        await discardRewriteWorkspace(env.files, chapterNumber);
+    } catch {
+        /* no staged workspace */
+    }
 
     if (shouldResettle) {
         const currentState = await readOptional(env, LONGFORM.currentState);
@@ -580,7 +709,7 @@ export const reviseChapter: ActionHandler = async (env, args) => {
 
     const commit = await commitAtomicFileSet(env.files, mutations);
     if (!commit.ok) return fail("revise_chapter", commit.error || "atomic commit failed");
-    return ok("revise_chapter", commit.written, { workId: "default", observations, meta: { chapterNumber, mode, crew: crew.trace } });
+    return ok("revise_chapter", commit.written, { workId: "default", observations, meta: { chapterNumber, mode, crew: crew.trace, staged: false } });
 };
 
 export const resyncChapterState: ActionHandler = async (env, args) => {
@@ -647,26 +776,36 @@ export const forecastBranches: ActionHandler = async (env, args) => {
             summaries.slice(-2500),
         ].join("\n\n"),
     );
-    const branches = parsed?.branches || [];
+    const branches = (parsed?.branches || []).map((b, i) => ({
+        id: String(b.id || i + 1),
+        title: b.title || `分支 ${i + 1}`,
+        beats: b.beats || [],
+        characterDecisions: b.characterDecisions || [],
+        risks: b.risks || [],
+        intentFit: b.intentFit || "",
+    }));
+    const at = new Date().toISOString();
     const md = [
         "# 剧情推演（候选，未写入正史）",
         "",
-        `生成于 ${new Date().toISOString()}`,
+        `生成于 ${at}`,
         "",
-        ...branches.flatMap((b, i) => [
-            `## 分支 ${b.id || i + 1} · ${b.title || "未命名"}`,
-            `- 节拍：${(b.beats || []).join(" / ")}`,
-            `- 人物决定：${(b.characterDecisions || []).join("；")}`,
-            `- 风险：${(b.risks || []).join("；")}`,
-            `- 与作者意图匹配：${b.intentFit || ""}`,
+        ...branches.flatMap((b) => [
+            `## 分支 ${b.id} · ${b.title}`,
+            `- 节拍：${b.beats.join(" / ")}`,
+            `- 人物决定：${b.characterDecisions.join("；")}`,
+            `- 风险：${b.risks.join("；")}`,
+            `- 与作者意图匹配：${b.intentFit}`,
             "",
         ]),
         "> 采用某分支时只保存本文件为参考，不会自动改大纲或正文。",
         "",
     ].join("\n");
     const path = ".minimalist/forecast/latest.md";
+    const jsonPath = ".minimalist/forecast/latest.json";
     await env.files.writeText(path, md);
-    return ok("forecast_branches", [path], {
+    await env.files.writeText(jsonPath, JSON.stringify({ version: 1, at, branches }, null, 2));
+    return ok("forecast_branches", [path, jsonPath], {
         workId: "default",
         meta: { crew: crew.trace, branches },
         observations: ["Forecast is a candidate plan only; canon files were not mutated."],
@@ -720,15 +859,26 @@ export const bookStatus: ActionHandler = async (env) => {
     });
 };
 
-async function retrieveRelevantMaterials(env: HarnessEnvironment, query: string): Promise<string> {
+async function retrieveRelevantMaterials(
+    env: HarnessEnvironment,
+    query: string,
+): Promise<{ text: string; engine?: string; hits: RetrievalHitBill[] }> {
     try {
         const { searchMaterialsFts } = await import("../retrieval/fts-store");
         const { hits, engine } = await searchMaterialsFts(env.files, query, 3);
-        if (!hits.length) return "";
-        return [`〔检索引擎 ${engine}〕`, ...hits.map((item) => `来源 ${item.path}${item.purpose ? `（${item.purpose}）` : ""}\n${item.excerpt}`)].join(
-            "\n\n",
-        );
+        if (!hits.length) return { text: "", engine, hits: [] };
+        const bills: RetrievalHitBill[] = hits.map((item) => ({
+            path: item.path,
+            score: item.score,
+            purpose: item.purpose,
+            excerptChars: item.excerpt?.length || 0,
+        }));
+        const text = [
+            `〔检索引擎 ${engine}〕`,
+            ...hits.map((item) => `来源 ${item.path}${item.purpose ? `（${item.purpose}）` : ""}\n${item.excerpt}`),
+        ].join("\n\n");
+        return { text, engine, hits: bills };
     } catch {
-        return "";
+        return { text: "", hits: [] };
     }
 }

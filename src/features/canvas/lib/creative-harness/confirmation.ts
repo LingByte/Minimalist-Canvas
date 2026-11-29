@@ -4,6 +4,7 @@ import type { ActionRisk, HarnessActionId, RegisteredAction } from "./contracts"
 export const AGENT_CONFIRM_ACTIONS = new Set<HarnessActionId>([
     "delete_latest_chapter",
     "rewrite_chapter",
+    "commit_rewrite_workspace",
     "replace_chapter_text",
     "schedule_write",
     "remove_node",
