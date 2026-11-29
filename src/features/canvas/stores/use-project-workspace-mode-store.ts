@@ -26,25 +26,43 @@ function writeMode(projectId: string, mode: ProjectWorkspaceMode) {
 type ProjectWorkspaceModeStore = {
     projectId: string;
     mode: ProjectWorkspaceMode;
+    /** Relative workspace path waiting to open in the editor preview. */
+    pendingOpenPath: string | null;
     /** Bind mode to the open project (loads persisted preference). */
     bindProject: (projectId: string) => void;
     setMode: (mode: ProjectWorkspaceMode) => void;
+    openWorkspaceFile: (relativePath: string) => void;
+    consumePendingOpenPath: () => string | null;
 };
 
 export const useProjectWorkspaceModeStore = create<ProjectWorkspaceModeStore>((set, get) => ({
     projectId: "",
     mode: "canvas",
+    pendingOpenPath: null,
     bindProject: (projectId) => {
         if (!projectId) {
-            set({ projectId: "", mode: "canvas" });
+            set({ projectId: "", mode: "canvas", pendingOpenPath: null });
             return;
         }
         if (get().projectId === projectId) return;
-        set({ projectId, mode: readMode(projectId) });
+        set({ projectId, mode: readMode(projectId), pendingOpenPath: null });
     },
     setMode: (mode) => {
         const { projectId } = get();
         writeMode(projectId, mode);
         set({ mode });
+    },
+    openWorkspaceFile: (relativePath) => {
+        const path = relativePath.replace(/^\/+/, "").trim();
+        if (!path) return;
+        const { projectId } = get();
+        writeMode(projectId, "editor");
+        set({ mode: "editor", pendingOpenPath: path });
+    },
+    consumePendingOpenPath: () => {
+        const path = get().pendingOpenPath;
+        if (!path) return null;
+        set({ pendingOpenPath: null });
+        return path;
     },
 }));

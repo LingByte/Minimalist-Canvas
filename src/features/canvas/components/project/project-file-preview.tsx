@@ -4,7 +4,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
 import { javascript } from "@codemirror/lang-javascript";
 import { EditorView } from "@codemirror/view";
-import { Code2, Eye, FileText, FileWarning, Image as ImageIcon, Sparkles } from "lucide-react";
+import { Code2, Eye, FileText, FileWarning, Image as ImageIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -16,6 +16,7 @@ import {
 import { readWorkspaceBytes, readWorkspaceTextFile, writeWorkspaceTextFile } from "@canvas/lib/project-workspace-fs";
 import { isTauri } from "@canvas/services/fs-store";
 import { useThemeStore } from "@canvas/stores/use-theme-store";
+import { ProjectWorkspaceWelcome } from "@canvas/components/project/project-workspace-welcome";
 
 const LazyMarkdown = lazy(async () => {
     const { MarkdownFilePreview } = await import("@canvas/components/project/markdown-file-preview");
@@ -103,12 +104,20 @@ function FilePreviewLoading({ fileName }: { fileName: string }) {
  */
 export function ProjectFilePreview({
     projectId,
+    title,
     relativePath,
     onDirtyChange,
+    onBrowseFiles,
+    onOpenFolder,
+    onOpenFile,
 }: {
     projectId: string;
+    title?: string;
     relativePath: string | null;
     onDirtyChange?: (dirty: boolean) => void;
+    onBrowseFiles?: () => void;
+    onOpenFolder?: () => void;
+    onOpenFile?: (path: string) => void;
 }) {
     const { t } = useTranslation();
     const colorTheme = useThemeStore((state) => state.theme);
@@ -232,13 +241,13 @@ export function ProjectFilePreview({
 
     if (!relativePath) {
         return (
-            <div className="flex h-full flex-col items-center justify-center px-8 text-center">
-                <div className="mb-4 grid size-14 place-items-center rounded-2xl bg-black/5 ring-1 ring-black/5 dark:bg-white/10 dark:ring-white/10">
-                    <Sparkles className="size-6 opacity-80" />
-                </div>
-                <h2 className="text-xl font-semibold tracking-tight">{t("canvas.editor.placeholderTitle")}</h2>
-                <p className="mt-2 max-w-md text-sm leading-6 opacity-60">{t("canvas.editor.placeholderHint")}</p>
-            </div>
+            <ProjectWorkspaceWelcome
+                projectId={projectId}
+                title={title || t("canvas.projectPage.untitledCanvas")}
+                onBrowseFiles={onBrowseFiles}
+                onOpenFolder={onOpenFolder}
+                onOpenFile={onOpenFile}
+            />
         );
     }
 

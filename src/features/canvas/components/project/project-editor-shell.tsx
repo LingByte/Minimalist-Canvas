@@ -6,6 +6,7 @@ import { ProjectFileTree } from "@canvas/components/project/file-tree/project-fi
 import FileIcon from "@canvas/components/project/file-tree/FileIcon";
 import { ProjectFilePreview } from "@canvas/components/project/project-file-preview";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
+import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
 import { useThemeStore } from "@canvas/stores/use-theme-store";
 
 import "@canvas/styles/project-editor-tabs.css";
@@ -39,6 +40,7 @@ function readStoredTreeWidth() {
 export function ProjectEditorShell({
     projectId,
     title,
+    onOpenFolder,
 }: {
     projectId: string;
     title: string;
@@ -50,8 +52,10 @@ export function ProjectEditorShell({
     const [activePath, setActivePath] = useState<string | null>(null);
     const [treeWidth, setTreeWidth] = useState(TREE_WIDTH_DEFAULT);
     const [resizing, setResizing] = useState(false);
+    const [treePulse, setTreePulse] = useState(false);
     const dragStartX = useRef(0);
     const dragStartWidth = useRef(TREE_WIDTH_DEFAULT);
+    const treeColRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         setTreeWidth(readStoredTreeWidth());
@@ -65,6 +69,23 @@ export function ProjectEditorShell({
     const openFile = useCallback((path: string) => {
         setTabs((prev) => (prev.some((tab) => tab.path === path) ? prev : [...prev, { path, dirty: false }]));
         setActivePath(path);
+    }, []);
+
+    const pendingOpenPath = useProjectWorkspaceModeStore((state) => state.pendingOpenPath);
+    const consumePendingOpenPath = useProjectWorkspaceModeStore((state) => state.consumePendingOpenPath);
+
+    useEffect(() => {
+        if (!pendingOpenPath) return;
+        const path = consumePendingOpenPath();
+        if (path) openFile(path);
+    }, [consumePendingOpenPath, openFile, pendingOpenPath]);
+
+    const focusFileTree = useCallback(() => {
+        setTreePulse(true);
+        treeColRef.current?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+        const focusable = treeColRef.current?.querySelector<HTMLElement>("button, [tabindex], input, [role='tree']");
+        focusable?.focus?.();
+        window.setTimeout(() => setTreePulse(false), 900);
     }, []);
 
     const closeTab = useCallback((path: string, event?: MouseEvent) => {
@@ -121,7 +142,8 @@ export function ProjectEditorShell({
     return (
         <div className="mc-editor-shell" style={{ color: theme.node.text, background: theme.canvas.background }}>
             <div
-                className="mc-editor-tree-col"
+                ref={treeColRef}
+                className={`mc-editor-tree-col${treePulse ? " ring-2 ring-black/20 dark:ring-white/25" : ""}`}
                 style={{ width: treeWidth, background: theme.node.panel }}
             >
                 <ProjectFileTree
@@ -183,7 +205,11 @@ export function ProjectEditorShell({
                 <div className="mc-editor-main-body">
                     <ProjectFilePreview
                         projectId={projectId}
+                        title={title}
                         relativePath={activePath}
+                        onBrowseFiles={focusFileTree}
+                        onOpenFolder={onOpenFolder}
+                        onOpenFile={openFile}
                         onDirtyChange={(dirty) => {
                             if (activePath) setTabDirty(activePath, dirty);
                         }}

@@ -279,7 +279,28 @@ function fsCollection(name: string, mode: StoreMode, gated: boolean): KvStore & 
 
 function localforageCollection(name: string): KvStore & BlobStore {
     const instance = localforage.createInstance({ name: "minimalist-canvas", storeName: sanitizeSegment(name) });
-    return instance as unknown as KvStore & BlobStore;
+    const run = async <T>(fn: () => PromiseLike<T>): Promise<T> => {
+        try {
+            await instance.ready();
+            return await fn();
+        } catch (error) {
+            const detail = String(error instanceof Error ? error.message : error);
+            // HMR / IDB reconnect can briefly leave forage._dbInfo null.
+            if (/null|undefined|InvalidState|connection is closing|aborted/i.test(detail)) {
+                await new Promise((resolve) => window.setTimeout(resolve, 30));
+                await instance.ready().catch(() => undefined);
+                return await fn();
+            }
+            throw error;
+        }
+    };
+    return {
+        getItem: (key) => run(() => instance.getItem(key as string)),
+        setItem: (key, value) => run(() => instance.setItem(key as string, value)),
+        removeItem: (key) => run(() => instance.removeItem(key as string)),
+        clear: () => run(() => instance.clear()),
+        length: () => run(() => instance.length()),
+    } as KvStore & BlobStore;
 }
 
 const collections = new Map<string, KvStore & BlobStore>();
@@ -633,6 +654,16 @@ export async function ensureMinimalistProjectWorkspace(
         await ensureDir(dir);
         if (removedWorkspaces.has(key)) return;
         await scaffoldMinimalistProjectAt(dir, title, kind);
+        if (kind === "novel") {
+            try {
+                const { ensureNovelContinuityLedger, createTauriHarnessFileStore } = await import(
+                    "@canvas/lib/creative-harness"
+                );
+                await ensureNovelContinuityLedger(createTauriHarnessFileStore(projectId), title);
+            } catch {
+                // ensure is best-effort; scaffold already wrote templates
+            }
+        }
     });
 }
 

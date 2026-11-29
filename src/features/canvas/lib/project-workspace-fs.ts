@@ -39,7 +39,8 @@ export async function listWorkspaceChildren(projectId: string, relativeDir = "")
 
     for (const entry of entries) {
         const name = entry.name;
-        if (!name || name === ".DS_Store") continue;
+        // Hide VCS / OS noise from the editor tree by default.
+        if (!name || name === ".DS_Store" || name === ".git") continue;
         const relative = relativeDir ? `${relativeDir.replace(/\/+$/, "")}/${name}` : name;
         const absolute = await joinPath(dir, name);
         const kind = await classifyEntry(absolute, entry);
@@ -99,6 +100,19 @@ export async function readWorkspaceBytes(projectId: string, relativePath: string
     const path = await joinPath(root, ...relativePath.split("/").filter(Boolean));
     const { readFile } = await import("@tauri-apps/plugin-fs");
     return readFile(path);
+}
+
+export async function writeWorkspaceBytes(projectId: string, relativePath: string, bytes: Uint8Array): Promise<void> {
+    if (!isTauri()) throw new Error("Desktop only");
+    const root = await canvasWorkspaceDir(projectId);
+    const parts = relativePath.split("/").filter(Boolean);
+    if (parts.length > 1) {
+        const { mkdir } = await import("@tauri-apps/plugin-fs");
+        await mkdir(await joinPath(root, ...parts.slice(0, -1)), { recursive: true });
+    }
+    const path = await joinPath(root, ...parts);
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    await writeFile(path, bytes);
 }
 
 export async function resolveWorkspaceAbsolutePath(projectId: string, relativePath = ""): Promise<string> {
