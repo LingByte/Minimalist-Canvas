@@ -4,6 +4,7 @@
 
 ## v0.1.20 - 2026-11-30
 
++ [调整] 产品 Logo / 桌面图标统一为山旗标记。
 + [修复] 对齐 `@tauri-apps/*` 与 Rust crate 的 major/minor，解除 Release macOS/Windows 构建的版本校验失败。
 
 ## v0.1.19 - 2026-11-30
