@@ -2,19 +2,9 @@
 
 ## Unreleased
 
-## v0.1.20 - 2026-11-30
-
-+ [调整] 产品 Logo / 桌面图标统一为山旗标记。
-+ [修复] 对齐 `@tauri-apps/*` 与 Rust crate 的 major/minor，解除 Release macOS/Windows 构建的版本校验失败。
-
-## v0.1.19 - 2026-11-30
-
-+ [修复] Release / CI Ubuntu 预检补装 libglib2.0-dev、libsoup-3.0-dev，避免 glib-sys 编译失败。
-
 ## v0.1.18 - 2026-11-30
 
 + [优化] 进入画布详情时 loading 过渡至少展示约 2 秒，避免过快闪过。
-+ [修复] CI：clippy `needless_return`；cargo-deny 允许 CDLA-Permissive-2.0，并为本地 crate 补齐 license。
 
 ## v0.1.17 - 2026-11-30
 
@@ -29,7 +19,7 @@
 + [新增] 隔夜连写遇关键校验问题自动暂停，并真实推送飞书 / 企微 / 通用 Webhook；简报建书入口、推演分支横比选用 UI。
 + [新增] 作品观测含目标字数区间遥测；可选外部题材 API（`configure_research_api`，无密钥则跳过）。
 + [调整] 子 Agent 工种模型改到「配置 → 创作工种」；对话栏不再展开二十多个下拉框。Editor 不再自动选用 @longform-writing（方法已由管线注入）。
-+ [修复] Editor dirty-tab 死循环、antd `destroyOnHidden`、skills manifest、CI GTK/WebKit 依赖与 TLS 相关 crate 升级。
++ [修复] Editor dirty-tab 死循环、antd `destroyOnHidden`、skills manifest。
 
 ## v0.1.16 - 2026-11-29
 
