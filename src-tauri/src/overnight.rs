@@ -160,9 +160,7 @@ pub fn overnight_set_relaunch(
         format!("open -a '{}'", escape_sh(&name))
     };
 
-    let script = format!(
-        "#!/bin/zsh\n# Minimalist Canvas overnight relaunch\n{launch_line}\nexit 0\n"
-    );
+    let script = format!("#!/bin/zsh\n# Minimalist Canvas overnight relaunch\n{launch_line}\nexit 0\n");
     let script_path = agent_script_path()?;
     fs::write(&script_path, script).map_err(|e| e.to_string())?;
     let _ = Command::new("chmod").args(["+x"]).arg(&script_path).output();

@@ -295,9 +295,9 @@ function localforageCollection(name: string): KvStore & BlobStore {
         }
     };
     return {
-        getItem: (key) => run(() => instance.getItem(key as string)),
-        setItem: (key, value) => run(() => instance.setItem(key as string, value)),
-        removeItem: (key) => run(() => instance.removeItem(key as string)),
+        getItem: (key: string) => run(() => instance.getItem(key)),
+        setItem: <T>(key: string, value: T) => run(() => instance.setItem(key, value)),
+        removeItem: (key: string) => run(() => instance.removeItem(key)),
         clear: () => run(() => instance.clear()),
         length: () => run(() => instance.length()),
     } as KvStore & BlobStore;

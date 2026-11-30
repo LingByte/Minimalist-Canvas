@@ -1,4 +1,4 @@
-import { artifactRevisionFromPaths, commitAtomicFileSet } from "../atomic-commit";
+import { artifactRevisionFromPaths, commitAtomicFileSet, type FileMutation } from "../atomic-commit";
 import type { ActionHandler, ActionResult } from "../contracts";
 import { createCrewRun, runCrewJson, runCrewWorker, runCrewWorkersParallel } from "../crew/run-worker";
 import { isCrewRoleId } from "../crew/roles";
@@ -64,7 +64,7 @@ export const reviseFoundation: ActionHandler = async (env, args) => {
         ].join("\n\n"),
     );
     if (!parsed) return fail("revise_foundation", "Invalid architect JSON");
-    const mutations = [
+    const mutations: FileMutation[] = [
         { path: LONGFORM.outline, content: parsed.outlineMd || current.outline },
         { path: LONGFORM.writingRules, content: parsed.writingRulesMd || current.rules },
         { path: LONGFORM.worldView, content: parsed.worldViewMd || current.world },

@@ -3,10 +3,11 @@ all-features = false
 no-default-features = false
 
 [advisories]
-vulnerability = "warn"
-unmaintained = "warn"
+# Scope (not lint level): all | workspace | transitive | none
+unmaintained = "workspace"
+unsound = "workspace"
 yanked = "warn"
-notice = "warn"
+unused-ignored-advisory = "warn"
 
 [licenses]
 allow = [

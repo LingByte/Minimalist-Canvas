@@ -1,5 +1,5 @@
 import { throwIfAborted } from "../abort";
-import { artifactRevisionFromPaths, commitAtomicFileSet } from "../atomic-commit";
+import { artifactRevisionFromPaths, commitAtomicFileSet, type FileMutation } from "../atomic-commit";
 import type { ActionHandler, ActionResult, HarnessEnvironment, ReviseMode } from "../contracts";
 import { createCrewRun, runCrewJson, runCrewWorker } from "../crew/run-worker";
 import { ensureNovelContinuityLedger, isLongformFoundationReady } from "../ledger-ensure";
@@ -108,7 +108,7 @@ export const createBook: ActionHandler = async (env, args) => {
             ? parsed.volumes
             : [{ index: 1, title: "第1卷", bodyMd: parsed.volume01Md || `# 第1卷\n`, chapterStart: 1, chapterEnd: 30 }];
 
-    const mutations = [
+    const mutations: FileMutation[] = [
         { path: LONGFORM.outline, content: parsed.outlineMd || `# ${title}\n\n## 总览\n` },
         { path: LONGFORM.worldView, content: parsed.worldViewMd || `# 世界观\n` },
         { path: LONGFORM.writingRules, content: parsed.writingRulesMd || `# 写作规则\n` },
