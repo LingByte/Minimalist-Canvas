@@ -4,6 +4,8 @@ version = "0.1.17"
 description = "Minimalist Canvas - desktop creative studio"
 authors = ["LingByte"]
 edition = "2021"
+license = "MIT"
+publish = false
 
 [lib]
 name = "minimalist_canvas_lib"

@@ -125,6 +125,7 @@ import { CanvasScriptNodeContent } from "@canvas/components/canvas/canvas-script
 import { useCanvasDirector } from "@canvas/pages/canvas/use-canvas-director";
 import { migrateDirectorCanvas } from "@canvas/lib/canvas/director/director-node-migration";
 import { CanvasRefreshShell } from "@canvas/components/canvas/canvas-refresh-shell";
+import { useMinimumReady } from "@canvas/hooks/use-minimum-ready";
 import { CanvasTopBar } from "@canvas/components/canvas/canvas-top-bar";
 import { ConnectionCreateMenu, NodeCreateMenu, type PendingConnectionCreate } from "@canvas/components/canvas/canvas-create-menus";
 import {
@@ -414,6 +415,8 @@ function InfiniteCanvasPage() {
     }, [clearRequestedTab, markLogsSeen, openElementsPanel, requestedTab]);
 
     const [projectLoaded, setProjectLoaded] = useState(false);
+    /** Keep the enter-canvas shell on screen ~2s so the transition reads, even on fast restores. */
+    const canvasReady = useMinimumReady(projectLoaded, 2000, projectId);
     const [manualSaving, setManualSaving] = useState(false);
     const objectStorage = useConfigStore((state) => state.objectStorage);
     const cloudDirty = Boolean(
@@ -4948,7 +4951,7 @@ function InfiniteCanvasPage() {
     const renderNodePanel = useCallback((panelNode: CanvasNodeData) => renderNodePanelRef.current(panelNode), []);
     const renderNodeContentPanel = useCallback((contentNode: CanvasNodeData) => renderNodeContentPanelRef.current(contentNode), []);
 
-    if (!projectLoaded) return <CanvasRefreshShell />;
+    if (!canvasReady) return <CanvasRefreshShell />;
 
     return (
         <main className="flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>

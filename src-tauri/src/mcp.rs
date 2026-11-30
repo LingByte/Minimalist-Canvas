@@ -284,7 +284,7 @@ pub fn open_codex_terminal(cwd: Option<String>) -> Result<(), String> {
                 return Ok(());
             }
         }
-        return Err("No terminal emulator found".to_string());
+        Err("No terminal emulator found".to_string())
     }
 }
 

@@ -1,5 +1,5 @@
 [graph]
-all-features = false
+all-features = true
 no-default-features = false
 
 [advisories]
@@ -33,8 +33,14 @@ allow = [
     "MPL-2.0",
     "OpenSSL",
     "BSL-1.0",
+    # webpki-roots / webpki-root-certs (via rustls-platform-verifier / reqwest)
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
+
+# Path crates (e.g. tomato-library) are unpublished workspace deps.
+[licenses.private]
+ignore = true
 
 [bans]
 multiple-versions = "warn"
