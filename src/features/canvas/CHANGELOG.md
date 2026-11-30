@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.1.20 - 2026-11-30
+
++ [修复] 对齐 `@tauri-apps/*` 与 Rust crate 的 major/minor，解除 Release macOS/Windows 构建的版本校验失败。
+
 ## v0.1.19 - 2026-11-30
 
 + [修复] Release / CI Ubuntu 预检补装 libglib2.0-dev、libsoup-3.0-dev，避免 glib-sys 编译失败。
