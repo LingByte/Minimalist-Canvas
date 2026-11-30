@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.17 - 2026-11-30
+
 + [新增] Creative Harness 创作管线：长篇写章结算、短篇 / 剧本 / 分镜 / 互动影游 / Play / 改编 / 翻译 / 封面；Editor 通过 `creative_execute` 与工作区读写落盘。
 + [新增] 长篇多代理 Crew：架构 / 规划 / 编排 / 写作 / 结算 / 审稿 / 校验 / 改稿接力；并支持剧情推演（不改正史）。
 + [新增] 子 Agent 独立会话（不继承主对话）、可分工种模型、轨迹落盘、对话里可见工种进度；补齐修订地基 / 拆稿导入 / 调研 / 导出 / Play 插画 / 召唤子 Agent。
@@ -13,6 +15,7 @@
 + [新增] 隔夜连写遇关键校验问题自动暂停，并真实推送飞书 / 企微 / 通用 Webhook；简报建书入口、推演分支横比选用 UI。
 + [新增] 作品观测含目标字数区间遥测；可选外部题材 API（`configure_research_api`，无密钥则跳过）。
 + [调整] 子 Agent 工种模型改到「配置 → 创作工种」；对话栏不再展开二十多个下拉框。Editor 不再自动选用 @longform-writing（方法已由管线注入）。
++ [修复] Editor dirty-tab 死循环、antd `destroyOnHidden`、skills manifest、CI GTK/WebKit 依赖与 TLS 相关 crate 升级。
 
 ## v0.1.16 - 2026-11-29
 
