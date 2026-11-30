@@ -1,0 +1,13 @@
+---
+description: Require local CI parity before any git commit or push
+alwaysApply: true
+---
+
+# Pre-commit CI gate
+
+Before every `git commit` or `git push` in this repo:
+
+1. Run the local equivalents of GitHub Actions CI (see root `AGENTS.md`).
+2. Do not commit if typecheck, lint, tests, coverage, skills sync, build, or (when Rust is involved) fmt/clippy/test fail.
+3. Do not use `--no-verify` or skip failing checks to “fix CI later”.
+4. Prefer `bun run ci` for the JS/Rust test bundle; add `cargo fmt --check` / `clippy -D warnings` when touching `src-tauri` or `crates`.
