@@ -8,6 +8,15 @@ unmaintained = "workspace"
 unsound = "workspace"
 yanked = "warn"
 unused-ignored-advisory = "warn"
+# zip 4.x is required by tauri-plugin-updater 2.12 (^4); fixed releases are on zip 9+.
+ignore = [
+    { id = "RUSTSEC-2026-0367", reason = "blocked by tauri-plugin-updater zip ^4 until upstream bumps" },
+    { id = "RUSTSEC-2026-0368", reason = "blocked by tauri-plugin-updater zip ^4 until upstream bumps" },
+    { id = "RUSTSEC-2026-0369", reason = "blocked by tauri-plugin-updater zip ^4 until upstream bumps" },
+    { id = "RUSTSEC-2026-0429", reason = "blocked by tauri-plugin-updater zip ^4 until upstream bumps" },
+    { id = "RUSTSEC-2026-0545", reason = "blocked by tauri-plugin-updater zip ^4 until upstream bumps" },
+    { id = "RUSTSEC-2026-0548", reason = "blocked by tauri-plugin-updater zip ^4 until upstream bumps" },
+]
 
 [licenses]
 allow = [
