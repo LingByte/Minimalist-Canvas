@@ -27,7 +27,7 @@ jobs:
           bun-version: ${{ steps.bun.outputs.version }}
 
       - name: Cache Bun install
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
