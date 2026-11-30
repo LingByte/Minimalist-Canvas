@@ -421,7 +421,7 @@ export function CanvasToolsDrawer({
                 onClose={closeDrawer}
                 placement="right"
                 size={400}
-                destroyOnClose={false}
+                destroyOnHidden={false}
                 styles={{
                     header: { display: "none" },
                     body: {

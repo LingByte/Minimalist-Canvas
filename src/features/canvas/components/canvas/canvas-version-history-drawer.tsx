@@ -123,7 +123,7 @@ export function CanvasVersionHistoryDrawer({
             onClose={onClose}
             placement="right"
             size={460}
-            destroyOnClose
+            destroyOnHidden
         >
             <div className="mb-3 text-xs leading-relaxed text-stone-500">
                 {t("canvas.versions.description", { count: CANVAS_CLOUD_VERSION_LIMIT })}

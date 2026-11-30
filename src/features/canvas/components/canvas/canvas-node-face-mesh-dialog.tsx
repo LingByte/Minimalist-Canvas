@@ -313,7 +313,7 @@ export function CanvasNodeFaceMeshDialog({
             onClose={onClose}
             placement="right"
             size={560}
-            destroyOnClose
+            destroyOnHidden
             rootClassName="[&_.ant-drawer-content-wrapper]:max-w-full"
             styles={{
                 content: { display: "flex", flexDirection: "column", height: "100%" },

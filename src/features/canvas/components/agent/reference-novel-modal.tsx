@@ -123,7 +123,7 @@ export function ReferenceNovelModal({
                 });
             }}
             okButtonProps={{ disabled: !path || Boolean(error) }}
-            destroyOnClose
+            destroyOnHidden
             width={560}
         >
             <Typography.Paragraph type="secondary" className="!mb-3 text-xs">
