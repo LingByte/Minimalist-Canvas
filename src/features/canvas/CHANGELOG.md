@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.1.19 - 2026-11-30
+
++ [修复] Release / CI Ubuntu 预检补装 libglib2.0-dev、libsoup-3.0-dev，避免 glib-sys 编译失败。
+
 ## v0.1.18 - 2026-11-30
 
 + [优化] 进入画布详情时 loading 过渡至少展示约 2 秒，避免过快闪过。
