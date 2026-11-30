@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
@@ -130,9 +130,11 @@ export function ProjectFilePreview({
     const [isDirty, setIsDirty] = useState(false);
     const [isRendered, setIsRendered] = useState(false);
 
+    const onDirtyChangeRef = useRef(onDirtyChange);
+    onDirtyChangeRef.current = onDirtyChange;
     useEffect(() => {
-        onDirtyChange?.(isDirty);
-    }, [isDirty, onDirtyChange]);
+        onDirtyChangeRef.current?.(isDirty);
+    }, [isDirty]);
 
     const previewKind = useMemo(() => getFilePreviewKind(relativePath), [relativePath]);
     const isMd = relativePath ? isMarkdownFile(relativePath) : false;

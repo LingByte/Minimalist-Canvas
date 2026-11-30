@@ -104,8 +104,19 @@ export function ProjectEditorShell({
     }, []);
 
     const setTabDirty = useCallback((path: string, dirty: boolean) => {
-        setTabs((prev) => prev.map((tab) => (tab.path === path ? { ...tab, dirty } : tab)));
+        setTabs((prev) => {
+            const current = prev.find((tab) => tab.path === path);
+            if (!current || current.dirty === dirty) return prev;
+            return prev.map((tab) => (tab.path === path ? { ...tab, dirty } : tab));
+        });
     }, []);
+
+    const handleDirtyChange = useCallback(
+        (dirty: boolean) => {
+            if (activePath) setTabDirty(activePath, dirty);
+        },
+        [activePath, setTabDirty],
+    );
 
     const onResizePointerDown = useCallback(
         (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -210,9 +221,7 @@ export function ProjectEditorShell({
                         onBrowseFiles={focusFileTree}
                         onOpenFolder={onOpenFolder}
                         onOpenFile={openFile}
-                        onDirtyChange={(dirty) => {
-                            if (activePath) setTabDirty(activePath, dirty);
-                        }}
+                        onDirtyChange={handleDirtyChange}
                     />
                 </div>
             </div>
