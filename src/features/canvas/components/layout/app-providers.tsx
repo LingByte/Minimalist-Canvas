@@ -147,7 +147,7 @@ function AppProvidersInner({ children, embedded = false, rootId }: AppProvidersP
                         <Toaster
                             theme={theme}
                             richColors
-                            position="top-right"
+                            position="bottom-right"
                             offset={16}
                             toastOptions={{
                                 style: { opacity: 0.9 },

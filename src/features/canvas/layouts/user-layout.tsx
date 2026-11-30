@@ -43,13 +43,16 @@ function isCanvasToolsPath(pathname: string) {
 export default function UserLayout({ children }: { children: ReactNode }) {
     useMcpBridge();
     useMediaApiBridge();
-    useEffect(() => {
-        scheduleAutoUpdateCheck();
-    }, []);
     const { pathname } = useLocation();
 
     const isLanding = isLandingPath(pathname);
     const isCanvasTools = isCanvasToolsPath(pathname);
+
+    // After leaving the marketing landing, quietly check for a newer desktop build.
+    useEffect(() => {
+        if (isLanding) return;
+        scheduleAutoUpdateCheck();
+    }, [isLanding]);
 
     const showCanvasToolsSidebar = isCanvasTools;
 

@@ -14,9 +14,10 @@ const MISSING_PLATFORM_RE =
     /None of the fallback platforms\|was not found in the response `platforms`/;
 
 describe("regression: app updater", () => {
-    it("schedules auto-update from the root layout", () => {
+    it("schedules auto-update after leaving the marketing landing", () => {
         const layout = read("src/features/canvas/layouts/user-layout.tsx");
         expect(layout).toContain("scheduleAutoUpdateCheck");
+        expect(layout).toContain("if (isLanding) return");
         expect(layout).toContain("scheduleAutoUpdateCheck()");
     });
 
@@ -24,8 +25,11 @@ describe("regression: app updater", () => {
         const updater = read("src/features/canvas/services/app-updater.ts");
         const versionCheck = read("src/features/canvas/hooks/use-version-check.ts");
         expect(updater).toMatch(MISSING_PLATFORM_RE);
-        expect(versionCheck).toMatch(MISSING_PLATFORM_RE);
+        expect(versionCheck).toContain("isMissingPlatformError");
+        expect(versionCheck).toContain("formatUpdaterError");
         expect(updater).toContain("https://github.com/LingByte/Minimalist-Canvas/releases/latest");
+        expect(updater).toContain('t("version.updateAvailable"');
+        expect(updater).toContain('t("version.installFailed"');
     });
 
     it("wires changelog / version modal to APP_VERSION", () => {

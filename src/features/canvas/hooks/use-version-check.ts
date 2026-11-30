@@ -4,6 +4,12 @@ import { useTranslation } from "react-i18next";
 
 import { APP_VERSION } from "@canvas/constant/env";
 import type { ReleaseInfo } from "@canvas/lib/release";
+import { openExternal } from "@/lib/open-external";
+import {
+    formatUpdaterError,
+    isMissingPlatformError,
+    RELEASES_LATEST_URL,
+} from "@canvas/services/app-updater";
 import { isTauri } from "@canvas/services/fs-store";
 
 function readLocalReleases(): ReleaseInfo[] {
@@ -65,12 +71,7 @@ export function useVersionCheck() {
                 }
                 return true;
             } catch (error) {
-                const text = error instanceof Error ? error.message : String(error);
-                const missingPlatform =
-                    /None of the fallback platforms|was not found in the response `platforms`/i.test(
-                        text
-                    );
-                if (missingPlatform) {
+                if (isMissingPlatformError(error)) {
                     console.warn("[updater] no package for this platform", error);
                     clearPendingUpdate();
                     if (showMessage) {
@@ -80,9 +81,8 @@ export function useVersionCheck() {
                 }
                 console.error(error);
                 if (showMessage) {
-                    message.error(
-                        error instanceof Error ? error.message : t("version.updateFailed")
-                    );
+                    const reason = formatUpdaterError(error, t("version.updateFailed"));
+                    message.error(`${t("version.updateFailed")}: ${reason}`, 8);
                 }
                 return false;
             } finally {
@@ -120,9 +120,12 @@ export function useVersionCheck() {
             return true;
         } catch (error) {
             console.error(error);
-            message.error(
-                error instanceof Error ? error.message : t("version.installFailed")
-            );
+            const reason = formatUpdaterError(error, t("version.installFailed"));
+            message.error({
+                content: `${t("version.installFailed")}: ${reason}`,
+                duration: 10,
+                onClick: () => void openExternal(RELEASES_LATEST_URL),
+            });
             return false;
         } finally {
             setInstalling(false);
