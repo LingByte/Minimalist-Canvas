@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.1.18 - 2026-11-30
+
++ [优化] 进入画布详情时 loading 过渡至少展示约 2 秒，避免过快闪过。
++ [修复] CI：clippy `needless_return`；cargo-deny 允许 CDLA-Permissive-2.0，并为本地 crate 补齐 license。
+
 ## v0.1.17 - 2026-11-30
 
 + [新增] Creative Harness 创作管线：长篇写章结算、短篇 / 剧本 / 分镜 / 互动影游 / Play / 改编 / 翻译 / 封面；Editor 通过 `creative_execute` 与工作区读写落盘。
