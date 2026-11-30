@@ -41,7 +41,7 @@ describe("regression: aeris landing / home", () => {
         const zh = read("src/features/canvas/i18n/locales/zh-CN.ts");
         expect(zh).toContain('productName: "至简画布"');
         expect(zh).toContain('aerisTagline: "至简即道，创造未来。"');
-        expect(zh).toContain('enterCanvas: "进入画布"');
+        expect(zh).toContain('enterCanvas: "进入工作台"');
         const en = read("src/features/canvas/i18n/locales/en-US.ts");
         expect(en).toContain('productName: "Minimalist Canvas"');
         expect(en).toContain("enterCanvas:");
