@@ -187,6 +187,27 @@ function main() {
         process.exit(1);
     }
 
+    /** First-party creative-harness skills live only under skills/bundled — stash before wipe. */
+    const localPreserve = [];
+    if (existsSync(outDir)) {
+        for (const entry of readdirSync(outDir, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const skillMd = join(outDir, entry.name, "SKILL.md");
+            if (!existsSync(skillMd)) continue;
+            const raw = readFileSync(skillMd, "utf8");
+            // Heuristic: local packs mention creative_execute / .minimalist or sit outside vendor sync.
+            if (/creative_execute|\.minimalist|fanfic\/spinoff|write_chapters/.test(raw) || entry.name.startsWith("story-")) {
+                localPreserve.push(entry.name);
+            }
+        }
+    }
+    const stashDir = join(root, "skills/.bundle-stash");
+    rmSync(stashDir, { recursive: true, force: true });
+    mkdirSync(stashDir, { recursive: true });
+    for (const name of localPreserve) {
+        cpSync(join(outDir, name), join(stashDir, name), { recursive: true });
+    }
+
     rmSync(outDir, { recursive: true, force: true });
     mkdirSync(outDir, { recursive: true });
 
@@ -208,16 +229,27 @@ function main() {
         console.log(`bundled ${name} ← ${relative(vendorDir, src)}`);
     }
 
-    // Keep existing template skill in the ship set.
-    const localScript = join(root, "skills/script-generation");
-    if (existsSync(join(localScript, "SKILL.md"))) {
-        const name = parseFrontmatterName(join(localScript, "SKILL.md"), "script-generation");
-        if (!used.has(name)) {
-            copySkill(localScript, join(outDir, name));
-            sources.push({ name, source: "local", path: `bundled/${name}` });
-            console.log(`bundled ${name} ← skills/script-generation`);
-        }
+    // Keep existing template / continuity skills in the ship set.
+    for (const rel of ["script-generation", "novel-continuity"]) {
+        const localScript = join(root, "skills", rel);
+        if (!existsSync(join(localScript, "SKILL.md"))) continue;
+        const name = parseFrontmatterName(join(localScript, "SKILL.md"), rel);
+        if (used.has(name)) continue;
+        copySkill(localScript, join(outDir, name));
+        used.add(name);
+        sources.push({ name, source: "local", path: `bundled/${name}` });
+        console.log(`bundled ${name} ← skills/${rel}`);
     }
+
+    for (const name of localPreserve) {
+        if (used.has(name)) continue;
+        if (!existsSync(join(stashDir, name, "SKILL.md"))) continue;
+        cpSync(join(stashDir, name), join(outDir, name), { recursive: true });
+        used.add(name);
+        sources.push({ name, source: "local", path: `bundled/${name}` });
+        console.log(`bundled ${name} ← local creative pack`);
+    }
+    rmSync(stashDir, { recursive: true, force: true });
 
     writeFileSync(
         join(outDir, "manifest.json"),

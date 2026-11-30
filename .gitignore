@@ -40,6 +40,7 @@ tools/
 
 # Skill vendor clones (synced into skills/bundled/)
 skills/_vendor/
+skills/.bundle-stash/
 
 # Local meme-wiki preview dumps
 tmp-memewiki-preview/

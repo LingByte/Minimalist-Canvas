@@ -1,7 +1,12 @@
 {
-  "generatedAt": "2026-11-27T09:26:47.506Z",
-  "count": 50,
+  "generatedAt": "2026-11-30T01:46:06.957Z",
+  "count": 64,
   "skills": [
+    {
+      "name": "adaptation-writing",
+      "source": "local",
+      "path": "bundled/adaptation-writing"
+    },
     {
       "name": "character-refs",
       "source": "shuohao-skills",
@@ -13,6 +18,21 @@
       "path": "bundled/chekhov-dramaturgy"
     },
     {
+      "name": "interactive-film",
+      "source": "local",
+      "path": "bundled/interactive-film"
+    },
+    {
+      "name": "longform-writing",
+      "source": "local",
+      "path": "bundled/longform-writing"
+    },
+    {
+      "name": "market-research",
+      "source": "local",
+      "path": "bundled/market-research"
+    },
+    {
       "name": "novel-art",
       "source": "shuohao-skills",
       "path": "bundled/novel-art"
@@ -21,6 +41,11 @@
       "name": "novel-characters",
       "source": "shuohao-skills",
       "path": "bundled/novel-characters"
+    },
+    {
+      "name": "novel-continuity",
+      "source": "local",
+      "path": "bundled/novel-continuity"
     },
     {
       "name": "novel-outline",
@@ -48,6 +73,11 @@
       "path": "bundled/ozu-screenplay-style"
     },
     {
+      "name": "play-world",
+      "source": "local",
+      "path": "bundled/play-world"
+    },
+    {
       "name": "screenwriting-master",
       "source": "_shanyin_extract",
       "path": "bundled/screenwriting-master"
@@ -56,6 +86,11 @@
       "name": "script-generation",
       "source": "local",
       "path": "bundled/script-generation"
+    },
+    {
+      "name": "script-writing",
+      "source": "local",
+      "path": "bundled/script-writing"
     },
     {
       "name": "short-drama",
@@ -118,9 +153,39 @@
       "path": "bundled/short-drama-write"
     },
     {
+      "name": "short-writing",
+      "source": "local",
+      "path": "bundled/short-writing"
+    },
+    {
+      "name": "story-cover",
+      "source": "local",
+      "path": "bundled/story-cover"
+    },
+    {
+      "name": "story-deslop",
+      "source": "local",
+      "path": "bundled/story-deslop"
+    },
+    {
+      "name": "story-import",
+      "source": "local",
+      "path": "bundled/story-import"
+    },
+    {
+      "name": "story-review",
+      "source": "local",
+      "path": "bundled/story-review"
+    },
+    {
       "name": "story-to-script",
       "source": "story-to-script",
       "path": "bundled/story-to-script"
+    },
+    {
+      "name": "storyboard-craft",
+      "source": "local",
+      "path": "bundled/storyboard-craft"
     },
     {
       "name": "succession-series-writing",
@@ -246,6 +311,11 @@
       "name": "sw-writers-room",
       "source": "screenwriting-skills",
       "path": "bundled/sw-writers-room"
+    },
+    {
+      "name": "translation-craft",
+      "source": "local",
+      "path": "bundled/translation-craft"
     },
     {
       "name": "write-screenplay",
