@@ -226,6 +226,190 @@
         font-weight: 600;
     }
 
+    /*
+     * Selectable chips / step nav — never invert to white fill + dark text in dark mode.
+     * That pattern keeps failing when parent text color wins; use soft tint + explicit colors.
+     */
+    .mc-choice-chip {
+        border: 1px solid rgba(28, 25, 23, 0.12);
+        border-radius: 999px;
+        background: #ffffff;
+        padding: 0.375rem 0.875rem;
+        color: #44403c;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        transition:
+            background 0.15s ease,
+            border-color 0.15s ease,
+            color 0.15s ease;
+    }
+
+    .mc-choice-chip:hover {
+        border-color: rgba(28, 25, 23, 0.28);
+        color: #1c1917;
+    }
+
+    .mc-choice-chip.is-active {
+        border-color: rgba(28, 25, 23, 0.85);
+        background: #1c1917;
+        color: #fafaf9 !important;
+        font-weight: 600;
+    }
+
+    .dark .mc-choice-chip {
+        border-color: rgba(255, 255, 255, 0.14);
+        background: rgba(28, 25, 23, 0.55);
+        color: #e7e5e4;
+    }
+
+    .dark .mc-choice-chip:hover {
+        border-color: rgba(255, 255, 255, 0.28);
+        color: #fafaf9;
+    }
+
+    .dark .mc-choice-chip.is-active {
+        border-color: rgba(255, 255, 255, 0.35);
+        background: rgba(255, 255, 255, 0.16);
+        color: #fafaf9 !important;
+        font-weight: 600;
+    }
+
+    .mc-step-nav {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        gap: 0.625rem;
+        border-radius: 0.5rem;
+        padding: 0.5rem 0.625rem;
+        color: #78716c;
+        font-size: 0.875rem;
+        text-align: left;
+        transition:
+            background 0.15s ease,
+            color 0.15s ease;
+    }
+
+    .mc-step-nav:hover {
+        background: rgba(28, 25, 23, 0.05);
+        color: #44403c;
+    }
+
+    .mc-step-nav.is-active {
+        background: rgba(28, 25, 23, 0.08);
+        color: #1c1917 !important;
+        font-weight: 600;
+    }
+
+    .mc-step-nav-index {
+        display: flex;
+        width: 1.5rem;
+        height: 1.5rem;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        border-radius: 999px;
+        background: rgba(28, 25, 23, 0.06);
+        color: inherit;
+        font-size: 0.75rem;
+    }
+
+    .mc-step-nav.is-active .mc-step-nav-index {
+        background: #1c1917;
+        color: #fafaf9;
+    }
+
+    .mc-step-nav.is-done:not(.is-active) .mc-step-nav-index {
+        background: rgba(16, 185, 129, 0.15);
+        color: #059669;
+    }
+
+    .dark .mc-step-nav {
+        color: #a8a29e;
+    }
+
+    .dark .mc-step-nav:hover {
+        background: rgba(255, 255, 255, 0.06);
+        color: #e7e5e4;
+    }
+
+    .dark .mc-step-nav.is-active {
+        background: rgba(255, 255, 255, 0.12);
+        color: #fafaf9 !important;
+    }
+
+    .dark .mc-step-nav-index {
+        background: rgba(255, 255, 255, 0.08);
+    }
+
+    .dark .mc-step-nav.is-active .mc-step-nav-index {
+        background: rgba(255, 255, 255, 0.22);
+        color: #fafaf9;
+    }
+
+    .dark .mc-step-nav.is-done:not(.is-active) .mc-step-nav-index {
+        background: rgba(16, 185, 129, 0.18);
+        color: #34d399;
+    }
+
+    /*
+     * Episode sidebar selected state — avoid white-fill + dark text in dark mode
+     * (parent / Ant button color often wins and blanks the label).
+     */
+    .mc-episode-nav-item {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        gap: 0.5rem;
+        border-radius: 0.75rem;
+        padding: 0.625rem 0.75rem;
+        text-align: left;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        color: #44403c;
+        transition:
+            background-color 0.15s ease,
+            color 0.15s ease,
+            opacity 0.15s ease;
+    }
+
+    .mc-episode-nav-item:hover:not(:disabled) {
+        background: rgba(28, 25, 23, 0.06);
+        color: #1c1917;
+    }
+
+    .mc-episode-nav-item.is-active {
+        background: #1c1917;
+        color: #fafaf9 !important;
+        font-weight: 600;
+    }
+
+    .mc-episode-nav-item.is-active svg {
+        color: #fafaf9;
+    }
+
+    .mc-episode-nav-item.is-pending {
+        opacity: 0.45;
+    }
+
+    .dark .mc-episode-nav-item {
+        color: #e7e5e4;
+    }
+
+    .dark .mc-episode-nav-item:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.06);
+        color: #fafaf9;
+    }
+
+    .dark .mc-episode-nav-item.is-active {
+        background: rgba(255, 255, 255, 0.16);
+        color: #fafaf9 !important;
+        font-weight: 600;
+    }
+
+    .dark .mc-episode-nav-item.is-active svg {
+        color: #fafaf9;
+    }
+
     .thin-scrollbar {
         scrollbar-color: rgba(120, 113, 108, 0.45) transparent;
         scrollbar-width: thin;

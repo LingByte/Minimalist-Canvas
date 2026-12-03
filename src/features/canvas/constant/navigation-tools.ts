@@ -2,11 +2,12 @@ import {
     BarChart3,
     Blocks,
     BookOpen,
+    Clapperboard,
     FileText,
+    Film,
     HardDrive,
     Images,
     LayoutDashboard,
-    PackageOpen,
     Sparkles,
     type LucideIcon,
 } from "lucide-react";
@@ -63,9 +64,16 @@ export const navigationTools = [
         group: "library",
     },
     {
-        slug: "integrate",
-        icon: PackageOpen,
+        slug: "scripts",
+        icon: Clapperboard,
         group: "library",
+        matchSlugs: ["scripts"],
+    },
+    {
+        slug: "production",
+        icon: Film,
+        group: "library",
+        matchSlugs: ["production"],
     },
     {
         slug: "usage",
