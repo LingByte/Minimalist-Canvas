@@ -589,7 +589,7 @@ export async function openCanvasWorkspaceFolder(projectId: string): Promise<void
 
 async function writeTextIfMissing(path: string, data: string) {
     if (await pathExists(path)) return;
-    await writeText(path, data);
+    await writeText(path, typeof data === "string" ? data : String(data ?? ""));
 }
 
 async function initGitRepo(dir: string) {
@@ -628,11 +628,20 @@ async function scaffoldMinimalistProjectAt(dir: string, title: string, kind: imp
     const metaRoot = await joinPath(dir, MINIMALIST_DIR);
     await ensureDir(metaRoot);
     const files = minimalistScaffoldFiles(title || "Project", kind);
+    const failures: string[] = [];
     for (const [rel, content] of Object.entries(files)) {
         const parts = rel.split("/").filter(Boolean);
         const filePath = await joinPath(metaRoot, ...parts);
-        if (parts.length > 1) await ensureDir(await joinPath(metaRoot, ...parts.slice(0, -1)));
-        await writeTextIfMissing(filePath, content);
+        try {
+            if (parts.length > 1) await ensureDir(await joinPath(metaRoot, ...parts.slice(0, -1)));
+            await writeTextIfMissing(filePath, content);
+        } catch (error) {
+            failures.push(rel);
+            console.warn(`[project] scaffold write failed: ${MINIMALIST_DIR}/${rel}`, error);
+        }
+    }
+    if (failures.length) {
+        throw new Error(`workspace scaffold incomplete (${failures.length}): ${failures.join(", ")}`);
     }
 }
 
@@ -653,7 +662,13 @@ export async function ensureMinimalistProjectWorkspace(
         const dir = await workspacePath(projectId);
         await ensureDir(dir);
         if (removedWorkspaces.has(key)) return;
-        await scaffoldMinimalistProjectAt(dir, title, kind);
+        let scaffoldError: unknown;
+        try {
+            await scaffoldMinimalistProjectAt(dir, title, kind);
+        } catch (error) {
+            scaffoldError = error;
+            console.warn("[project] workspace scaffold partial failure", error);
+        }
         if (kind === "novel") {
             try {
                 const { ensureNovelContinuityLedger, createTauriHarnessFileStore } = await import(
@@ -664,6 +679,7 @@ export async function ensureMinimalistProjectWorkspace(
                 // ensure is best-effort; scaffold already wrote templates
             }
         }
+        if (scaffoldError) throw scaffoldError;
     });
 }
 

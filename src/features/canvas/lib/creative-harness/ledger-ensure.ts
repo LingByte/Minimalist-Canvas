@@ -20,6 +20,8 @@ const REQUIRED_NOVEL_FILES = [
     `${LONGFORM.charactersDir}/README.md`,
     `${MINIMALIST_DIR}/AGENTS.md`,
     `${MINIMALIST_DIR}/skills/novel-continuity/SKILL.md`,
+    `${MINIMALIST_DIR}/skills/humanizer-chinese/SKILL.md`,
+    `${MINIMALIST_DIR}/skills/aigc-check/SKILL.md`,
 ] as const;
 
 /** Create missing novel continuity templates only; never overwrite existing files. */

@@ -64,13 +64,22 @@ describe("regression: canvas list / project interactions", () => {
         expect(scaffold).toContain('kind: "novel"');
         expect(scaffold).toContain('kind: "video"');
         expect(scaffold).toContain("storyboard.md");
+        // Nested dotfile under `.minimalist` is denied by Tauri fs scope and used to abort skill writes.
+        expect(scaffold).not.toContain('"aigc/.gitkeep"');
 
         const fsStore = read("src/features/canvas/services/fs-store.ts");
         expect(fsStore).toContain("ensureMinimalistProjectWorkspace");
         expect(fsStore).toContain('Command.create("git", ["init", "-b", "main"]');
+        expect(fsStore).toContain("scaffold write failed");
 
         const caps = read("src-tauri/capabilities/default.json");
         expect(caps).toContain('"name": "git"');
+        expect(caps).toContain('"**/.*/**/.*"');
+
+        const ledger = read("src/features/canvas/lib/creative-harness/ledger-ensure.ts");
+        expect(ledger).toContain("skills/novel-continuity/SKILL.md");
+        expect(ledger).toContain("skills/humanizer-chinese/SKILL.md");
+        expect(ledger).toContain("skills/aigc-check/SKILL.md");
 
         expect(fs.existsSync(path.join(root, "skills/humanizer-chinese/SKILL.md"))).toBe(true);
         expect(fs.existsSync(path.join(root, "skills/aigc-check/SKILL.md"))).toBe(true);
@@ -86,5 +95,26 @@ describe("regression: canvas list / project interactions", () => {
         expect(preview).toContain("@uiw/react-codemirror");
         expect(preview).toContain("data-panel=\"preview\"");
         expect(preview).toContain("togglePreview");
+    });
+
+    it("embeds non-empty project skill markdown into scaffold templates", async () => {
+        const { minimalistScaffoldFiles } = await import("../../src/features/canvas/lib/project-scaffold");
+        const novel = minimalistScaffoldFiles("Demo Novel", "novel");
+        for (const key of [
+            "skills/novel-continuity/SKILL.md",
+            "skills/humanizer-chinese/SKILL.md",
+            "skills/aigc-check/SKILL.md",
+            "characters/README.md",
+        ] as const) {
+            expect(typeof novel[key]).toBe("string");
+            expect(novel[key]!.trim().length).toBeGreaterThan(20);
+        }
+        expect(novel).not.toHaveProperty("aigc/.gitkeep");
+
+        const video = minimalistScaffoldFiles("Demo Video", "video");
+        expect(typeof video["skills/humanizer-chinese/SKILL.md"]).toBe("string");
+        expect(video["skills/humanizer-chinese/SKILL.md"]!.trim().length).toBeGreaterThan(20);
+        expect(typeof video["skills/aigc-check/SKILL.md"]).toBe("string");
+        expect(video["skills/aigc-check/SKILL.md"]!.trim().length).toBeGreaterThan(20);
     });
 });

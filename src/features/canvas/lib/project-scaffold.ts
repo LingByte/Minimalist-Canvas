@@ -459,7 +459,9 @@ export function minimalistScaffoldFiles(projectName: string, kind: ProjectKind =
         "style-sample.md": NOVEL_STYLE_SAMPLE_MD,
         "story-graph.json": NOVEL_STORY_GRAPH_JSON,
         "characters/_template.md": NOVEL_CHARACTER_TEMPLATE_MD,
-        "aigc/.gitkeep": "",
+        // Do not scaffold `.minimalist/**/.gitkeep`: Tauri fs scope with
+        // require_literal_leading_dot rejects nested dotfiles under a hidden
+        // dir and aborts the rest of the write loop (skills never land).
         "skills/novel-continuity/SKILL.md": novelContinuitySkillMd,
         ...sharedSkills,
     };
