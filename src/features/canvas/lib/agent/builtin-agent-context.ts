@@ -109,7 +109,12 @@ function buildCreativeEditorSystemPrompt(options: BuiltinAgentPromptOptions, ski
         kind === "novel"
             ? [
                   "Long-form novel contract (.minimalist ledger + chapters/):",
-                  "1) create_book — foundation (outline, rules, state, hooks, volume, characters).",
+                  "PRIMARY: For multi-step goals (从零开书、连写 N 章、写到第 N 章、开书并审稿/润色), call creative_execute action=run_novel_pipeline once.",
+                  "  args: { count (1-5 sync), brief|instruction, title?, genre?, review?: true, polish?: true }.",
+                  "  Pipeline = create_book if foundation missing → write_chapters×N (crew inside) → optional review_chapter → optional revise_chapter polish.",
+                  "  count>5: use schedule_write instead (or ask). Never tell the user to click 创作动作 buttons.",
+                  "Single-step maintenance still OK:",
+                  "1) create_book — foundation only.",
                   "2) write_chapters — 多代理接力：规划 → 编排 → 写作 → 结算 → 审稿观察 → 校验（审稿不改稿）。",
                   "3) review_chapter — observations only.",
                   "4) revise_chapter — modes: spot-fix|polish|rewrite|rework|anti-detect; rewrite/rework re-settle.",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [新增] 小说对话可一句话跑长篇主路径：缺地基就建书 → 连写章节 → 按需审稿/润色（`run_novel_pipeline`），不必逐个点创作动作。
 + [调整] 产品显示名由「至简未来AI」统一为「至简画布」。
 + [修复] 新建项目时 `.minimalist/skills/*` 不再是空目录，会写入 humanizer / aigc-check / novel-continuity 的 `SKILL.md`（以及角色 README）；已建空目录的项目重新打开后会自动补全。
 + [优化] 用量统计每日趋势：调用次数与 Token 拆成两张独立图表，各自刻度；Token 图仅柱状。

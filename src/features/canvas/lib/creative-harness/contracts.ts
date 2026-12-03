@@ -28,6 +28,7 @@ export type ActionRisk = "read" | "recoverable-write" | "destructive-write";
 export type HarnessActionId =
     | "create_book"
     | "write_chapters"
+    | "run_novel_pipeline"
     | "review_chapter"
     | "revise_chapter"
     | "resync_chapter_state"

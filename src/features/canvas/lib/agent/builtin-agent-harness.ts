@@ -198,12 +198,19 @@ export async function runBuiltinAgentHarness(options: {
                 messages.push({ role: "assistant", content: finalText || "(no tool calls)" });
                 messages.push({
                     role: "user",
-                    content: [
-                        "STOP. You described canvas/world changes but did NOT call any tools.",
-                        "You MUST call tools now. Do not claim success in text and do not paste prompts only in chat.",
-                        "Typical sequence: canvas_get_state → canvas_update_node_prompts (for existing node prompts) and/or canvas_apply_ops (and run_generation only if asked).",
-                        "Use real node ids from canvas_get_state. Prefer one canvas_update_node_prompts batch. Reply with tool calls only until mutations succeed.",
-                    ].join("\n"),
+                    content: creative
+                        ? [
+                              "STOP. You described novel/ledger changes but did NOT call any tools.",
+                              "You MUST call creative_execute now. Do not claim chapters were written without ActionResult.ok + persistedPaths.",
+                              "Multi-step novel goals: creative_execute action=run_novel_pipeline with args {count, brief|instruction, review?, polish?}.",
+                              "Single-step: create_book / write_chapters / review_chapter / revise_chapter. Reply with tool calls only until mutations succeed.",
+                          ].join("\n")
+                        : [
+                              "STOP. You described canvas/world changes but did NOT call any tools.",
+                              "You MUST call tools now. Do not claim success in text and do not paste prompts only in chat.",
+                              "Typical sequence: canvas_get_state → canvas_update_node_prompts (for existing node prompts) and/or canvas_apply_ops (and run_generation only if asked).",
+                              "Use real node ids from canvas_get_state. Prefer one canvas_update_node_prompts batch. Reply with tool calls only until mutations succeed.",
+                          ].join("\n"),
                 });
                 handlers.onActivity?.(`retry-tools:${noToolRetries}`);
                 continue;
@@ -301,7 +308,7 @@ export function detectCanvasActionIntent(text: string) {
 export function detectCreativeActionIntent(text: string) {
     const value = text.trim();
     if (!value) return false;
-    return /写章|下一章|续写|建书|创建书|审稿|审阅|修订|改稿|结算|伏笔|推演|短篇|剧本|分镜|同人|番外|仿写|续写|翻译|封面|互动|开玩|play_start|write_chapters|create_book|revise|review|forecast|creative_execute|workspace_read|workspace_write/i.test(
+    return /写章|下一章|续写|建书|创建书|审稿|审阅|修订|改稿|结算|伏笔|推演|短篇|剧本|分镜|同人|番外|仿写|翻译|封面|互动|开玩|从零|帮我写|连写|写到第|整条线|开书并|跑完|run_novel_pipeline|play_start|write_chapters|create_book|revise|review|forecast|creative_execute|workspace_read|workspace_write/i.test(
         value,
     );
 }
@@ -309,7 +316,7 @@ export function detectCreativeActionIntent(text: string) {
 function looksLikeClaimedMutation(text: string) {
     const value = text.trim();
     if (!value) return false;
-    return /已(经)?(完成)?(更新|创建|修改|写入|填充|添加|删除|连接|生成|优化|润色)|prompts?\s+(have been|were|are)\s+(updated|filled|set|rewritten|optimized)|successfully\s+(updated|created|added|modified|optimized)|我已经(把|将)|节点的提示词已|提示词(已经|都)?(写好|更新|改好)/i.test(
+    return /已(经)?(完成)?(更新|创建|修改|写入|填充|添加|删除|连接|生成|优化|润色|写完|写好|落盘)|第\s*\d+\s*章(已经|已)?(写|完成)|prompts?\s+(have been|were|are)\s+(updated|filled|set|rewritten|optimized)|successfully\s+(updated|created|added|modified|optimized)|我已经(把|将)|节点的提示词已|提示词(已经|都)?(写好|更新|改好)/i.test(
         value,
     );
 }

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { detectCreativeActionIntent } from "../../src/features/canvas/lib/agent/builtin-agent-harness";
 import { mergeProjectSkills } from "../../src/features/canvas/lib/agent/project-workspace-skills";
 import {
     applyThreadFocusToArgs,
@@ -11,6 +12,7 @@ import {
     executeHarnessAction,
     getRegisteredAction,
     listRegisteredActions,
+    mergeFocusFromActionResult,
     twoThreadsCanTargetDifferentChapters,
 } from "../../src/features/canvas/lib/creative-harness";
 
@@ -72,6 +74,7 @@ describe("creative harness parity", () => {
                 "revise_chapter",
                 "revise_foundation",
                 "rewrite_chapter",
+                "run_novel_pipeline",
                 "schedule_write",
                 "script_create",
                 "script_revise",
@@ -165,6 +168,79 @@ describe("creative harness parity", () => {
         expect(await files.readText(".minimalist/outline.md")).toContain("离家");
     });
 
+    it("detects chat intents for novel pipeline goals", () => {
+        expect(detectCreativeActionIntent("从零帮我写到第3章并审一下")).toBe(true);
+        expect(detectCreativeActionIntent("连写两章")).toBe(true);
+        expect(detectCreativeActionIntent("跑完整条线")).toBe(true);
+        expect(detectCreativeActionIntent("今天天气如何")).toBe(false);
+    });
+
+    it("run_novel_pipeline creates foundation then writes a chapter", async () => {
+        const files = createMemoryHarnessFileStore({});
+        const result = await executeHarnessAction({
+            actionId: "run_novel_pipeline",
+            args: { count: 1, title: "管道书", brief: "少年离家冒险", review: true },
+            env: {
+                projectId: "pipe",
+                files,
+                llm: async ({ system }) => {
+                    if (system.includes("Architect") || system.includes("架构")) {
+                        return JSON.stringify({
+                            outlineMd: "# 大纲\n\n- 离家",
+                            worldViewMd: "# 世界观\n",
+                            writingRulesMd: "# 写作规则\n",
+                            currentStateMd: "# 当前状态\n",
+                            hooksMd: "# 伏笔池\n",
+                            volume01Md: "# 第1卷\n",
+                            authorIntentMd: "# 作者意图\n",
+                            currentFocusMd: "# 当前焦点\n",
+                            characterCards: [],
+                        });
+                    }
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "包", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) {
+                        return "# 开端\n\n他走出了城门。";
+                    }
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章 开端：走出城门",
+                            currentStateMd: "# state\nloc: 城外",
+                            hooksMd: "# hooks\n",
+                            observations: [],
+                        });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: ["节奏尚可"] });
+                    }
+                    if (system.includes("Reviser") || system.includes("修订")) {
+                        return "# 开端\n\n他缓缓走出了城门。";
+                    }
+                    return JSON.stringify({ ok: true, issues: [], reconciliationRequired: false });
+                },
+            },
+        });
+
+        expect(result.ok).toBe(true);
+        expect(result.actionId).toBe("run_novel_pipeline");
+        expect(result.persistedPaths).toContain("chapters/chapter-01.md");
+        expect(result.persistedPaths).toContain(".minimalist/outline.md");
+        expect(result.persistedPaths.some((p) => p.includes("reviews/chapter-01"))).toBe(true);
+        expect(await files.readText("chapters/chapter-01.md")).toContain("走出了城门");
+        expect(result.meta?.chapterNumber).toBe(1);
+        expect((result.meta?.stages as string[]) || []).toContain("create_book");
+        expect((result.meta?.stages as string[]) || []).toContain("write_chapters");
+        expect((result.meta?.stages as string[]) || []).toContain("review_chapter");
+
+        const focus = mergeFocusFromActionResult(undefined, result);
+        expect(focus.profileId).toBe("longform-novel");
+        expect(focus.chapterPath).toBe("chapters/chapter-01.md");
+    });
+
     it("write_chapters settles ledger without rewriting via auditor-only path", async () => {
         const files = createMemoryHarnessFileStore({
             ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
@@ -252,7 +328,7 @@ describe("creative harness parity", () => {
             },
         });
         expect(systems.length).toBeGreaterThanOrEqual(6);
-        expect(systems.every((s) => !s.includes("You are 至简未来AI, the Creative Harness agent"))).toBe(true);
+        expect(systems.every((s) => !s.includes("You are 至简画布, the Creative Harness agent"))).toBe(true);
         expect(systems.some((s) => s.includes("规划代理"))).toBe(true);
         expect(await files.exists(".minimalist/harness/trajectories.jsonl")).toBe(true);
     });
@@ -417,6 +493,8 @@ describe("creative harness parity", () => {
             ".minimalist/characters/README.md": "# c",
             ".minimalist/AGENTS.md": "# a",
             ".minimalist/skills/novel-continuity/SKILL.md": "# s",
+            ".minimalist/skills/humanizer-chinese/SKILL.md": "# h",
+            ".minimalist/skills/aigc-check/SKILL.md": "# c",
         });
         const { created } = await ensureNovelContinuityLedger(files, "TestBook");
         expect(created.some((p) => p.endsWith("hooks.md"))).toBe(true);

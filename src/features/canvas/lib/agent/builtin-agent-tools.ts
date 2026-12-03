@@ -285,7 +285,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
                   function: {
                       name: "creative_execute",
                       description:
-                          "Run a Creative Harness production action. Discussion is not enough—mutations must use this. Isolated sub-agents never inherit parent chat. Use spawn_crew_worker / crew_roundtable for parallel workers. Reference writing: bind_reference_novel({libraryPath,purpose:style|material|chapters|canon|import_story|imitation|fanfic|continuation}), or pass libraryPath into style_analyze/import_chapters/ingest_material/import_canon/imitation_create/fanfic_create. Also: retrieve_material, import_story, patch_chapter_text, rewrite_chapter, export_manuscript. Success = ActionResult.persistedPaths + artifactRevision.",
+                          "Run a Creative Harness production action. Discussion is not enough—mutations must use this. For novel multi-step goals prefer action=run_novel_pipeline with args {count(1-5), brief|instruction, title?, genre?, review?, polish?}: auto create_book if needed → write_chapters → optional review/polish. Single-step: create_book, write_chapters, review_chapter, revise_chapter, schedule_write (count>5). Isolated sub-agents never inherit parent chat. spawn_crew_worker / crew_roundtable for parallel workers. Reference: bind_reference_novel. Success = ActionResult.persistedPaths + artifactRevision.",
                       parameters: {
                           type: "object",
                           properties: {

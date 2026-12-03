@@ -9,6 +9,7 @@ import {
     reviseChapter,
     writeChapters,
 } from "./capabilities/longform";
+import { runNovelPipeline } from "./capabilities/novel-pipeline";
 import {
     exportManuscript,
     illustratePlay,
@@ -84,6 +85,7 @@ import { requireProfile } from "./profiles";
 const ACTIONS: RegisteredAction[] = [
     { capabilityId: "longform", actionId: "create_book", profileId: "longform-novel", risk: "recoverable-write", handler: createBook },
     { capabilityId: "longform", actionId: "write_chapters", profileId: "longform-novel", risk: "recoverable-write", handler: writeChapters },
+    { capabilityId: "longform", actionId: "run_novel_pipeline", profileId: "longform-novel", risk: "recoverable-write", handler: runNovelPipeline },
     { capabilityId: "longform", actionId: "review_chapter", profileId: "longform-novel", risk: "recoverable-write", handler: reviewChapter },
     { capabilityId: "longform", actionId: "revise_chapter", profileId: "longform-novel", risk: "recoverable-write", handler: reviseChapter },
     { capabilityId: "longform", actionId: "resync_chapter_state", profileId: "longform-novel", risk: "recoverable-write", handler: resyncChapterState },

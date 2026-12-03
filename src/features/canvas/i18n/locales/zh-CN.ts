@@ -2027,6 +2027,7 @@ export default {
             actions: {
                 create_book: "建书地基",
                 write_chapters: "写下一章",
+                run_novel_pipeline: "长篇主路径",
                 review_chapter: "审阅章节",
                 revise_chapter: "修订章节",
                 resync_chapter_state: "重结算状态",

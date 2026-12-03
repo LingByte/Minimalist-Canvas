@@ -2027,6 +2027,7 @@ export default {
             actions: {
                 create_book: "Create book",
                 write_chapters: "Write next chapter",
+                run_novel_pipeline: "Novel pipeline",
                 review_chapter: "Review chapter",
                 revise_chapter: "Revise chapter",
                 resync_chapter_state: "Resync state",

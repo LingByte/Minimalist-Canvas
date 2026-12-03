@@ -37,7 +37,13 @@ export function mergeFocusFromActionResult(
     if (result.actionId === "play_start" || result.actionId === "play_step" || result.actionId === "play_revise") {
         next.profileId = "interactive-world";
     }
-    if (result.actionId === "create_book" || result.actionId === "write_chapters") next.profileId = "longform-novel";
+    if (
+        result.actionId === "create_book" ||
+        result.actionId === "write_chapters" ||
+        result.actionId === "run_novel_pipeline"
+    ) {
+        next.profileId = "longform-novel";
+    }
     return next;
 }
 
