@@ -102,10 +102,11 @@ function mergeShippedSkills(skills: BuiltinSkill[]) {
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** True only for app-bundled rows. A user install that overrides a bundled name is not shipped. */
 export function isShippedBuiltinSkill(skill: Pick<BuiltinSkill, "path" | "name">) {
     if (skill.path?.startsWith("shipped:")) return true;
     if (SHIPPED_BUILTIN_SKILLS.some((item) => item.name === skill.name && skill.path === item.path)) return true;
-    return loadBundledShippedSkills().some((item) => item.name === skill.name);
+    return false;
 }
 
 /**

@@ -9,6 +9,7 @@ import { ConfigLocalStorage } from "@canvas/components/layout/config-local-stora
 import { ConfigObjectStorage } from "@canvas/components/layout/config-object-storage";
 import { ConfigCrewModels } from "@canvas/components/layout/config-crew-models";
 import { ConfigPromptSources } from "@canvas/components/layout/config-prompt-sources";
+import { ConfigSkillBindings } from "@canvas/components/layout/config-skill-bindings";
 import { ConfigTtsEngines } from "@canvas/components/layout/config-tts-engines";
 import { WorkbenchWatermarkPanel } from "@canvas/components/workbench/workbench-watermark-panel";
 import { exportAppConfig, importAppConfig } from "@canvas/services/config-file";
@@ -299,6 +300,15 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                         key: "creative",
                         label: t("config.tabs.creative"),
                         children: <ConfigCrewModels />,
+                    },
+                    {
+                        key: "skill-bindings",
+                        label: <span data-tour="config-tab-skill-bindings">{t("config.tabs.skillBindings")}</span>,
+                        children: (
+                            <div data-tour="config-skill-bindings-panel">
+                                <ConfigSkillBindings />
+                            </div>
+                        ),
                     },
                     {
                         key: "watermark",

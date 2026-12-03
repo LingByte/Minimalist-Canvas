@@ -37,7 +37,12 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     const codexSkills = useAgentSkillStore((state) => state.skills);
     const codexSkillsLoading = useAgentSkillStore((state) => state.loading);
     const selectedCodexSkill = useAgentSkillStore((state) => state.selectedSkill);
-    const builtinSkills = useBuiltinSkillStore((state) => state.skills);
+    const builtinSkillsAll = useBuiltinSkillStore((state) => state.skills);
+    const hiddenBuiltinNames = useBuiltinSkillStore((state) => state.hiddenNames);
+    const builtinSkills = useMemo(() => {
+        const hidden = new Set(hiddenBuiltinNames);
+        return builtinSkillsAll.filter((skill) => !hidden.has(skill.name));
+    }, [builtinSkillsAll, hiddenBuiltinNames]);
     const builtinSkillsLoading = useBuiltinSkillStore((state) => state.loading);
     const selectedBuiltinName = useBuiltinSkillStore((state) => state.selectedName);
     const canvasReferences = useAgentStore((state) => state.canvasReferences);

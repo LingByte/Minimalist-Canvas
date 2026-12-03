@@ -13,9 +13,35 @@ import {
 } from "@canvas/lib/agent/builtin-skills";
 
 const STORAGE_KEY = "canvas-builtin-skill";
+const HIDDEN_KEY = "canvas-builtin-skill-hidden";
+
+function readHiddenNames(): string[] {
+    if (typeof window === "undefined") return [];
+    try {
+        const raw = localStorage.getItem(HIDDEN_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw) as unknown;
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    } catch {
+        return [];
+    }
+}
+
+function writeHiddenNames(names: string[]) {
+    try {
+        if (!names.length) localStorage.removeItem(HIDDEN_KEY);
+        else localStorage.setItem(HIDDEN_KEY, JSON.stringify([...new Set(names)].sort()));
+    } catch {
+        // storage unavailable
+    }
+}
 
 type BuiltinSkillStore = {
     skills: BuiltinSkill[];
+    /** Shipped skills the user removed from the library (still in the app bundle). */
+    hiddenNames: string[];
+    showHidden: boolean;
     selectedName: string;
     loading: boolean;
     loaded: boolean;
@@ -25,10 +51,17 @@ type BuiltinSkillStore = {
     install: (input: BuiltinSkillInput) => Promise<BuiltinSkill>;
     installZip: (bytes: Uint8Array, fallbackName?: string) => Promise<BuiltinSkillInstallResult>;
     uninstall: (name: string) => Promise<void>;
+    hide: (name: string) => void;
+    unhide: (name: string) => void;
+    setShowHidden: (value: boolean) => void;
+    /** Skills visible in the library / agent picker (respects hide + showHidden). */
+    visibleSkills: () => BuiltinSkill[];
 };
 
 export const useBuiltinSkillStore = create<BuiltinSkillStore>((set, get) => ({
     skills: [],
+    hiddenNames: readHiddenNames(),
+    showHidden: false,
     selectedName: typeof window === "undefined" ? "" : localStorage.getItem(STORAGE_KEY) || "",
     loading: false,
     loaded: false,
@@ -45,7 +78,9 @@ export const useBuiltinSkillStore = create<BuiltinSkillStore>((set, get) => ({
             merged = mergeProjectSkills(skills, await loadProjectWorkspaceSkills(projectId));
         }
         const selectedName = get().selectedName;
-        const nextSelected = merged.some((skill) => skill.name === selectedName) ? selectedName : "";
+        const hidden = new Set(get().hiddenNames);
+        const nextSelected =
+            merged.some((skill) => skill.name === selectedName) && !hidden.has(selectedName) ? selectedName : "";
         set({
             skills: merged,
             loading: false,
@@ -72,12 +107,19 @@ export const useBuiltinSkillStore = create<BuiltinSkillStore>((set, get) => ({
     },
     install: async (input) => {
         const skill = await installBuiltinSkill(input);
+        // Installing (or reinstalling) clears a prior hide for that name.
+        const hiddenNames = get().hiddenNames.filter((item) => item !== skill.name);
+        writeHiddenNames(hiddenNames);
+        set({ hiddenNames });
         await get().load(true);
         get().select(skill.name);
         return skill;
     },
     installZip: async (bytes, fallbackName) => {
         const skill = await installBuiltinSkillFromZip(bytes, fallbackName);
+        const hiddenNames = get().hiddenNames.filter((item) => item !== skill.name);
+        writeHiddenNames(hiddenNames);
+        set({ hiddenNames });
         await get().load(true);
         get().select(skill.name);
         return skill;
@@ -91,11 +133,30 @@ export const useBuiltinSkillStore = create<BuiltinSkillStore>((set, get) => ({
         if (get().selectedName === name) get().select("");
         await get().load(true);
     },
+    hide: (name) => {
+        const hiddenNames = [...new Set([...get().hiddenNames, name])];
+        writeHiddenNames(hiddenNames);
+        if (get().selectedName === name) get().select("");
+        set({ hiddenNames });
+    },
+    unhide: (name) => {
+        const hiddenNames = get().hiddenNames.filter((item) => item !== name);
+        writeHiddenNames(hiddenNames);
+        set({ hiddenNames });
+    },
+    setShowHidden: (value) => set({ showHidden: value }),
+    visibleSkills: () => {
+        const { skills, hiddenNames, showHidden } = get();
+        if (showHidden) return skills;
+        const hidden = new Set(hiddenNames);
+        return skills.filter((skill) => !hidden.has(skill.name));
+    },
 }));
 
 /** Instructions of the selected skill, injected into the agent system prompt. */
 export function selectedBuiltinSkillPrompt(): string {
-    const { skills, selectedName } = useBuiltinSkillStore.getState();
+    const { skills, selectedName, hiddenNames } = useBuiltinSkillStore.getState();
+    if (hiddenNames.includes(selectedName)) return "";
     const skill = skills.find((item) => item.name === selectedName);
     if (!skill) return "";
     const tree = formatSkillPackageTree(skill.name, skill.packageEntries);

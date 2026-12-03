@@ -26,7 +26,12 @@ export function BuiltinAgentSkillsView() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const skills = useBuiltinSkillStore((state) => state.skills);
+    const skillsAll = useBuiltinSkillStore((state) => state.skills);
+    const hiddenNames = useBuiltinSkillStore((state) => state.hiddenNames);
+    const skills = useMemo(() => {
+        const hidden = new Set(hiddenNames);
+        return skillsAll.filter((skill) => !hidden.has(skill.name));
+    }, [hiddenNames, skillsAll]);
     const selectedName = useBuiltinSkillStore((state) => state.selectedName);
     const loading = useBuiltinSkillStore((state) => state.loading);
     const loaded = useBuiltinSkillStore((state) => state.loaded);

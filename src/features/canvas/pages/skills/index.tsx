@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Empty, Input, Spin, Tooltip, Upload } from "antd";
-import { CircleHelp, FileArchive, RefreshCw, Trash2 } from "lucide-react";
+import { CircleHelp, Eye, EyeOff, FileArchive, RefreshCw, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -31,6 +31,8 @@ export default function SkillsPage() {
     const [category, setCategory] = useState<SkillCategoryId | "all">("all");
     const [uploading, setUploading] = useState(false);
     const skills = useBuiltinSkillStore((state) => state.skills);
+    const hiddenNames = useBuiltinSkillStore((state) => state.hiddenNames);
+    const showHidden = useBuiltinSkillStore((state) => state.showHidden);
     const loading = useBuiltinSkillStore((state) => state.loading);
     const loaded = useBuiltinSkillStore((state) => state.loaded);
     const selectedName = useBuiltinSkillStore((state) => state.selectedName);
@@ -38,28 +40,38 @@ export default function SkillsPage() {
     const select = useBuiltinSkillStore((state) => state.select);
     const installZip = useBuiltinSkillStore((state) => state.installZip);
     const uninstall = useBuiltinSkillStore((state) => state.uninstall);
+    const hide = useBuiltinSkillStore((state) => state.hide);
+    const unhide = useBuiltinSkillStore((state) => state.unhide);
+    const setShowHidden = useBuiltinSkillStore((state) => state.setShowHidden);
     const openPanel = useAgentStore((state) => state.openPanel);
 
     useEffect(() => {
         void load();
     }, [load]);
 
+    const hiddenSet = useMemo(() => new Set(hiddenNames), [hiddenNames]);
+
+    const visible = useMemo(() => {
+        if (showHidden) return skills;
+        return skills.filter((skill) => !hiddenSet.has(skill.name));
+    }, [hiddenSet, showHidden, skills]);
+
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();
-        return skills.filter((skill) => {
+        return visible.filter((skill) => {
             if (category !== "all" && skillCategory(skill) !== category) return false;
             if (!keyword) return true;
             return [skill.name, skill.description].some((value) => value.toLowerCase().includes(keyword));
         });
-    }, [category, query, skills]);
+    }, [category, query, visible]);
 
     const grouped = useMemo(() => groupSkillsByCategory(filtered), [filtered]);
 
     const categoryCounts = useMemo(() => {
         const counts = Object.fromEntries(SKILL_CATEGORY_ORDER.map((id) => [id, 0])) as Record<SkillCategoryId, number>;
-        for (const skill of skills) counts[skillCategory(skill)] += 1;
+        for (const skill of visible) counts[skillCategory(skill)] += 1;
         return counts;
-    }, [skills]);
+    }, [visible]);
 
     const uploadZip = async (file: File) => {
         if (!/\.zip$/i.test(file.name) && file.type !== "application/zip" && file.type !== "application/x-zip-compressed") {
@@ -108,6 +120,23 @@ export default function SkillsPage() {
         });
     };
 
+    const hideSkill = (name: string) => {
+        modal.confirm({
+            title: t("skillsLibrary.hideTitle", { name }),
+            content: t("skillsLibrary.hideDescription"),
+            okText: t("skillsLibrary.hide"),
+            okButtonProps: { danger: true },
+            onOk: () => {
+                try {
+                    hide(name);
+                    message.success(t("skillsLibrary.hidden", { name }));
+                } catch {
+                    message.error(t("skillsLibrary.hideFailed"));
+                }
+            },
+        });
+    };
+
     const useInAgent = (name: string) => {
         select(name);
         const current = useAgentStore.getState().prompt;
@@ -145,7 +174,7 @@ export default function SkillsPage() {
                                 <CircleHelp className="size-4" />
                             </button>
                         </Tooltip>
-                        <span className="ml-1 text-sm text-stone-500 dark:text-stone-400">{t("skillsLibrary.count", { count: skills.length })}</span>
+                        <span className="ml-1 text-sm text-stone-500 dark:text-stone-400">{t("skillsLibrary.count", { count: visible.length })}</span>
                     </div>
                     <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{t("skillsLibrary.subtitleShort")}</p>
 
@@ -201,7 +230,7 @@ export default function SkillsPage() {
                             <CategoryChip
                                 active={category === "all"}
                                 label={t("skillsLibrary.categoryAll")}
-                                count={skills.length}
+                                count={visible.length}
                                 onClick={() => setCategory("all")}
                             />
                             {SKILL_CATEGORY_ORDER.filter((id) => categoryCounts[id] > 0).map((id) => (
@@ -222,6 +251,17 @@ export default function SkillsPage() {
                                 placeholder={t("skillsLibrary.search")}
                                 className="min-w-0 flex-1"
                             />
+                            <Tooltip title={t("skillsLibrary.showHidden")}>
+                                <Button
+                                    className="!h-8 !min-w-8 !px-2"
+                                    type={showHidden ? "primary" : "default"}
+                                    icon={showHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                                    aria-label={t("skillsLibrary.showHidden")}
+                                    onClick={() => setShowHidden(!showHidden)}
+                                >
+                                    {hiddenNames.length ? hiddenNames.length : null}
+                                </Button>
+                            </Tooltip>
                             <Tooltip title={t("skillsLibrary.reload")}>
                                 <Button
                                     className="!h-8 !w-8 !min-w-8 !px-0"
@@ -251,6 +291,8 @@ export default function SkillsPage() {
                                         {group.skills.map((skill) => {
                                             const active = skill.name === selectedName;
                                             const entryCount = packageEntryCount(skill);
+                                            const shipped = isShippedBuiltinSkill(skill);
+                                            const isHidden = hiddenSet.has(skill.name);
                                             return (
                                                 <div
                                                     key={skill.path || skill.name}
@@ -263,6 +305,16 @@ export default function SkillsPage() {
                                                                 {t("skillsLibrary.active")}
                                                             </span>
                                                         ) : null}
+                                                        {shipped ? (
+                                                            <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-400">
+                                                                {t("skillsLibrary.shipped")}
+                                                            </span>
+                                                        ) : null}
+                                                        {isHidden ? (
+                                                            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                                                                {t("skillsLibrary.hiddenBadge")}
+                                                            </span>
+                                                        ) : null}
                                                         <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-500">
                                                             {t("skillsLibrary.packageEntryCount", { count: entryCount })}
                                                         </span>
@@ -270,20 +322,32 @@ export default function SkillsPage() {
                                                     <p className="mt-1 line-clamp-3 flex-1 text-sm text-stone-500 dark:text-stone-400">
                                                         {skill.description || t("skillsLibrary.noDescription")}
                                                     </p>
-                                                    <div className="mt-4 flex items-center gap-2">
-                                                        <Button type={active ? "default" : "primary"} className="flex-1" onClick={() => useInAgent(skill.name)}>
+                                                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                                                        <Button
+                                                            type={active ? "default" : "primary"}
+                                                            className="flex-1"
+                                                            disabled={isHidden}
+                                                            onClick={() => useInAgent(skill.name)}
+                                                        >
                                                             {t("skillsLibrary.useInChat")}
                                                         </Button>
-                                                        {isShippedBuiltinSkill(skill) ? (
-                                                            <span className="px-2 text-[11px] text-stone-400">{t("skillsLibrary.shipped")}</span>
+                                                        {shipped ? (
+                                                            isHidden ? (
+                                                                <Button type="default" onClick={() => {
+                                                                    unhide(skill.name);
+                                                                    message.success(t("skillsLibrary.restored", { name: skill.name }));
+                                                                }}>
+                                                                    {t("skillsLibrary.restore")}
+                                                                </Button>
+                                                            ) : (
+                                                                <Button danger type="default" icon={<Trash2 className="size-3.5" />} onClick={() => hideSkill(skill.name)}>
+                                                                    {t("skillsLibrary.hide")}
+                                                                </Button>
+                                                            )
                                                         ) : (
-                                                            <Button
-                                                                danger
-                                                                type="text"
-                                                                icon={<Trash2 className="size-3.5" />}
-                                                                aria-label={t("skillsLibrary.delete")}
-                                                                onClick={() => removeSkill(skill.name)}
-                                                            />
+                                                            <Button danger type="default" icon={<Trash2 className="size-3.5" />} onClick={() => removeSkill(skill.name)}>
+                                                                {t("skillsLibrary.delete")}
+                                                            </Button>
                                                         )}
                                                     </div>
                                                 </div>
@@ -304,18 +368,9 @@ export default function SkillsPage() {
 
 function CategoryChip(props: { active: boolean; label: string; count: number; onClick: () => void }) {
     return (
-        <button
-            type="button"
-            onClick={props.onClick}
-            className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition",
-                props.active
-                    ? "border-stone-900/15 bg-stone-900/[0.08] text-stone-950 dark:border-white/15 dark:bg-white/[0.12] dark:text-stone-50"
-                    : "border-stone-200 bg-white text-stone-600 hover:border-stone-300 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300 dark:hover:border-stone-600",
-            )}
-        >
-            <span>{props.label}</span>
-            <span className={cn("tabular-nums opacity-60", props.active && "opacity-75")}>{props.count}</span>
+        <button type="button" onClick={props.onClick} className={cn("mc-choice-chip !px-3 !py-1 !text-xs font-medium", props.active && "is-active")}>
+            {props.label}
+            <span className="ml-1 opacity-70">{props.count}</span>
         </button>
     );
 }
