@@ -83,17 +83,28 @@ export function buildCanvasVideoAssetConfig(input: {
   return config;
 }
 
-/** Persist canvas image generation into local generation history. */
-export async function syncCanvasImageGenerationAsset(input: CanvasImageAssetInput): Promise<void> {
+type ProductionLogTitle = {
+  title?: string;
+};
+
+async function upsertImageGenerationAsset(
+  input: CanvasImageAssetInput & ProductionLogTitle,
+  source: "canvas" | "api",
+): Promise<void> {
   const clientId = input.clientId.trim();
   if (!clientId) return;
   const url = input.url?.trim();
   const status = url || input.storageKey ? "success" : "failed";
+  const title =
+    input.title?.trim() ||
+    (input.prompt || "").trim().slice(0, 12) ||
+    input.model ||
+    "";
   await upsertGenerationAsset({
     client_id: clientId,
     kind: "image",
-    source: "canvas",
-    title: (input.prompt || "").trim().slice(0, 12) || input.model || "",
+    source,
+    title,
     prompt: input.prompt || "",
     model: input.model || "",
     status,
@@ -114,8 +125,10 @@ export async function syncCanvasImageGenerationAsset(input: CanvasImageAssetInpu
   });
 }
 
-/** Persist canvas video generation into local generation history. */
-export async function syncCanvasVideoGenerationAsset(input: CanvasVideoAssetInput): Promise<void> {
+async function upsertVideoGenerationAsset(
+  input: CanvasVideoAssetInput & ProductionLogTitle,
+  source: "canvas" | "api",
+): Promise<void> {
   const clientId = input.clientId.trim();
   if (!clientId) return;
   if (shouldKeepVideoAssetPending(input.status, input.error)) return;
@@ -124,11 +137,16 @@ export async function syncCanvasVideoGenerationAsset(input: CanvasVideoAssetInpu
   const exclude = (input.excludeUrls || []).map((item) => item.trim()).filter(Boolean);
   if (url && exclude.some((item) => item === url)) return;
 
+  const title =
+    input.title?.trim() ||
+    (input.prompt || "").trim().slice(0, 12) ||
+    input.model ||
+    "";
   await upsertGenerationAsset({
     client_id: clientId,
     kind: "video",
-    source: "canvas",
-    title: (input.prompt || "").trim().slice(0, 12) || input.model || "",
+    source,
+    title,
     prompt: input.prompt || "",
     model: input.model || "",
     status: input.status || (url || input.storageKey ? "success" : "pending"),
@@ -151,6 +169,30 @@ export async function syncCanvasVideoGenerationAsset(input: CanvasVideoAssetInpu
           ]
         : [],
   });
+}
+
+/** Persist canvas image generation into local generation history. */
+export async function syncCanvasImageGenerationAsset(input: CanvasImageAssetInput): Promise<void> {
+  await upsertImageGenerationAsset(input, "canvas");
+}
+
+/** Persist canvas video generation into local generation history. */
+export async function syncCanvasVideoGenerationAsset(input: CanvasVideoAssetInput): Promise<void> {
+  await upsertVideoGenerationAsset(input, "canvas");
+}
+
+/** Persist production-studio asset images into the same generation history. */
+export async function syncProductionImageGenerationAsset(
+  input: CanvasImageAssetInput & ProductionLogTitle,
+): Promise<void> {
+  await upsertImageGenerationAsset(input, "api");
+}
+
+/** Persist production-studio shot videos into the same generation history. */
+export async function syncProductionVideoGenerationAsset(
+  input: CanvasVideoAssetInput & ProductionLogTitle,
+): Promise<void> {
+  await upsertVideoGenerationAsset(input, "api");
 }
 
 /** When true, callers skip persisting a failed video to generation logs. */
