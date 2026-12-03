@@ -494,21 +494,29 @@ export async function summarizeUsage(range: UsageDateRange = "30d"): Promise<Usa
 
     for (const event of events) {
         const bucket = byCapability[event.capability];
-        bucket.calls += 1;
+        // Image/video metering only counts successful generations; failures stay in the log
+        // and failed tallies, but must not inflate units / call charts.
+        const meterMedia = event.capability === "image" || event.capability === "video";
+        const countsTowardMeter = !meterMedia || event.status === "success";
+
         if (event.status === "success") bucket.success += 1;
         else bucket.failed += 1;
-        bucket.inputTokens += event.inputTokens || 0;
-        bucket.outputTokens += event.outputTokens || 0;
-        bucket.cacheReadTokens += event.cacheReadTokens || 0;
-        bucket.cacheWriteTokens += event.cacheWriteTokens || 0;
-        bucket.totalTokens += event.totalTokens || 0;
-        bucket.units += event.units || 0;
 
-        tokenComposition.inputTokens += event.inputTokens || 0;
-        tokenComposition.outputTokens += event.outputTokens || 0;
-        tokenComposition.cacheReadTokens += event.cacheReadTokens || 0;
-        tokenComposition.cacheWriteTokens += event.cacheWriteTokens || 0;
-        tokenComposition.totalTokens += event.totalTokens || 0;
+        if (countsTowardMeter) {
+            bucket.calls += 1;
+            bucket.inputTokens += event.inputTokens || 0;
+            bucket.outputTokens += event.outputTokens || 0;
+            bucket.cacheReadTokens += event.cacheReadTokens || 0;
+            bucket.cacheWriteTokens += event.cacheWriteTokens || 0;
+            bucket.totalTokens += event.totalTokens || 0;
+            bucket.units += event.units || 0;
+
+            tokenComposition.inputTokens += event.inputTokens || 0;
+            tokenComposition.outputTokens += event.outputTokens || 0;
+            tokenComposition.cacheReadTokens += event.cacheReadTokens || 0;
+            tokenComposition.cacheWriteTokens += event.cacheWriteTokens || 0;
+            tokenComposition.totalTokens += event.totalTokens || 0;
+        }
 
         const modelKey = `${event.capability}::${event.model}`;
         const modelRow = modelMap.get(modelKey) || {
@@ -520,49 +528,53 @@ export async function summarizeUsage(range: UsageDateRange = "30d"): Promise<Usa
             success: 0,
             failed: 0,
         };
-        modelRow.calls += 1;
-        modelRow.totalTokens += event.totalTokens || 0;
-        modelRow.units += event.units || 0;
         if (event.status === "success") modelRow.success += 1;
         else modelRow.failed += 1;
+        if (countsTowardMeter) {
+            modelRow.calls += 1;
+            modelRow.totalTokens += event.totalTokens || 0;
+            modelRow.units += event.units || 0;
+        }
         modelMap.set(modelKey, modelRow);
 
-        const origin = event.origin || "other";
-        const originRow = originMap.get(origin) || { origin, calls: 0, totalTokens: 0 };
-        originRow.calls += 1;
-        originRow.totalTokens += event.totalTokens || 0;
-        originMap.set(origin, originRow);
+        if (countsTowardMeter) {
+            const origin = event.origin || "other";
+            const originRow = originMap.get(origin) || { origin, calls: 0, totalTokens: 0 };
+            originRow.calls += 1;
+            originRow.totalTokens += event.totalTokens || 0;
+            originMap.set(origin, originRow);
 
-        const day = dayKey(event.createdAt);
-        const daily = dailyMap.get(day) || emptyDailyPoint(day);
-        daily.calls += 1;
-        if (event.capability === "text") daily.textCalls += 1;
-        if (event.capability === "image") {
-            daily.imageCalls += 1;
-            daily.imageUnits += event.units || 0;
-        }
-        if (event.capability === "video") {
-            daily.videoCalls += 1;
-            daily.videoUnits += event.units || 0;
-        }
-        if (event.capability === "audio") {
-            daily.audioCalls += 1;
-            daily.audioUnits += event.units || 0;
-        }
-        daily.inputTokens += event.inputTokens || 0;
-        daily.outputTokens += event.outputTokens || 0;
-        daily.cacheReadTokens += event.cacheReadTokens || 0;
-        daily.cacheWriteTokens += event.cacheWriteTokens || 0;
-        daily.totalTokens += event.totalTokens || 0;
-        dailyMap.set(day, daily);
+            const day = dayKey(event.createdAt);
+            const daily = dailyMap.get(day) || emptyDailyPoint(day);
+            daily.calls += 1;
+            if (event.capability === "text") daily.textCalls += 1;
+            if (event.capability === "image") {
+                daily.imageCalls += 1;
+                daily.imageUnits += event.units || 0;
+            }
+            if (event.capability === "video") {
+                daily.videoCalls += 1;
+                daily.videoUnits += event.units || 0;
+            }
+            if (event.capability === "audio") {
+                daily.audioCalls += 1;
+                daily.audioUnits += event.units || 0;
+            }
+            daily.inputTokens += event.inputTokens || 0;
+            daily.outputTokens += event.outputTokens || 0;
+            daily.cacheReadTokens += event.cacheReadTokens || 0;
+            daily.cacheWriteTokens += event.cacheWriteTokens || 0;
+            daily.totalTokens += event.totalTokens || 0;
+            dailyMap.set(day, daily);
 
-        const date = new Date(event.createdAt);
-        const weekday = (date.getDay() + 6) % 7;
-        const hour = date.getHours();
-        const cell = heatmapMatrix[weekday][hour];
-        cell.calls += 1;
-        cell.totalTokens += event.totalTokens || 0;
-        cell.weight += eventWeight(event);
+            const date = new Date(event.createdAt);
+            const weekday = (date.getDay() + 6) % 7;
+            const hour = date.getHours();
+            const cell = heatmapMatrix[weekday][hour];
+            cell.calls += 1;
+            cell.totalTokens += event.totalTokens || 0;
+            cell.weight += eventWeight(event);
+        }
     }
 
     const heatmap: UsageHeatmapCell[] = [];

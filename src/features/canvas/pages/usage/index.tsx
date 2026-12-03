@@ -220,8 +220,28 @@ function Card({ title, hint, children, className }: { title: string; hint?: stri
     );
 }
 
-/** Stacked daily bars (by capability) + token polyline. */
-function DailyTrendChart({
+/** Nice tick ceiling so axis labels stay readable across orders of magnitude. */
+function niceAxisMax(value: number) {
+    const n = Math.max(0, value);
+    if (n <= 1) return 1;
+    const magnitude = 10 ** Math.floor(Math.log10(n));
+    const normalized = n / magnitude;
+    const nice = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+    return nice * magnitude;
+}
+
+function DailyAxisLabels({ daily }: { daily: UsageDailyPoint[] }) {
+    return (
+        <div className={cn("ml-12 flex text-[9px] text-stone-400", daily.length < 2 ? "justify-center" : "justify-between")}>
+            <span>{daily[0]?.day.slice(5)}</span>
+            {daily.length > 2 ? <span>{daily[Math.floor(daily.length / 2)]?.day.slice(5)}</span> : null}
+            {daily.length > 1 ? <span>{daily[daily.length - 1]?.day.slice(5)}</span> : null}
+        </div>
+    );
+}
+
+/** Daily stacked bars for call counts only (own scale). */
+function DailyCallsChart({
     daily,
     locale,
     t,
@@ -231,31 +251,20 @@ function DailyTrendChart({
     t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
     const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
-    const maxCalls = Math.max(1, ...daily.map((row) => row.calls));
-    const maxTokens = Math.max(1, ...daily.map((row) => row.totalTokens));
+    const maxCalls = niceAxisMax(Math.max(1, ...daily.map((row) => row.calls)));
     if (!daily.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />;
-
-    const points = daily.map((row, index) => {
-        const x = daily.length <= 1 ? 50 : (index / (daily.length - 1)) * 100;
-        const y = 100 - (row.totalTokens / maxTokens) * 100;
-        return `${x},${y}`;
-    });
 
     return (
         <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-end gap-3 text-[11px] text-stone-500">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-500">
                 {(["text", "image", "video", "audio"] as const).map((capability) => (
                     <span key={capability} className="inline-flex items-center gap-1.5">
                         <span className="size-2.5 rounded-full" style={{ backgroundColor: CAPABILITY_COLORS[capability] }} />
                         {t(`usage.capability.${capability}`)}
                     </span>
                 ))}
-                <span className="inline-flex items-center gap-1.5">
-                    <span className="h-0.5 w-3 rounded bg-amber-600" />
-                    {t("usage.charts.tokenCurve")}
-                </span>
             </div>
-            <div className="relative flex h-48 min-w-0">
+            <div className="relative flex h-44 min-w-0">
                 <div className="flex w-12 shrink-0 flex-col justify-between pb-5 text-right text-[10px] tabular-nums text-stone-400">
                     {[1, 0.5, 0].map((ratio) => (
                         <span key={ratio} className="pr-2">
@@ -273,7 +282,7 @@ function DailyTrendChart({
                         className="relative grid h-full items-end gap-1 px-1 pb-5"
                         style={{
                             gridTemplateColumns: `repeat(${daily.length}, minmax(10px, 1fr))`,
-                            minWidth: `${Math.max(360, daily.length * 14)}px`,
+                            minWidth: `${Math.max(240, daily.length * 14)}px`,
                         }}
                     >
                         {daily.map((row, index) => {
@@ -300,7 +309,6 @@ function DailyTrendChart({
                                     }}
                                     onMouseLeave={() => setHover(null)}
                                 >
-                                    <span className="absolute inset-0 rounded-sm" />
                                     <span
                                         className={cn(
                                             "relative flex w-full min-w-[6px] flex-col-reverse overflow-hidden rounded-t-[3px] transition-opacity",
@@ -325,43 +333,22 @@ function DailyTrendChart({
                                 </button>
                             );
                         })}
-                        <svg className="pointer-events-none absolute inset-x-1 top-0 bottom-5 z-0" viewBox="0 0 100 100" preserveAspectRatio="none">
-                            <polyline
-                                fill="none"
-                                stroke="#d97706"
-                                strokeWidth="1.4"
-                                strokeLinejoin="round"
-                                strokeLinecap="round"
-                                vectorEffect="non-scaling-stroke"
-                                points={points.join(" ")}
-                            />
-                            {hover ? (
-                                <circle
-                                    cx={daily.length <= 1 ? 50 : (hover.index / (daily.length - 1)) * 100}
-                                    cy={100 - (daily[hover.index].totalTokens / maxTokens) * 100}
-                                    r="1.6"
-                                    fill="#d97706"
-                                    vectorEffect="non-scaling-stroke"
-                                />
-                            ) : null}
-                        </svg>
                     </div>
                 </div>
             </div>
-            <div className={cn("ml-12 flex text-[9px] text-stone-400", daily.length < 2 ? "justify-center" : "justify-between")}>
-                <span>{daily[0]?.day.slice(5)}</span>
-                {daily.length > 2 ? <span>{daily[Math.floor(daily.length / 2)]?.day.slice(5)}</span> : null}
-                {daily.length > 1 ? <span>{daily[daily.length - 1]?.day.slice(5)}</span> : null}
-            </div>
+            <DailyAxisLabels daily={daily} />
             {hover ? (
-                <div className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs shadow-md dark:border-stone-700 dark:bg-stone-900" style={{ left: hover.x, top: hover.y - 8 }}>
+                <div
+                    className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs shadow-md dark:border-stone-700 dark:bg-stone-900"
+                    style={{ left: hover.x, top: hover.y - 8 }}
+                >
                     {(() => {
                         const row = daily[hover.index];
                         return (
                             <>
                                 <div className="font-medium">{row.day}</div>
                                 <div className="mt-0.5 tabular-nums text-stone-500">
-                                    {t("usage.callsCount", { count: formatNumber(row.calls, locale) })} · {t("usage.tokensCount", { count: formatTokens(row.totalTokens, locale) })}
+                                    {t("usage.callsCount", { count: formatNumber(row.calls, locale) })}
                                 </div>
                                 <div className="mt-1 space-y-0.5 text-[11px] text-stone-500">
                                     {(["text", "image", "video", "audio"] as const).map((capability) => {
@@ -385,6 +372,90 @@ function DailyTrendChart({
                             </>
                         );
                     })()}
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+/** Daily token bars only (own scale; no overlapping line). */
+function DailyTokensChart({
+    daily,
+    locale,
+    t,
+}: {
+    daily: UsageDailyPoint[];
+    locale?: string;
+    t: (key: string, opts?: Record<string, unknown>) => string;
+}) {
+    const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
+    const maxTokens = niceAxisMax(Math.max(1, ...daily.map((row) => row.totalTokens)));
+    if (!daily.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+
+    return (
+        <div className="space-y-3">
+            <div className="relative flex h-44 min-w-0">
+                <div className="flex w-12 shrink-0 flex-col justify-between pb-5 text-right text-[10px] tabular-nums text-amber-700/80 dark:text-amber-500/80">
+                    {[1, 0.5, 0].map((ratio) => (
+                        <span key={ratio} className="pr-2">
+                            {formatTokens(Math.round(maxTokens * ratio), locale)}
+                        </span>
+                    ))}
+                </div>
+                <div className="relative min-w-0 flex-1 overflow-x-auto">
+                    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between pb-5">
+                        {[0, 1, 2].map((line) => (
+                            <span key={line} className="block border-t border-dashed border-stone-200 dark:border-stone-800" />
+                        ))}
+                    </div>
+                    <div
+                        className="relative grid h-full items-end gap-1 px-1 pb-5"
+                        style={{
+                            gridTemplateColumns: `repeat(${daily.length}, minmax(10px, 1fr))`,
+                            minWidth: `${Math.max(240, daily.length * 14)}px`,
+                        }}
+                    >
+                        {daily.map((row, index) => {
+                            const height = (row.totalTokens / maxTokens) * 100;
+                            const active = hover?.index === index;
+                            return (
+                                <button
+                                    key={row.day}
+                                    type="button"
+                                    className="group relative z-[1] flex h-full min-w-0 items-end focus-visible:outline-none"
+                                    onMouseEnter={(event) => {
+                                        const rect = event.currentTarget.getBoundingClientRect();
+                                        setHover({ index, x: rect.left + rect.width / 2, y: rect.top });
+                                    }}
+                                    onMouseMove={(event) => {
+                                        const rect = event.currentTarget.getBoundingClientRect();
+                                        setHover({ index, x: rect.left + rect.width / 2, y: rect.top });
+                                    }}
+                                    onMouseLeave={() => setHover(null)}
+                                >
+                                    <span
+                                        className={cn(
+                                            "w-full min-w-[6px] rounded-t-[3px] bg-amber-500/80 transition-opacity dark:bg-amber-600/80",
+                                            active ? "opacity-100" : hover ? "opacity-55" : "opacity-100",
+                                        )}
+                                        style={{ height: `${Math.max(row.totalTokens > 0 ? 4 : 2, height)}%` }}
+                                    />
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            </div>
+            <DailyAxisLabels daily={daily} />
+            {hover ? (
+                <div
+                    className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs shadow-md dark:border-stone-700 dark:bg-stone-900"
+                    style={{ left: hover.x, top: hover.y - 8 }}
+                >
+                    <div className="font-medium">{daily[hover.index].day}</div>
+                    <div className="mt-0.5 tabular-nums text-stone-500">
+                        {t("usage.tokensCount", { count: formatTokens(daily[hover.index].totalTokens, locale) })}
+                    </div>
                 </div>
             ) : null}
         </div>
@@ -879,9 +950,14 @@ export default function UsagePage() {
                                 />
                             </div>
 
-                            <Card title={t("usage.charts.dailyTrend")} hint={t("usage.charts.dailyTrendHint")}>
-                                <DailyTrendChart daily={summary.daily} locale={locale} t={t} />
-                            </Card>
+                            <div className="grid items-stretch gap-4 lg:grid-cols-2">
+                                <Card title={t("usage.charts.dailyCalls")} hint={t("usage.charts.dailyCallsHint")}>
+                                    <DailyCallsChart daily={summary.daily} locale={locale} t={t} />
+                                </Card>
+                                <Card title={t("usage.charts.dailyTokens")} hint={t("usage.charts.dailyTokensHint")}>
+                                    <DailyTokensChart daily={summary.daily} locale={locale} t={t} />
+                                </Card>
+                            </div>
 
                             <div className="grid items-stretch gap-4 lg:grid-cols-2">
                                 <Card title={t("usage.charts.tokenComposition")} hint={t("usage.charts.tokenCompositionHint")}>
@@ -1050,7 +1126,7 @@ export default function UsagePage() {
                             {detail.request?.params ? (
                                 <div>
                                     <div className="mb-1 text-xs font-medium text-stone-500">{t("usage.detail.params")}</div>
-                                    <div className="rounded-xl bg-stone-50 px-3 py-2 text-xs leading-5 text-stone-700 dark:bg-stone-900 dark:text-stone-200">
+                                    <div className="max-h-40 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl bg-stone-50 px-3 py-2 text-xs leading-5 text-stone-700 dark:bg-stone-900 dark:text-stone-200">
                                         {detail.request.params}
                                     </div>
                                 </div>
@@ -1059,27 +1135,27 @@ export default function UsagePage() {
                             {detail.request?.prompt ? (
                                 <div>
                                     <div className="mb-1 text-xs font-medium text-stone-500">{t("usage.detail.prompt")}</div>
-                                    <p className="m-0 line-clamp-6 rounded-xl bg-stone-50 px-3 py-2 text-xs leading-5 text-stone-800 dark:bg-stone-900 dark:text-stone-100" title={detail.request.prompt}>
+                                    <div className="max-h-80 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl bg-stone-50 px-3 py-2 text-xs leading-5 text-stone-800 dark:bg-stone-900 dark:text-stone-100">
                                         {detail.request.prompt}
-                                    </p>
+                                    </div>
                                 </div>
                             ) : null}
 
                             {detail.request?.response ? (
                                 <div>
                                     <div className="mb-1 text-xs font-medium text-stone-500">{t("usage.detail.response")}</div>
-                                    <p className="m-0 line-clamp-4 rounded-xl bg-stone-50 px-3 py-2 text-xs leading-5 text-stone-800 dark:bg-stone-900 dark:text-stone-100" title={detail.request.response}>
+                                    <div className="max-h-56 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl bg-stone-50 px-3 py-2 text-xs leading-5 text-stone-800 dark:bg-stone-900 dark:text-stone-100">
                                         {detail.request.response}
-                                    </p>
+                                    </div>
                                 </div>
                             ) : null}
 
                             {detail.error ? (
                                 <div>
                                     <div className="mb-1 text-xs font-medium text-red-500">{t("usage.detail.error")}</div>
-                                    <p className="m-0 line-clamp-4 rounded-xl bg-red-50 px-3 py-2 text-xs leading-5 text-red-700 dark:bg-red-950/40 dark:text-red-200" title={detail.error}>
+                                    <div className="max-h-40 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl bg-red-50 px-3 py-2 text-xs leading-5 text-red-700 dark:bg-red-950/40 dark:text-red-200">
                                         {detail.error}
-                                    </p>
+                                    </div>
                                 </div>
                             ) : null}
 
