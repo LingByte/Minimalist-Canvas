@@ -1,3 +1,4 @@
+mod ffmpeg;
 mod mcp;
 mod media_api;
 mod overnight;
@@ -50,6 +51,8 @@ pub fn run() {
             tomato::library_stop_downloader,
             overnight::overnight_set_relaunch,
             overnight::overnight_get_pending,
+            ffmpeg::ffmpeg_ensure,
+            ffmpeg::ffmpeg_concat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
