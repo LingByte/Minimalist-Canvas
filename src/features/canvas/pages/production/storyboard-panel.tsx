@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { App, Button, Input, InputNumber, Select } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { App, Button, Input, InputNumber, Progress, Select } from "antd";
 import { Clapperboard, LoaderCircle, Sparkles, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -26,6 +26,8 @@ type StoryboardPanelProps = ProductionPanelProps & {
     videoModel: string;
 };
 
+const POLL_INTERVAL_MS = 2500;
+
 export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
     const { t } = useTranslation();
     const { message } = App.useApp();
@@ -43,6 +45,7 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
     const [episode, setEpisode] = useState(episodes[0]?.number || 1);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [planStream, setPlanStream] = useState("");
+    const pollingRef = useRef<Set<string>>(new Set());
 
     useEffect(() => {
         void loadSkills();
@@ -59,6 +62,8 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         [episode, props.state.shots],
     );
     const selected = episodeShots.find((shot) => shot.id === selectedId) || episodeShots[0] || null;
+    const videoJobs = props.state.videoJobs || [];
+    const videoJobIds = videoJobs.map((job) => job.task.id).join("|");
 
     const ensureModel = (model: string) => {
         if (!model || !isAiConfigReady(config, model)) {
@@ -96,8 +101,13 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         });
     };
 
+    /** Submit only — polling runs via the effect below so the task shows under the shot. */
     const generateVideo = async (shot: ProductionShot) => {
         if (!ensureModel(props.videoModel)) return;
+        if (videoJobs.some((job) => job.targets.some((target) => target.shotId === shot.id))) {
+            message.info(t("productionStudio.storyboard.videoPolling"));
+            return;
+        }
         const refs = shotReferences([shot], props.state.assets);
         const urls = refs.map((asset) => resolvedAssetImageUrl(asset)).filter(Boolean);
         if (!urls.length) {
@@ -118,7 +128,7 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                 aspect: props.state.edit.aspect,
                 resolution: props.state.edit.resolution,
             });
-        await props.track(`video:${shot.id}`, async () => {
+        await props.track(`video-submit:${shot.id}`, async () => {
             const seconds = productionClipSeconds(props.videoModel);
             const logTitle = `E${shot.episode} ${shot.scene || shot.id}`.trim();
             const task = await submitShotVideo({
@@ -145,46 +155,85 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                 ),
                 videoJobs: [...(state.videoJobs || []), job],
             }));
-
-            // Poll until done (also resume-friendly via persisted videoJobs in editor).
-            for (;;) {
-                try {
-                    const check = await checkShotVideo(
-                        config,
-                        task,
-                        job.createdAt,
-                        props.state.edit.aspect,
-                        props.state.edit.resolution,
-                        { title: logTitle, prompt },
-                    );
-                    if (check.status === "pending") {
-                        props.jobProgress[task.id] = check.progress || 0;
-                        await new Promise((resolve) => window.setTimeout(resolve, 2500));
-                        continue;
-                    }
-                    props.update((state) => ({
-                        ...state,
-                        shots: state.shots.map((item) => {
-                            if (item.id !== shot.id) return item;
-                            const takes = [...item.takes, check.take];
-                            return {
-                                ...item,
-                                takes,
-                                picked: takes.length - 1,
-                                include: true,
-                            };
-                        }),
-                        videoJobs: (state.videoJobs || []).filter((item) => item.task.id !== task.id),
-                    }));
-                    message.success(t("productionStudio.storyboard.videoDone"));
-                    return;
-                } catch (error) {
-                    if (error instanceof VideoJobError) throw error;
-                    await new Promise((resolve) => window.setTimeout(resolve, 2500));
-                }
-            }
+            void props.flushSave?.();
+            message.success(t("productionStudio.storyboard.videoSubmitted"));
         });
     };
+
+    // Poll persisted videoJobs: show progress under the shot until done/failed.
+    useEffect(() => {
+        if (!videoJobs.length) return;
+        let cancelled = false;
+
+        const pollOne = async (job: VideoJob) => {
+            const taskId = job.task.id;
+            if (pollingRef.current.has(taskId)) return;
+            pollingRef.current.add(taskId);
+            try {
+                const shotId = job.targets[0]?.shotId;
+                const shot = props.state.shots.find((item) => item.id === shotId);
+                const logTitle = shot ? `E${shot.episode} ${shot.scene || shot.id}`.trim() : taskId;
+                const check = await checkShotVideo(
+                    config,
+                    job.task,
+                    job.createdAt,
+                    props.state.edit.aspect,
+                    props.state.edit.resolution,
+                    { title: logTitle, prompt: shot?.videoPrompt || shot?.prompt || "" },
+                );
+                if (cancelled) return;
+                if (check.status === "pending") {
+                    props.jobProgress[taskId] = check.progress || 0;
+                    return;
+                }
+                props.update((state) => ({
+                    ...state,
+                    shots: state.shots.map((item) => {
+                        if (item.id !== shotId) return item;
+                        const takes = [...item.takes, check.take];
+                        return {
+                            ...item,
+                            takes,
+                            picked: takes.length - 1,
+                            include: true,
+                        };
+                    }),
+                    videoJobs: (state.videoJobs || []).filter((item) => item.task.id !== taskId),
+                }));
+                void props.flushSave?.();
+                message.success(t("productionStudio.storyboard.videoDone"));
+            } catch (error) {
+                if (cancelled) return;
+                if ((error as { name?: string })?.name === "AbortError") return;
+                if (error instanceof VideoJobError) {
+                    props.update((state) => ({
+                        ...state,
+                        videoJobs: (state.videoJobs || []).filter((item) => item.task.id !== taskId),
+                    }));
+                    void props.flushSave?.();
+                    message.error(error.message);
+                    return;
+                }
+                // Transient network blips — keep the job and retry next tick.
+            } finally {
+                pollingRef.current.delete(taskId);
+            }
+        };
+
+        const tick = () => {
+            for (const job of videoJobs) {
+                void pollOne(job);
+            }
+        };
+        tick();
+        const timer = window.setInterval(tick, POLL_INTERVAL_MS);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+        };
+    }, [config, videoJobIds]);
+
+    const jobForShot = (shotId: string) => videoJobs.find((job) => job.targets.some((target) => target.shotId === shotId));
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-3 lg:flex-row">
@@ -235,7 +284,11 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                                 <span className="min-w-0 flex-1 truncate font-medium">
                                     #{index + 1} {shot.scene || t("productionStudio.storyboard.untitledShot")}
                                 </span>
-                                {shot.takes.length ? <span className="text-xs opacity-70">▶</span> : null}
+                                {jobForShot(shot.id) ? (
+                                    <LoaderCircle className="size-3.5 shrink-0 animate-spin opacity-70" />
+                                ) : shot.takes.length ? (
+                                    <span className="text-xs opacity-70">▶</span>
+                                ) : null}
                             </button>
                         ))
                     ) : (
@@ -264,13 +317,14 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                             <Button
                                 type="primary"
                                 icon={
-                                    props.busy.has(`video:${selected.id}`) ? (
+                                    props.busy.has(`video-submit:${selected.id}`) ? (
                                         <LoaderCircle className="size-3.5 animate-spin" />
                                     ) : (
                                         <Video className="size-3.5" />
                                     )
                                 }
-                                loading={props.busy.has(`video:${selected.id}`)}
+                                loading={props.busy.has(`video-submit:${selected.id}`)}
+                                disabled={Boolean(jobForShot(selected.id))}
                                 onClick={() => void generateVideo(selected)}
                             >
                                 {t("productionStudio.storyboard.generateVideo")}
@@ -305,6 +359,26 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                                 }
                             />
                         </div>
+
+                        {(() => {
+                            const job = jobForShot(selected.id);
+                            if (!job) return null;
+                            const progress = Number(props.jobProgress[job.task.id] || 0);
+                            return (
+                                <div className="space-y-2 rounded-xl border border-stone-200/80 bg-stone-50/80 p-3 dark:border-stone-700/80 dark:bg-stone-950/40">
+                                    <div className="flex items-center justify-between gap-2 text-sm">
+                                        <span className="inline-flex items-center gap-1.5 font-medium">
+                                            <LoaderCircle className="size-3.5 animate-spin" />
+                                            {t("productionStudio.storyboard.videoPolling")}
+                                        </span>
+                                        <span className="font-mono text-xs text-stone-500">#{job.task.id}</span>
+                                    </div>
+                                    <Progress percent={progress} size="small" status="active" />
+                                    <p className="text-xs text-stone-500">{t("productionStudio.storyboard.videoPollingHint")}</p>
+                                </div>
+                            );
+                        })()}
+
                         {selected.takes[selected.picked ?? selected.takes.length - 1] ? (
                             <video
                                 className="max-h-80 w-full rounded-xl bg-black"

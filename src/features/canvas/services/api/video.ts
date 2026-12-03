@@ -133,14 +133,32 @@ export function coerceMediaTaskId(value: unknown): string {
     return "";
 }
 
+/**
+ * True when the gateway says the task id is unknown yet.
+ * Right after create, some channels briefly return this before the task is indexed —
+ * treat as pending, not a hard failure.
+ */
+export function isVideoTaskNotFoundMessage(message: string) {
+    const msg = (message || "").trim();
+    if (!msg) return false;
+    return (
+        /request_id\s*不存在/i.test(msg) ||
+        /task[_ ]?id\s*不存在/i.test(msg) ||
+        /任务\s*不存在/i.test(msg) ||
+        /task\s*(id\s*)?(not\s+found|does\s+not\s+exist|unknown)/i.test(msg) ||
+        /unknown\s+(task|request)/i.test(msg)
+    );
+}
+
 /** Extract task id from media/generate (and similar) create responses. */
 export function extractMediaVideoTaskId(payload: unknown): string {
     if (!payload || typeof payload !== "object") return "";
     const row = payload as Record<string, unknown>;
-    const direct = [row.task_id, row.taskId, row.id, row.request_id, row.requestId]
+    // Prefer real task ids. Outer `request_id` is often only a trace id.
+    const taskFirst = [row.task_id, row.taskId, row.id]
         .map((value) => coerceMediaTaskId(value))
         .find(Boolean);
-    if (direct) return direct;
+    if (taskFirst) return taskFirst;
     for (const key of ["task_ids", "任务ids", "taskIds"] as const) {
         const list = row[key];
         if (Array.isArray(list) && list.length) {
@@ -149,9 +167,10 @@ export function extractMediaVideoTaskId(payload: unknown): string {
         }
     }
     if (row.data && typeof row.data === "object") {
-        return extractMediaVideoTaskId(row.data);
+        const nested = extractMediaVideoTaskId(row.data);
+        if (nested) return nested;
     }
-    return "";
+    return coerceMediaTaskId(row.request_id) || coerceMediaTaskId(row.requestId) || "";
 }
 
 /** Gateways may use 0 or HTTP-style 200 for success envelopes. */
@@ -264,8 +283,16 @@ function isLikelyTransientPollError(error: Error) {
     if (message.includes(apiText("videoGenerationFailed"))) return false;
     return (
         message.includes(apiText("videoTaskQueryFailed")) ||
+        isVideoTaskNotFoundMessage(message) ||
         /network|timeout|502|503|504|ECONNRESET|Failed to fetch/i.test(message)
     );
+}
+
+function pendingOrFailedFromUpstream(message: string): VideoGenerationTaskState {
+    if (isVideoTaskNotFoundMessage(message)) {
+        return { status: "pending", progress: 0 };
+    }
+    return { status: "failed", error: message };
 }
 
 export async function createVideoGenerationTask(config: AiConfig, prompt: string, references: ReferenceImage[] | VideoGenerationReferences = [], options?: RequestOptions): Promise<VideoGenerationTask> {
@@ -703,7 +730,7 @@ async function pollMediaVideoTask(config: AiConfig, task: VideoGenerationTask, o
         });
         const envelopeFailure = readGatewayFailureMessage(response.data);
         if (envelopeFailure) {
-            return { status: "failed", error: envelopeFailure };
+            return pendingOrFailedFromUpstream(envelopeFailure);
         }
         const video = normalizeMediaStatusPayload(response.data);
         const status = String(video.status || "").trim().toLowerCase();
@@ -719,10 +746,8 @@ async function pollMediaVideoTask(config: AiConfig, task: VideoGenerationTask, o
             return { status: "pending", progress: readVideoProgress(video) };
         }
         if (VIDEO_FAILURE_STATUSES.has(status) || status === "失败" || status === "错误") {
-            return {
-                status: "failed",
-                error: failMessage || apiText("videoGenerationFailed"),
-            };
+            const error = failMessage || apiText("videoGenerationFailed");
+            return pendingOrFailedFromUpstream(error);
         }
         return { status: "pending", progress: readVideoProgress(video) };
     } catch (error) {
@@ -730,9 +755,9 @@ async function pollMediaVideoTask(config: AiConfig, task: VideoGenerationTask, o
         if (error instanceof Error && error.message.includes(apiText("videoDownloadFailed"))) throw error;
         if (axios.isAxiosError(error) && error.response?.data) {
             const failed = readFailedTaskState(error.response.data);
-            if (failed) return failed;
+            if (failed) return pendingOrFailedFromUpstream(failed.error);
             const upstream = readGatewayFailureMessage(error.response.data) || readAxiosError(error, "");
-            if (upstream) return { status: "failed", error: upstream };
+            if (upstream) return pendingOrFailedFromUpstream(upstream);
         }
         throw new Error(readAxiosError(error, apiText("videoTaskQueryFailed")));
     }
@@ -823,10 +848,8 @@ async function pollOpenAIVideoTask(config: AiConfig, task: VideoGenerationTask, 
             }
         }
         if (VIDEO_FAILURE_STATUSES.has(status)) {
-            return {
-                status: "failed",
-                error: readVideoFailureMessage(video) || apiText("videoGenerationFailed"),
-            };
+            const error = readVideoFailureMessage(video) || apiText("videoGenerationFailed");
+            return pendingOrFailedFromUpstream(error);
         }
         return { status: "pending", progress: readVideoProgress(video) };
     } catch (error) {
@@ -835,9 +858,27 @@ async function pollOpenAIVideoTask(config: AiConfig, task: VideoGenerationTask, 
         // Some gateways return HTTP 4xx with the failed-task body still populated.
         if (axios.isAxiosError(error) && error.response?.data) {
             const failed = readFailedTaskState(error.response.data);
-            if (failed) return failed;
+            if (failed) {
+                if (isVideoTaskNotFoundMessage(failed.error)) {
+                    // Numeric media task ids often fail on /videos/{id}; try /media/status.
+                    rememberVideoApiDialect(config.baseUrl, "media");
+                    return pollMediaVideoTask(config, { ...task, provider: "media" }, options);
+                }
+                return pendingOrFailedFromUpstream(failed.error);
+            }
+            const upstream = readGatewayFailureMessage(error.response.data) || readAxiosError(error, "");
+            if (upstream && isVideoTaskNotFoundMessage(upstream)) {
+                rememberVideoApiDialect(config.baseUrl, "media");
+                return pollMediaVideoTask(config, { ...task, provider: "media" }, options);
+            }
+            if (upstream) return pendingOrFailedFromUpstream(upstream);
         }
-        throw new Error(readAxiosError(error, apiText("videoTaskQueryFailed")));
+        const message = readAxiosError(error, apiText("videoTaskQueryFailed"));
+        if (isVideoTaskNotFoundMessage(message)) {
+            rememberVideoApiDialect(config.baseUrl, "media");
+            return pollMediaVideoTask(config, { ...task, provider: "media" }, options);
+        }
+        throw new Error(message);
     }
 }
 

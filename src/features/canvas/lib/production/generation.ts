@@ -4,10 +4,14 @@ import { buildGenerationConfig } from "@canvas/lib/canvas/canvas-generation-help
 import { requestEdit, requestGeneration } from "@canvas/services/api/image";
 import {
     createVideoGenerationTask,
+    isVideoTaskNotFoundMessage,
     pollVideoGenerationTask,
     VideoTaskCreateError,
     type VideoGenerationTask,
 } from "@canvas/services/api/video";
+
+/** Keep polling when the gateway briefly cannot see a just-created task id. */
+const VIDEO_TASK_NOT_FOUND_GRACE_SECONDS = 180;
 import {
     buildCanvasImageAssetConfig,
     buildCanvasVideoAssetConfig,
@@ -224,6 +228,10 @@ export async function checkShotVideo(
     });
     if (state.status === "failed") {
         const message = state.error?.trim() || "Video generation failed";
+        const ageSeconds = Math.floor(Date.now() / 1000) - createdAt;
+        if (isVideoTaskNotFoundMessage(message) && ageSeconds < VIDEO_TASK_NOT_FOUND_GRACE_SECONDS) {
+            return { status: "pending", progress: 0 };
+        }
         await ignoreLogError(() =>
             syncProductionVideoGenerationAsset({
                 clientId: logClientId,

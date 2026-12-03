@@ -99,9 +99,15 @@ describe("regression: production studio", () => {
         expect(rust).toContain("ffmpeg_concat");
         expect(rust).toContain("libx264");
 
+        const storyboard = read("src/features/canvas/pages/production/storyboard-panel.tsx");
+        expect(storyboard).toContain("videoSubmitted");
+        expect(storyboard).toContain("videoPolling");
+        expect(storyboard).toContain("videoJobs");
+
         const video = read("src/features/canvas/services/api/video.ts");
         expect(video).toContain('"/media/generate"');
         expect(video).toContain('"/media/status"');
         expect(video).toContain("shouldFallbackToMediaVideoApi");
+        expect(video).toContain("isVideoTaskNotFoundMessage");
     });
 });

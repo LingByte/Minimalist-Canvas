@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     extractMediaVideoTaskId,
     isGatewaySuccessCode,
+    isVideoTaskNotFoundMessage,
     preferredVideoApiDialect,
     readGatewayFailureMessage,
     rememberVideoApiDialect,
@@ -23,6 +24,19 @@ describe("video media API fallback", () => {
         expect(extractMediaVideoTaskId({ data: { id: "xyz" } })).toBe("xyz");
         expect(extractMediaVideoTaskId({ request_id: "req-1" })).toBe("req-1");
         expect(extractMediaVideoTaskId({})).toBe("");
+        // Prefer nested task_id over outer request_id (trace id).
+        expect(
+            extractMediaVideoTaskId({
+                code: 200,
+                request_id: "trace-only",
+                data: { task_id: 253968884 },
+            }),
+        ).toBe("253968884");
+    });
+
+    it("detects not-found poll messages as soft misses", () => {
+        expect(isVideoTaskNotFoundMessage("request_id 不存在：253968884")).toBe(true);
+        expect(isVideoTaskNotFoundMessage("余额不足")).toBe(false);
     });
 
     it("accepts numeric task_id envelopes from passthrough gateways", () => {

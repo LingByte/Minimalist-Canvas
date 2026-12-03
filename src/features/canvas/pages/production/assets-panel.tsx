@@ -103,7 +103,7 @@ export function ProductionAssetsPanel(props: AssetsPanelProps) {
     const generateOne = (asset: ProductionAsset) => {
         if (!ensureModels("image")) return;
         if (isAssetImageRunning(props.scriptId, asset.id)) return;
-        message.info(t("productionStudio.assets.imageStarted", { name: asset.name }));
+        message.info(t("productionStudio.assets.imageStarted"));
         // Session-level job runner: survives leaving the production editor.
         void enqueueAssetImage({
             scriptId: props.scriptId,
