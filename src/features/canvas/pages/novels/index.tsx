@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Button, Empty, Input, Modal, Progress, Segmented, Spin, Tag, Tooltip } from "antd";
-import { BookOpen, ChevronLeft, ChevronRight, Download, FolderOpen, HardDriveDownload, Info, List, Play, RefreshCw, Search, Square, Trash2 } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Clapperboard, Download, FolderOpen, HardDriveDownload, Info, List, Play, RefreshCw, Search, Square, Trash2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
+import { loadLibraryReferenceSample } from "@canvas/lib/creative-harness/library-reference";
 import { isTauri } from "@canvas/services/fs-store";
+import { useScriptStore } from "@canvas/stores/use-script-store";
 import {
     deleteLocalNovel,
     downloadNovel,
@@ -90,8 +93,10 @@ function phaseLabel(status: DownloaderStatus | null, t: (key: string) => string)
 
 export default function NovelsPage() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const { message, modal } = App.useApp();
     const desktop = isTauri();
+    const createScript = useScriptStore((state) => state.create);
 
     const [mode, setMode] = useState<Mode>("local");
     const [query, setQuery] = useState("");
@@ -336,6 +341,31 @@ export default function NovelsPage() {
         });
     };
 
+    const onImportToScript = async (book: LocalNovel) => {
+        try {
+            const sample = await loadLibraryReferenceSample(book.path, {
+                maxChars: 120_000,
+                maxChapters: 40,
+                strategy: "range",
+                chapterStart: 0,
+            });
+            const record = await createScript({
+                title: sample.title || book.name,
+                source: "fanqie",
+                content: sample.text,
+                workspace: {
+                    referenceBookId: book.path,
+                    referenceBookPath: book.path,
+                    referenceBookTitle: sample.title || book.name,
+                },
+            });
+            message.success(t("novels.local.importedToScript", { name: record.title }));
+            navigate(`/scripts/${record.id}`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("novels.local.importToScriptFailed"));
+        }
+    };
+
     const chapterMetaIndex = useMemo(() => {
         if (!readerBook) return -1;
         return readerBook.chapters.findIndex((chapter) => chapter.index === readerIndex);
@@ -542,6 +572,9 @@ export default function NovelsPage() {
                                                 </Button>
                                                 <Button size="small" icon={<FolderOpen className="size-3.5" />} onClick={() => void revealLocalNovel(book.path)}>
                                                     {t("novels.local.reveal")}
+                                                </Button>
+                                                <Button size="small" icon={<Clapperboard className="size-3.5" />} onClick={() => void onImportToScript(book)}>
+                                                    {t("novels.local.importToScript")}
                                                 </Button>
                                                 <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => onDelete(book)} />
                                             </div>
