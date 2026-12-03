@@ -12,7 +12,7 @@
     "build": "rsbuild build",
     "preview": "rsbuild preview",
     "tauri": "tauri",
-    "tauri:dev": "tauri dev",
+    "tauri:dev": "bun scripts/tauri-dev.mjs",
     "tauri:build": "tauri build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",

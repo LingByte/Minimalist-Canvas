@@ -2,6 +2,12 @@
 
 Local-first Tauri 2 + React 19 desktop studio. Package manager is **Bun** (see `.bun-version`). Rust lives in `src-tauri/` and `crates/tomato-library/`.
 
+## Dev notes (macOS)
+
+`bun run tauri:dev` may print `error messaging the mach port for IMKCFRunLoopWakeUpReliable`.
+That is **benign system IMK noise** (WebKit text focus / input method), not an app crash.
+`scripts/tauri-dev.mjs` filters that line from stderr; do not chase it as a product bug.
+
 ## Hard rule: local CI before every commit
 
 Do **not** create a git commit (or push) until the same checks GitHub Actions runs have passed locally on the current tree. If anything fails, fix it first; never skip, `--no-verify`, or push knowing CI will fail.
