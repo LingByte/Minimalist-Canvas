@@ -65,9 +65,11 @@ const VIDEO_POLL_TRANSIENT_RETRIES = 3;
 export { VIDEO_POLL_INTERVAL_MS, VIDEO_POLL_MAX_ATTEMPTS, VIDEO_POLL_TIMEOUT_MS } from "@canvas/constant/video-generation";
 
 export type VideoGenerationResult = { blob?: Blob; url?: string; mimeType?: string };
+/** `media` = gateway async API (POST /media/generate + GET /media/status). */
+export type VideoTaskProvider = "openai" | "plugin" | "media";
 export type VideoGenerationTask = {
     id: string;
-    provider: "openai" | "plugin";
+    provider: VideoTaskProvider;
     model: string;
     /** Public media URLs actually submitted upstream (after resolve/upload). */
     submittedReferenceUrls?: string[];
@@ -87,8 +89,121 @@ const videoTaskStartedAt = new Map<string, number>();
 const videoTaskPrompts = new Map<string, string>();
 const videoTaskMeta = new Map<
     string,
-    { seconds: number; refs: number; quality?: string; size?: string; path: string; provider: "openai" | "plugin" }
+    { seconds: number; refs: number; quality?: string; size?: string; path: string; provider: VideoTaskProvider }
 >();
+
+/** Prefer media API for gateways that reject OpenAI `/videos` (per base URL, in-process). */
+const videoDialectByBaseUrl = new Map<string, "openai" | "media">();
+
+function videoDialectKey(baseUrl: string) {
+    return baseUrl.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+/** True when the gateway is telling us to use POST /v1/media/generate instead of /v1/videos. */
+export function shouldFallbackToMediaVideoApi(message: string, status?: number) {
+    if (status === 404 || status === 405) return true;
+    const msg = message || "";
+    if (!msg.trim()) return false;
+    return (
+        /\/v1\/media\/generate/i.test(msg) ||
+        /media\/generate/i.test(msg) ||
+        /不提供\s*OpenAI\s*视频/i.test(msg) ||
+        /Invalid URL[^\n]*\/v1\/videos/i.test(msg) ||
+        /Invalid URL\s*\(\s*POST\s*\/v1\/videos/i.test(msg)
+    );
+}
+
+export function rememberVideoApiDialect(baseUrl: string, dialect: "openai" | "media") {
+    const key = videoDialectKey(baseUrl);
+    if (!key) return;
+    videoDialectByBaseUrl.set(key, dialect);
+}
+
+export function preferredVideoApiDialect(baseUrl: string): "openai" | "media" | undefined {
+    const key = videoDialectKey(baseUrl);
+    if (!key) return undefined;
+    return videoDialectByBaseUrl.get(key);
+}
+
+/** Coerce gateway task ids (string or number) into a pollable id. */
+export function coerceMediaTaskId(value: unknown): string {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
+    if (typeof value === "bigint") return value.toString();
+    return "";
+}
+
+/** Extract task id from media/generate (and similar) create responses. */
+export function extractMediaVideoTaskId(payload: unknown): string {
+    if (!payload || typeof payload !== "object") return "";
+    const row = payload as Record<string, unknown>;
+    const direct = [row.task_id, row.taskId, row.id, row.request_id, row.requestId]
+        .map((value) => coerceMediaTaskId(value))
+        .find(Boolean);
+    if (direct) return direct;
+    for (const key of ["task_ids", "任务ids", "taskIds"] as const) {
+        const list = row[key];
+        if (Array.isArray(list) && list.length) {
+            const fromList = coerceMediaTaskId(list[0]);
+            if (fromList) return fromList;
+        }
+    }
+    if (row.data && typeof row.data === "object") {
+        return extractMediaVideoTaskId(row.data);
+    }
+    return "";
+}
+
+/** Gateways may use 0 or HTTP-style 200 for success envelopes. */
+export function isGatewaySuccessCode(code: unknown) {
+    return code === 0 || code === "0" || code === 200 || code === "200";
+}
+
+function gatewayStatusToken(value: unknown): string {
+    if (!value || typeof value !== "object") return "";
+    return String((value as { status?: unknown }).status || "")
+        .trim()
+        .toLowerCase();
+}
+
+function isGatewayFailureStatus(status: string) {
+    return VIDEO_FAILURE_STATUSES.has(status) || status === "失败" || status === "错误";
+}
+
+/**
+ * Upstream business failure text from a media create/status body.
+ * Prefer real gateway copy (e.g. 余额不足) over our generic fallbacks.
+ * Never treat a bare informational `msg` (e.g. "任务处理中") as failure.
+ */
+export function readGatewayFailureMessage(payload: unknown): string {
+    if (!payload || typeof payload !== "object") return "";
+    const row = payload as { code?: unknown; data?: unknown };
+    if ("code" in row && row.code !== undefined) {
+        if (isGatewaySuccessCode(row.code)) {
+            // Success envelope — only fail when nested status is explicitly failed.
+            if (isGatewayFailureStatus(gatewayStatusToken(row.data))) {
+                return readApiErrorMessage(row.data) || readApiErrorMessage(payload);
+            }
+            return "";
+        }
+        return readApiErrorMessage(payload) || readApiErrorMessage(row.data);
+    }
+    // No envelope code: require an explicit failure status, do not use msg alone.
+    const status = gatewayStatusToken(row) || gatewayStatusToken(row.data);
+    if (isGatewayFailureStatus(status)) {
+        return readApiErrorMessage(row.data) || readApiErrorMessage(payload);
+    }
+    return "";
+}
+
+export class VideoTaskCreateError extends Error {
+    taskId?: string;
+    constructor(message: string, taskId?: string) {
+        super(message);
+        this.name = "VideoTaskCreateError";
+        this.taskId = taskId?.trim() || undefined;
+    }
+}
 
 function aiApiUrl(config: AiConfig, path: string) {
     return buildApiUrl(config.baseUrl, path);
@@ -172,8 +287,12 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
         refs: (refs.images?.length || 0) + (refs.videos?.length || 0) + (refs.audios?.length || 0),
         quality: config.vquality || undefined,
         size: config.size || undefined,
-        path: resolveUsageRequestPath(requestConfig.baseUrl, "/videos", script ? "plugin" : undefined),
-        provider: script ? "plugin" : "openai",
+        path: resolveUsageRequestPath(
+            requestConfig.baseUrl,
+            task.provider === "media" ? "/media/generate" : "/videos",
+            script ? "plugin" : undefined,
+        ),
+        provider: task.provider,
     });
     return task;
 }
@@ -200,6 +319,10 @@ export async function pollVideoGenerationTask(config: AiConfig, task: VideoGener
         } else {
             state = { status: "completed", result };
         }
+    } else if (task.provider === "media") {
+        const requestConfig = resolveModelRequestConfig(config, task.model);
+        assertVideoConfig(requestConfig, requestConfig.model);
+        state = await pollMediaVideoTask(requestConfig, task, pollOptions);
     } else {
         const requestConfig = resolveModelRequestConfig(config, task.model);
         assertVideoConfig(requestConfig, requestConfig.model);
@@ -415,11 +538,52 @@ async function cachePublicVideoLocally(localKey: string, url: string, _mimeType?
     }
 }
 
-async function createOpenAIVideoTask(config: AiConfig, model: string, prompt: string, references: VideoGenerationReferences, options?: RequestOptions): Promise<VideoGenerationTask> {
+function buildOpenAICompatibleVideoPayload(
+    config: AiConfig,
+    model: string,
+    prompt: string,
+    imageRefs: string[],
+    videoRefs: string[],
+    audioRefs: string[],
+) {
     const modelName = modelOptionName(model);
     const seconds = normalizeVideoSeconds(config.videoSeconds);
     const size = normalizeVideoSize(config.size);
     const resolution = normalizeVideoResolution(config.vquality);
+    const payload: Record<string, unknown> = {
+        model: modelName,
+        prompt,
+        seconds,
+        resolution,
+        resolution_name: resolution,
+        preset: "normal",
+    };
+    if (size) {
+        payload.size = size;
+        // Some video channels (MaxForAI) accept ratio instead of WxH size.
+        const ratio = sizeToAspectRatio(size);
+        if (ratio) {
+            payload.ratio = ratio;
+            payload.aspect_ratio = ratio;
+        }
+    }
+    payload.generate_audio = boolConfig(config.videoGenerateAudio, true);
+    payload.watermark = boolConfig(config.videoWatermark, false);
+    // Upstream (e.g. dq-sd933) rejects multiple image fields at once:
+    // "use only one image reference field, got images and image"
+    if (imageRefs.length === 1) {
+        payload.image = imageRefs[0];
+    } else if (imageRefs.length > 1) {
+        payload.images = imageRefs;
+    }
+    // Always use array fields for video/audio so we never collide with
+    // boolean `audio: true` (MiniMax H3 generate-audio flag).
+    if (videoRefs.length) payload.videos = videoRefs;
+    if (audioRefs.length) payload.audios = audioRefs;
+    return payload;
+}
+
+async function createOpenAIVideoTask(config: AiConfig, model: string, prompt: string, references: VideoGenerationReferences, options?: RequestOptions): Promise<VideoGenerationTask> {
     // Prefer public 七猴 URLs for references. Large data URLs often
     // trip upstream nginx body limits (HTML 400 / fail_to_fetch_task).
     const imageRefs = await resolveImageReferences((references.images || []).slice(0, MAX_REFERENCE_IMAGES));
@@ -429,40 +593,16 @@ async function createOpenAIVideoTask(config: AiConfig, model: string, prompt: st
     // upstream (Dola) reply “please upload reference video 1”.
     const videoRefs = await resolveFileReferences(videoInputs, "video");
     const audioRefs = await resolveFileReferences(audioInputs, "audio");
+    const payload = buildOpenAICompatibleVideoPayload(config, model, prompt, imageRefs, videoRefs, audioRefs);
+    const attemptId = generationAttemptId(options?.attemptId);
+    const submittedReferenceUrls = mergeIgnoreResultUrls(imageRefs, videoRefs, audioRefs, options?.ignoreResultUrls);
+    const preferred = preferredVideoApiDialect(config.baseUrl);
+
+    if (preferred === "media") {
+        return createMediaVideoTask(config, model, payload, submittedReferenceUrls, attemptId, options);
+    }
 
     try {
-        const payload: Record<string, unknown> = {
-            model: modelName,
-            prompt,
-            seconds,
-            resolution,
-            resolution_name: resolution,
-            preset: "normal",
-        };
-        if (size) {
-            payload.size = size;
-            // Some video channels (MaxForAI) accept ratio instead of WxH size.
-            const ratio = sizeToAspectRatio(size);
-            if (ratio) {
-                payload.ratio = ratio;
-                payload.aspect_ratio = ratio;
-            }
-        }
-        payload.generate_audio = boolConfig(config.videoGenerateAudio, true);
-        payload.watermark = boolConfig(config.videoWatermark, false);
-        // Upstream (e.g. dq-sd933) rejects multiple image fields at once:
-        // "use only one image reference field, got images and image"
-        if (imageRefs.length === 1) {
-            payload.image = imageRefs[0];
-        } else if (imageRefs.length > 1) {
-            payload.images = imageRefs;
-        }
-        // Always use array fields for video/audio so we never collide with
-        // boolean `audio: true` (MiniMax H3 generate-audio flag).
-        if (videoRefs.length) payload.videos = videoRefs;
-        if (audioRefs.length) payload.audios = audioRefs;
-
-        const attemptId = generationAttemptId(options?.attemptId);
         const created = unwrapVideoResponse(
             (
                 await axios.post<ApiVideoResponse>(aiApiUrl(config, "/videos"), payload, {
@@ -471,16 +611,143 @@ async function createOpenAIVideoTask(config: AiConfig, model: string, prompt: st
                 })
             ).data,
         );
-        if (!created.id) throw new Error(apiText("noVideoTaskId"));
+        const openaiId = coerceMediaTaskId(created.id);
+        if (!openaiId) {
+            const upstream = readGatewayFailureMessage(created) || readApiErrorMessage(created);
+            throw new VideoTaskCreateError(upstream || apiText("noVideoTaskId"));
+        }
+        rememberVideoApiDialect(config.baseUrl, "openai");
         return {
-            id: created.id,
+            id: openaiId,
             provider: "openai",
             model,
-            submittedReferenceUrls: mergeIgnoreResultUrls(imageRefs, videoRefs, audioRefs, options?.ignoreResultUrls),
+            submittedReferenceUrls,
             attemptId,
         };
     } catch (error) {
-        throw new Error(readAxiosError(error, apiText("videoTaskCreateFailed")));
+        if (error instanceof VideoTaskCreateError) throw error;
+        const message = readAxiosError(error, apiText("videoTaskCreateFailed"));
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        if (shouldFallbackToMediaVideoApi(message, status)) {
+            rememberVideoApiDialect(config.baseUrl, "media");
+            return createMediaVideoTask(config, model, payload, submittedReferenceUrls, attemptId, options);
+        }
+        const taskId = axios.isAxiosError(error) ? extractMediaVideoTaskId(error.response?.data) : "";
+        throw new VideoTaskCreateError(message, taskId || undefined);
+    }
+}
+
+function acceptMediaCreatePayload(
+    config: AiConfig,
+    model: string,
+    payload: unknown,
+    submittedReferenceUrls: string[],
+    attemptId: string,
+): VideoGenerationTask {
+    const id = extractMediaVideoTaskId(payload);
+    const failure = readGatewayFailureMessage(payload);
+    if (failure) {
+        // Upstream often still allocates a task id when rejecting (e.g. 余额不足).
+        throw new VideoTaskCreateError(failure, id || undefined);
+    }
+    if (!id) {
+        const upstream = readApiErrorMessage(payload);
+        throw new VideoTaskCreateError(upstream || apiText("noVideoTaskId"));
+    }
+    rememberVideoApiDialect(config.baseUrl, "media");
+    return {
+        id,
+        provider: "media",
+        model,
+        submittedReferenceUrls,
+        attemptId,
+    };
+}
+
+async function createMediaVideoTask(
+    config: AiConfig,
+    model: string,
+    payload: Record<string, unknown>,
+    submittedReferenceUrls: string[],
+    attemptId: string,
+    options?: RequestOptions,
+): Promise<VideoGenerationTask> {
+    try {
+        const response = await axios.post<unknown>(aiApiUrl(config, "/media/generate"), payload, {
+            headers: aiHeaders(config, "application/json", { "X-Generation-Attempt-Id": attemptId }),
+            signal: options?.signal,
+        });
+        return acceptMediaCreatePayload(config, model, response.data, submittedReferenceUrls, attemptId);
+    } catch (error) {
+        if (error instanceof VideoTaskCreateError) throw error;
+        if (axios.isAxiosError(error) && error.response?.data) {
+            try {
+                return acceptMediaCreatePayload(config, model, error.response.data, submittedReferenceUrls, attemptId);
+            } catch (parsed) {
+                if (parsed instanceof VideoTaskCreateError) throw parsed;
+            }
+            const message = readAxiosError(error, apiText("videoTaskCreateFailed"));
+            const taskId = extractMediaVideoTaskId(error.response.data);
+            throw new VideoTaskCreateError(message, taskId || undefined);
+        }
+        throw new VideoTaskCreateError(readAxiosError(error, apiText("videoTaskCreateFailed")));
+    }
+}
+
+async function pollMediaVideoTask(config: AiConfig, task: VideoGenerationTask, options?: RequestOptions): Promise<VideoGenerationTaskState> {
+    try {
+        const response = await axios.get<unknown>(aiApiUrl(config, "/media/status"), {
+            headers: aiHeaders(config),
+            params: { task_id: task.id },
+            signal: options?.signal,
+        });
+        const envelopeFailure = readGatewayFailureMessage(response.data);
+        if (envelopeFailure) {
+            return { status: "failed", error: envelopeFailure };
+        }
+        const video = normalizeMediaStatusPayload(response.data);
+        const status = String(video.status || "").trim().toLowerCase();
+        const failMessage = readVideoFailureMessage(video);
+        if (VIDEO_SUCCESS_STATUSES.has(status) || status === "成功") {
+            const url = videoResultUrl(video);
+            if (url && isIgnoredResultUrl(url, options?.ignoreResultUrls)) {
+                return { status: "pending", progress: readVideoProgress(video) };
+            }
+            if (url) {
+                return { status: "completed", result: await videoResultFromUrl(url, options) };
+            }
+            return { status: "pending", progress: readVideoProgress(video) };
+        }
+        if (VIDEO_FAILURE_STATUSES.has(status) || status === "失败" || status === "错误") {
+            return {
+                status: "failed",
+                error: failMessage || apiText("videoGenerationFailed"),
+            };
+        }
+        return { status: "pending", progress: readVideoProgress(video) };
+    } catch (error) {
+        if (axios.isCancel(error) || options?.signal?.aborted) throw error;
+        if (error instanceof Error && error.message.includes(apiText("videoDownloadFailed"))) throw error;
+        if (axios.isAxiosError(error) && error.response?.data) {
+            const failed = readFailedTaskState(error.response.data);
+            if (failed) return failed;
+            const upstream = readGatewayFailureMessage(error.response.data) || readAxiosError(error, "");
+            if (upstream) return { status: "failed", error: upstream };
+        }
+        throw new Error(readAxiosError(error, apiText("videoTaskQueryFailed")));
+    }
+}
+
+function normalizeMediaStatusPayload(payload: unknown): VideoResponse {
+    if (!payload || typeof payload !== "object") {
+        throw new Error(apiText("videoTaskQueryFailed"));
+    }
+    try {
+        return unwrapVideoResponse(payload as ApiVideoResponse);
+    } catch {
+        const row = payload as { data?: unknown };
+        if (row.data && typeof row.data === "object") return row.data as VideoResponse;
+        return payload as VideoResponse;
     }
 }
 
@@ -676,7 +943,9 @@ function unwrapVideoResponse(payload: ApiVideoResponse): VideoResponse {
 function unwrapEnvelope<T>(payload: ApiEnvelope<T>, emptyMessage: string): T {
     if (!payload) throw new Error(emptyMessage);
     if (typeof payload === "object" && "code" in payload && payload.code !== undefined) {
-        if (payload.code !== 0 && payload.code !== "0") throw new Error(readApiErrorMessage(payload) || apiText("requestFailed"));
+        if (!isGatewaySuccessCode(payload.code)) {
+            throw new Error(readApiErrorMessage(payload) || apiText("requestFailed"));
+        }
         if (!payload.data) throw new Error(emptyMessage);
         return payload.data;
     }

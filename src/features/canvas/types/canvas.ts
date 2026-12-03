@@ -77,7 +77,7 @@ export type CanvasNodeMetadata = {
     watermark?: string;
     /** Gateway video task id from POST /v1/videos (for status recovery). */
     videoTaskId?: string;
-    videoTaskProvider?: "openai" | "plugin";
+    videoTaskProvider?: "openai" | "plugin" | "media";
     videoTaskModel?: string;
     /** Server-backed canvas image job; refresh can resume via generation_assets client_id. */
     imageJobRecoverable?: boolean;

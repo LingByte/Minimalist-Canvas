@@ -36,7 +36,7 @@ import { isWatermarkReady, useWatermarkStore } from "@canvas/stores/use-watermar
 import { onCloudMediaUrl } from "@canvas/services/cloud-upload-progress";
 import { isPubliclyReachableMediaUrl } from "@canvas/services/ensure-public-media";
 import { uploadImage } from "@canvas/services/image-storage";
-import { VIDEO_POLL_INTERVAL_MS, VIDEO_POLL_MAX_ATTEMPTS, createVideoGenerationTask, pollVideoGenerationTask, storeGeneratedVideo, type VideoGenerationTask } from "@canvas/services/api/video";
+import { VIDEO_POLL_INTERVAL_MS, VIDEO_POLL_MAX_ATTEMPTS, createVideoGenerationTask, pollVideoGenerationTask, storeGeneratedVideo, VideoTaskCreateError, type VideoGenerationTask } from "@canvas/services/api/video";
 import { deleteGenerationAssetsByClientIds, listGenerationAssets, upsertGenerationAsset, type GenerationAsset } from "@canvas/services/api/generation-assets";
 import { shouldKeepVideoAssetPending } from "@canvas/services/generation-asset-sync";
 import { useAssetStore } from "@canvas/stores/use-asset-store";
@@ -516,6 +516,7 @@ export default function VideoPage() {
                 failCount += 1;
                 const errorMessage = error instanceof Error ? error.message : t("workbench.generationFailed");
                 lastError = errorMessage;
+                const failedTaskId = error instanceof VideoTaskCreateError ? error.taskId : undefined;
                 setResults((value) => value.map((item) => (item.id === slot.id ? { id: slot.id, status: "failed", error: errorMessage } : item)));
                 await saveLog(
                     buildLog({
@@ -529,6 +530,9 @@ export default function VideoPage() {
                         durationMs: performance.now() - batchStartedAt,
                         status: "failed",
                         error: errorMessage,
+                        task: failedTaskId
+                            ? { id: failedTaskId, provider: "media", model, attemptId: undefined }
+                            : undefined,
                     }),
                     false,
                 );
