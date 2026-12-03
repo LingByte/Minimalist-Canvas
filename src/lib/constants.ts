@@ -21,6 +21,6 @@ For commercial licensing, please contact support@quantumnous.com
  */
 
 // System Configuration Defaults
-export const DEFAULT_SYSTEM_NAME = '至简未来AI'
+export const DEFAULT_SYSTEM_NAME = '至简画布'
 export const DEFAULT_SYSTEM_TAGLINE = 'SIMPLEST FUTURE AI'
 export const DEFAULT_LOGO = '/logo.png'

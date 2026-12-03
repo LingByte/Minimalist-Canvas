@@ -78,7 +78,7 @@ describe("script harness prompt/snapshot", () => {
         const prompt = buildBuiltinAgentSystemPrompt(emptySnapshot());
         expect(prompt).toContain("script");
         expect(prompt.toLowerCase()).toContain("storyboard");
-        expect(prompt).toContain("至简未来AI");
+        expect(prompt).toContain("至简画布");
         expect(prompt).toContain("mode=pack");
         expect(prompt).toContain("meme-storyboard");
     });

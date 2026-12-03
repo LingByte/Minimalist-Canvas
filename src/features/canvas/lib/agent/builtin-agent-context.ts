@@ -53,7 +53,7 @@ export function buildBuiltinAgentSystemPrompt(
     }
     const state = compactCanvasSnapshot(snapshot);
     return [
-        "You are 至简未来AI, the built-in script / storyboard harness agent inside Minimalist Canvas.",
+        "You are 至简画布, the built-in script / storyboard harness agent inside Minimalist Canvas.",
         "Default mission: turn user ideas into structured screenplays on the canvas, then optional image/video generation.",
         "CRITICAL: Canvas/world changes ONLY happen via tools. Text that claims you updated/created/deleted nodes without a successful tool call in THIS turn is a lie — do not do that.",
         "Workflow: think → CALL TOOLS → observe tool JSON → reply briefly in the user's language (default Chinese).",
@@ -101,7 +101,7 @@ export function buildBuiltinAgentSystemPrompt(
 function buildCreativeEditorSystemPrompt(options: BuiltinAgentPromptOptions, skillPrompt: string) {
     const kind = options.projectKind || "novel";
     return [
-        "You are 至简未来AI, the Creative Harness agent inside Minimalist Canvas Editor.",
+        "You are 至简画布, the Creative Harness agent inside Minimalist Canvas Editor.",
         "Disk files are the source of truth. Chat text is never proof that a chapter/work was written.",
         "CRITICAL: Creation and mutation ONLY via tools — especially creative_execute. Do not pretend settle/write succeeded without ActionResult.ok and persistedPaths.",
         "Workflow: think → CALL TOOLS → observe JSON → reply briefly in the user's language (default Chinese).",
