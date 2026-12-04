@@ -39,6 +39,7 @@ import {
     writeCanvasWorkspace,
 } from "@canvas/services/fs-store";
 import { compressImageBlob } from "@canvas/lib/image-compress";
+import { isEditableShortcutTarget } from "@canvas/lib/keyboard-event";
 import { cropDataUrl, rotateFlipDataUrl, splitDataUrl, upscaleDataUrl } from "@canvas/lib/canvas/canvas-image-data";
 import { fitNodeSize, imageNodeSizeFromUpload, layoutMultiFilePositions, nodeSizeFromRatio } from "@canvas/lib/canvas/canvas-node-size";
 import {
@@ -1918,8 +1919,8 @@ function InfiniteCanvasPage() {
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
-            const target = event.target instanceof Element ? event.target : null;
-            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true'],[data-canvas-no-zoom],[data-canvas-shortcuts-ignore]")) return;
+            // Keep typing surfaces (agent composer, CodeMirror, inputs) on text undo/redo — not canvas history.
+            if (isEditableShortcutTarget(event.target)) return;
 
             const key = event.key.toLowerCase();
             const isModifierShortcut = event.metaKey || event.ctrlKey;

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { buildCanvasResourceReferences, type CanvasResourceReference } from "@canvas/lib/canvas/canvas-resource-references";
-import { isImeComposing, isPlainEnterKey } from "@canvas/lib/keyboard-event";
+import { getUndoRedoShortcut, isImeComposing, isPlainEnterKey } from "@canvas/lib/keyboard-event";
 import type { AgentSkillSummary } from "@canvas/services/api/canvas-agent";
 import { useAgentSkillStore } from "@canvas/stores/use-agent-skill-store";
 import { builtinSkillToSummary, useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
@@ -34,6 +34,9 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
     const lastEmittedRef = useRef(value);
+    const forceDomSyncRef = useRef(false);
+    const undoStackRef = useRef<string[]>([]);
+    const redoStackRef = useRef<string[]>([]);
     const codexSkills = useAgentSkillStore((state) => state.skills);
     const codexSkillsLoading = useAgentSkillStore((state) => state.loading);
     const selectedCodexSkill = useAgentSkillStore((state) => state.selectedSkill);
@@ -107,8 +110,15 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     useEffect(() => {
         const editor = editorRef.current;
         if (!editor) return;
+        const force = forceDomSyncRef.current;
+        forceDomSyncRef.current = false;
         // Never clobber the live caret while the user is typing in this editor.
-        if (document.activeElement === editor && value === lastEmittedRef.current) return;
+        if (!force && document.activeElement === editor && value === lastEmittedRef.current) return;
+        // External prompt replace (send/clear/thread switch) resets local undo/redo.
+        if (!force && value !== lastEmittedRef.current) {
+            undoStackRef.current = [];
+            redoStackRef.current = [];
+        }
         const selection = saveSelection(editor);
         editor.replaceChildren(...tokens.map((token) => {
             if (token.type === "text") return document.createTextNode(token.value);
@@ -120,9 +130,41 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
         if (document.activeElement === editor) restoreSelection(editor, selection);
     }, [theme, tokens, value]);
 
-    const emit = (next: string) => {
+    const emit = (next: string, options?: { recordHistory?: boolean }) => {
+        const previous = lastEmittedRef.current;
+        if ((options?.recordHistory ?? true) && previous !== next) {
+            undoStackRef.current.push(previous);
+            if (undoStackRef.current.length > 120) undoStackRef.current.shift();
+            redoStackRef.current = [];
+        }
         lastEmittedRef.current = next;
         onChange(next);
+    };
+
+    const applyHistoryValue = (next: string) => {
+        forceDomSyncRef.current = true;
+        lastEmittedRef.current = next;
+        onChange(next);
+        requestAnimationFrame(() => {
+            const editor = editorRef.current;
+            if (!editor) return;
+            editor.focus();
+            placeCaretAtEnd(editor);
+        });
+    };
+
+    const undoPrompt = () => {
+        const previous = undoStackRef.current.pop();
+        if (previous == null) return;
+        redoStackRef.current.push(lastEmittedRef.current);
+        applyHistoryValue(previous);
+    };
+
+    const redoPrompt = () => {
+        const next = redoStackRef.current.pop();
+        if (next == null) return;
+        undoStackRef.current.push(lastEmittedRef.current);
+        applyHistoryValue(next);
     };
 
     const closeCommand = () => {
@@ -316,7 +358,16 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
                     }}
                     onKeyDown={(event) => {
                         event.stopPropagation();
-                        if (isImeComposing(event) || handleCommandKey(event)) return;
+                        if (isImeComposing(event)) return;
+                        const historyAction = getUndoRedoShortcut(event);
+                        if (historyAction) {
+                            // contentEditable undo stacks break under controlled chip rewrites — own the history.
+                            event.preventDefault();
+                            if (historyAction === "undo") undoPrompt();
+                            else redoPrompt();
+                            return;
+                        }
+                        if (handleCommandKey(event)) return;
                         if ((event.key === "Backspace" || event.key === "Delete") && deleteAdjacentToken(event.key)) {
                             event.preventDefault();
                             requestAnimationFrame(syncFromEditor);
