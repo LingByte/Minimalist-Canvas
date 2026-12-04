@@ -1,6 +1,6 @@
 [package]
 name = "minimalist-canvas"
-version = "0.1.20"
+version = "0.1.21"
 description = "Minimalist Canvas - desktop creative studio"
 authors = ["LingByte"]
 edition = "2021"
