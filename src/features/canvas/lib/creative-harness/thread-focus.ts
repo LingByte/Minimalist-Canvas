@@ -67,6 +67,8 @@ export function applyThreadFocusToArgs(
         "patch_chapter_text",
         "replace_chapter_text",
         "recover_chapter",
+        "propose_author_edit_scope",
+        "apply_author_edit_scopes",
     ]);
     if (chapterNumber && next.chapterNumber == null && chapterActions.has(actionId)) {
         next.chapterNumber = chapterNumber;

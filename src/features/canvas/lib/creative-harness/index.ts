@@ -13,10 +13,28 @@ export {
     resolveCrewModel,
     type CrewModelMap,
 } from "./crew/model-routing";
-export { ensureNovelContinuityLedger, isLongformFoundationReady } from "./ledger-ensure";
+export {
+    ensureNovelContinuityLedger,
+    isCreateBookArchitectComplete,
+    isLongformFoundationReady,
+} from "./ledger-ensure";
 export { createTauriHarnessFileStore, createMemoryHarnessFileStore } from "./tauri-file-store";
 export { createHarnessLlm } from "./llm";
 export { commitAtomicFileSet, artifactRevisionFromPaths } from "./atomic-commit";
+export {
+    acceptArtifactRevision,
+    adoptWorkRevision,
+    readWorkManifest,
+    syncPathsIntoArtifacts,
+    sha256Checksum,
+} from "./artifact-revisions";
+export {
+    resolveProfileSkillActivations,
+    tryResolveProfileSkillActivations,
+    MissingRequiredSkillsError,
+} from "./skills/activations";
+export { loadPersistedPlan, savePersistedPlan, resolveGovernedPlan } from "./persisted-governed-plan";
+export { applySelectionReplacements, normalizeAuthorEditScope } from "./text-range-edits";
 export { LONGFORM, chapterPath } from "./paths";
 export { CREW_ROSTER, isCrewRoleId, type CrewRoleId } from "./crew/roles";
 export { applyHookOps, parseHooksMarkdown, validateHooksMarkdown } from "./hook-ledger";

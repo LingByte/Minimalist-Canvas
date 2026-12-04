@@ -47,7 +47,8 @@ export const SKILL_ZIP_LIMITS = {
     maxZipBytes: 20 * 1024 * 1024,
     maxUncompressedBytes: 50 * 1024 * 1024,
     maxFiles: 200,
-    maxSingleFileBytes: 5 * 1024 * 1024,
+    // meme-wiki.json is ~12MB; keep room for that asset when installing the external pack zip.
+    maxSingleFileBytes: 16 * 1024 * 1024,
 } as const;
 
 const ALLOWED_TOP_DIRS = new Set(["references", "scripts", "assets"]);
@@ -71,27 +72,7 @@ const DANGEROUS_PATTERNS: Array<{ re: RegExp; key: string }> = [
 let memoryBrowserSkills: BuiltinSkill[] | null = null;
 
 /** Always-available skills shipped with the app (merged after user installs). */
-const SHIPPED_BUILTIN_SKILLS: BuiltinSkill[] = [
-    {
-        name: "meme-storyboard",
-        description: "用网络梗写短剧分镜：先组梗包，再落到 Script 节点。",
-        path: "shipped:meme-storyboard",
-        instructions: [
-            "当用户想写梗短剧、玩抽象、把网络梗写进剧本时，按这个流程做。",
-            "",
-            "1. 先 update_plan（选题材 → 组梗包 → 写分镜 → 可选生图）。",
-            "2. 调用 search_meme_wiki：",
-            "   - mode=pack，query=校园/职场/抽象/短视频 等题材，limit=6~8",
-            "   - 或 mode=search 用关键词搜多条",
-            "   - 单个词义不清时再用 mode=lookup",
-            "3. 从结果里只挑 2~4 个主梗，说明每个梗怎么进剧情（接梗方式），不要堆百科。",
-            "4. canvas_get_state 后，用 canvas_apply_ops 创建/更新 ONE Script 节点：",
-            "   metadata.storyboard.rows[] = [{shotNumber,durationSeconds,plotDescription}]",
-            "   每镜 plotDescription 写清：动作 + 对白怎么接梗 + 镜头意图；一镜最多绑一个主梗。",
-            "5. 回复要短：列出选用梗 + 分镜结构；用户没要求就不要强行 run_generation。",
-        ].join("\n"),
-    },
-];
+const SHIPPED_BUILTIN_SKILLS: BuiltinSkill[] = [];
 
 function mergeShippedSkills(skills: BuiltinSkill[]) {
     const byName = new Map(skills.map((skill) => [skill.name, skill]));

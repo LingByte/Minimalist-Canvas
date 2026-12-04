@@ -79,6 +79,12 @@ import {
     writeTruthFile,
 } from "./capabilities/parity-ops";
 import { bindReferenceNovel } from "./capabilities/reference-ops";
+import {
+    adoptWorkRevisionAction,
+    listArtifactRevisionsAction,
+    replaceWorkArtifact,
+} from "./capabilities/work-artifacts";
+import { applyAuthorEditScopes, proposeAuthorEditScope } from "./capabilities/scoped-edits";
 import type { HarnessActionId, RegisteredAction, WorkProfileId } from "./contracts";
 import { requireProfile } from "./profiles";
 
@@ -152,6 +158,18 @@ const ACTIONS: RegisteredAction[] = [
     { capabilityId: "workspace", actionId: "grep_workspace", profileId: "workspace-default", risk: "read", handler: grepWorkspace },
     { capabilityId: "workspace", actionId: "configure_notify", profileId: "workspace-default", risk: "recoverable-write", handler: configureNotify },
     { capabilityId: "workspace", actionId: "configure_research_api", profileId: "workspace-default", risk: "recoverable-write", handler: configureResearchApi },
+    { capabilityId: "workspace", actionId: "list_artifact_revisions", profileId: "workspace-default", risk: "read", handler: listArtifactRevisionsAction },
+    { capabilityId: "workspace", actionId: "replace_work_artifact", profileId: "workspace-default", risk: "recoverable-write", handler: replaceWorkArtifact },
+    { capabilityId: "workspace", actionId: "adopt_work_revision", profileId: "workspace-default", risk: "recoverable-write", handler: adoptWorkRevisionAction },
+    { capabilityId: "longform", actionId: "propose_author_edit_scope", profileId: "longform-novel", risk: "read", handler: proposeAuthorEditScope },
+    {
+        capabilityId: "longform",
+        actionId: "apply_author_edit_scopes",
+        profileId: "longform-novel",
+        risk: "recoverable-write",
+        requiresConfirmation: true,
+        handler: applyAuthorEditScopes,
+    },
     { capabilityId: "interactive-world", actionId: "play_revise", profileId: "interactive-world", risk: "recoverable-write", handler: playRevise },
     { capabilityId: "interactive-world", actionId: "play_edit", profileId: "interactive-world", risk: "recoverable-write", handler: playEdit },
     { capabilityId: "interactive-world", actionId: "inspect_play", profileId: "interactive-world", risk: "read", handler: inspectPlay },

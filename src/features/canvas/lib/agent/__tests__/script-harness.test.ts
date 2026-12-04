@@ -71,7 +71,7 @@ describe("script harness ops", () => {
 
 describe("script harness prompt/snapshot", () => {
     it("raises tool round budget for multi-step storyboards", () => {
-        expect(BUILTIN_AGENT_MAX_TOOL_ROUNDS).toBe(12);
+        expect(BUILTIN_AGENT_MAX_TOOL_ROUNDS).toBe(60);
     });
 
     it("teaches Script-node workflow in the system prompt", () => {
@@ -79,8 +79,8 @@ describe("script harness prompt/snapshot", () => {
         expect(prompt).toContain("script");
         expect(prompt.toLowerCase()).toContain("storyboard");
         expect(prompt).toContain("至简画布");
-        expect(prompt).toContain("mode=pack");
-        expect(prompt).toContain("meme-storyboard");
+        expect(prompt).not.toContain("search_meme_wiki");
+        expect(prompt).not.toContain("meme-storyboard");
     });
 
     it("compacts storyboard rows into the snapshot summary", () => {

@@ -10,7 +10,7 @@ description: |
 
 > **原则：磁盘上的 Markdown / JSON 是唯一真相；对话只是控制面。**
 
-本 Skill 约束 Agent 在小说项目中如何读写 `.minimalist`，对齐 InkOS「状态落盘」与 AI-Novel-Writing-Assistant「世界/角色库」思路。
+本 Skill 约束 Agent 在小说项目中如何读写 `.minimalist`。本 Skill **不授予**额外写权限；落盘仍走 harness 动作。
 
 ## 真源地图（必读）
 
@@ -39,40 +39,14 @@ description: |
    - 更新 `hooks.md` 状态（`open` → `progressing` / `resolved`）
    - 若人设有实质变化，回写对应 `characters/*.md`
 
-## 卷纲文件约定
+## 深参考
 
-`volumes/volume-01.md` 推荐结构：
-
-```markdown
-# 第1卷 · 卷名
-
-## 卷目标
-（本卷要解决的核心冲突）
-
-## 章表
-| 章号 | 标题 | 意图 | 出场 | 状态 |
-| --- | --- | --- | --- | --- |
-| 1 | … | … | … | drafted |
-
-## 细纲
-### 第1章
-- 事件：
-- 节拍：
-- 章末钩子：
-```
-
-## 角色卡约定
-
-`characters/{name}.md` 至少包含：设定、声口、弧光、关系、禁忌、当前状态快照（可与 `current-state.md` 交叉引用）。
-
-## 禁止事项
-
-- 禁止「只在对话里记住」人物关系 / 物资 / 伏笔，而不改真源文件
-- 禁止覆盖用户已手改的真源段落时不说明 diff
-- 禁止跳过写章后的状态结算
+- `references/state-projection.md`
+- `references/hook-ledger.md`
+- `references/volume-and-roster.md`
 
 ## 与其它 Skills
 
 - 去 AI 味：`humanizer-chinese`
 - AIGC 检测：`aigc-check`
-- 本 Skill 负责**连续性账本**；文风与检测交给上述 Skills
+- 长篇方法：`longform-writing`

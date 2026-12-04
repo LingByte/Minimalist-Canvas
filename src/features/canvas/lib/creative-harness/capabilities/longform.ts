@@ -1,8 +1,13 @@
 import { throwIfAborted } from "../abort";
+import { syncPathsIntoArtifacts } from "../artifact-revisions";
 import { artifactRevisionFromPaths, commitAtomicFileSet, type FileMutation } from "../atomic-commit";
 import type { ActionHandler, ActionResult, HarnessEnvironment, ReviseMode } from "../contracts";
 import { createCrewRun, runCrewJson, runCrewWorker } from "../crew/run-worker";
-import { ensureNovelContinuityLedger, isLongformFoundationReady } from "../ledger-ensure";
+import {
+    ensureNovelContinuityLedger,
+    isCreateBookArchitectComplete,
+    isLongformFoundationReady,
+} from "../ledger-ensure";
 import { applyHookOps, parseHooksMarkdown, type HookOps } from "../hook-ledger";
 import {
     buildLengthBill,
@@ -15,6 +20,11 @@ import {
 import { countGlyphs } from "../length-metrics";
 import { chapterPath, LONGFORM } from "../paths";
 import { stageRewriteWorkspace } from "../rewrite-workspace";
+import {
+    planFromPlannerJson,
+    resolveGovernedPlan,
+    type PersistedGovernedPlan,
+} from "../persisted-governed-plan";
 import { formatVolumesForPlanner, listVolumeDocuments, resolveVolumeForChapter } from "../volumes";
 
 function fail(
@@ -43,9 +53,25 @@ function ok(
         actionId,
         profileId: "longform-novel",
         persistedPaths: paths,
-        artifactRevision: artifactRevisionFromPaths(paths),
+        artifactRevision: extra?.artifactRevision || artifactRevisionFromPaths(paths),
         ...extra,
     };
+}
+
+async function okSynced(
+    env: HarnessEnvironment,
+    actionId: ActionResult["actionId"],
+    paths: string[],
+    extra?: Partial<ActionResult>,
+): Promise<ActionResult> {
+    let revisionId = extra?.artifactRevision;
+    try {
+        const synced = await syncPathsIntoArtifacts(env.files, paths);
+        revisionId = synced.primaryRevisionId || revisionId;
+    } catch {
+        // keep stamp fallback
+    }
+    return ok(actionId, paths, { ...extra, artifactRevision: revisionId || artifactRevisionFromPaths(paths) });
 }
 
 async function readOptional(env: HarnessEnvironment, path: string): Promise<string> {
@@ -64,10 +90,44 @@ export async function nextChapterNumber(env: HarnessEnvironment): Promise<number
     return max + 1;
 }
 
+function truthyArg(value: unknown): boolean {
+    if (value === true || value === 1) return true;
+    if (typeof value === "string") {
+        const v = value.trim().toLowerCase();
+        return v === "true" || v === "1" || v === "yes" || v === "y";
+    }
+    return false;
+}
+
 export const createBook: ActionHandler = async (env, args) => {
     env.onStage?.("create_book", "ensure ledger");
     const title = String(args.title || args.projectName || "Untitled Novel");
+    const force = truthyArg(args.force) || truthyArg(args.rebuild);
     const { created } = await ensureNovelContinuityLedger(env.files, title);
+
+    if (!force && (await isCreateBookArchitectComplete(env.files))) {
+        let existingTitle = title;
+        try {
+            const project = JSON.parse(await env.files.readText(LONGFORM.projectJson)) as {
+                title?: string;
+                bookName?: string;
+                name?: string;
+            };
+            const fromProject = [project.title, project.bookName, project.name]
+                .map((v) => (typeof v === "string" ? v.trim() : ""))
+                .find(Boolean);
+            if (fromProject) existingTitle = fromProject;
+        } catch {
+            // keep requested title
+        }
+        return ok("create_book", created, {
+            observations: [
+                `Foundation already ready for「${existingTitle}」; skipped create_book (pass force=true to rebuild).`,
+            ],
+            workId: "default",
+            meta: { title: existingTitle, skipped: true },
+        });
+    }
 
     const genre = String(args.genre || "其他");
     let brief = String(args.brief || args.instruction || "").trim();
@@ -125,6 +185,7 @@ export const createBook: ActionHandler = async (env, args) => {
                     genre,
                     status: "drafting",
                     volumes: volumeSpecs.length,
+                    foundationBuiltAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),
                 },
                 null,
@@ -133,7 +194,20 @@ export const createBook: ActionHandler = async (env, args) => {
         },
         {
             path: LONGFORM.workManifest,
-            content: JSON.stringify({ version: 1, profileId: "longform-novel", title, createdAt: new Date().toISOString() }, null, 2),
+            content: JSON.stringify(
+                {
+                    version: 2,
+                    id: "default",
+                    profileId: "longform-novel",
+                    title,
+                    status: "draft",
+                    artifacts: [],
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                },
+                null,
+                2,
+            ),
         },
     ];
 
@@ -224,42 +298,58 @@ async function writeOneChapter(
     const materialsPack = await retrieveRelevantMaterials(env, retrievalQuery);
     const materials = materialsPack.text;
 
-    const planObj =
-        (await runCrewJson<{
-            title?: string;
-            intent?: string;
-            beats?: string[];
-            hooksToTouch?: string[];
-            pov?: string;
-            mustKeep?: string[];
-            mustAvoid?: string[];
-            volumeIndex?: number;
-        }>(
-            env,
-            crew,
-            "planner",
-            [
-                `目标章号：${chapterNumber}`,
-                activeVolume ? `当前卷：${activeVolume.title}（${activeVolume.path}）` : "",
-                instruction ? `作者指令：${instruction}` : "",
-                "—— 作者意图 ——",
-                intent.slice(0, 1500),
-                "—— 当前焦点 ——",
-                focus.slice(0, 1500),
-                "—— 大纲 ——",
-                outline.slice(0, 4000),
-                "—— 全部分卷（标注当前卷） ——",
-                volumeBlock.slice(0, 8000),
-                "—— 当前状态 ——",
-                currentState.slice(0, 4000),
-                "—— 伏笔 ——",
-                hooks.slice(0, 3000),
-                "—— 近章摘要 ——",
-                summaries.slice(-3000),
-            ]
-                .filter(Boolean)
-                .join("\n\n"),
-        )) || { title: `第${chapterNumber}章`, intent: "", beats: [] };
+    const plannerInputs = [
+        `目标章号：${chapterNumber}`,
+        activeVolume ? `当前卷：${activeVolume.title}（${activeVolume.path}）` : "",
+        instruction ? `作者指令：${instruction}` : "",
+        "—— 作者意图 ——",
+        intent.slice(0, 1500),
+        "—— 当前焦点 ——",
+        focus.slice(0, 1500),
+        "—— 大纲 ——",
+        outline.slice(0, 4000),
+        "—— 全部分卷（标注当前卷） ——",
+        volumeBlock.slice(0, 8000),
+        "—— 当前状态 ——",
+        currentState.slice(0, 4000),
+        "—— 伏笔 ——",
+        hooks.slice(0, 3000),
+        "—— 近章摘要 ——",
+        summaries.slice(-3000),
+    ].filter(Boolean);
+
+    const governed = await resolveGovernedPlan(env.files, chapterNumber, {
+        reuseExistingIntentWhenContextMissing: true,
+        externalContext: instruction,
+        create: async (): Promise<PersistedGovernedPlan> => {
+            const planned =
+                (await runCrewJson<{
+                    title?: string;
+                    intent?: string;
+                    beats?: string[];
+                    hooksToTouch?: string[];
+                    pov?: string;
+                    mustKeep?: string[];
+                    mustAvoid?: string[];
+                    volumeIndex?: number;
+                }>(env, crew, "planner", plannerInputs.join("\n\n"))) || {
+                    title: `第${chapterNumber}章`,
+                    intent: "",
+                    beats: [],
+                };
+            return planFromPlannerJson(chapterNumber, planned, plannerInputs.map((line) => line.slice(0, 200)));
+        },
+    });
+
+    const planObj = {
+        title: governed.planner?.title || governed.intent.goal || `第${chapterNumber}章`,
+        intent: governed.planner?.intent || governed.intent.goal || "",
+        beats: governed.planner?.beats || [],
+        hooksToTouch: governed.planner?.hooksToTouch || governed.memo.threadRefs || [],
+        mustKeep: governed.planner?.mustKeep || [],
+        mustAvoid: governed.planner?.mustAvoid || [],
+        pov: governed.planner?.pov,
+    };
 
     const composed = await runCrewJson<{ packageMd?: string }>(
         env,
@@ -499,16 +589,21 @@ async function writeOneChapter(
         { path: reviewPath, content: reviewMd },
         {
             path: `${LONGFORM.runtimeDir}/chapter-${pad}.intent.md`,
-            content: [
-                `# 第${chapterNumber}章意图`,
-                "",
-                planObj.intent || "",
-                "",
-                `节拍：${(planObj.beats || []).join(" / ")}`,
-                `必须保留：${(planObj.mustKeep || []).join("；")}`,
-                `必须避免：${(planObj.mustAvoid || []).join("；")}`,
-                "",
-            ].join("\n"),
+            content: governed.intentMarkdown.endsWith("\n") ? governed.intentMarkdown : `${governed.intentMarkdown}\n`,
+        },
+        {
+            path: `${LONGFORM.runtimeDir}/chapter-${pad}.plan.json`,
+            content: `${JSON.stringify(
+                {
+                    version: 2,
+                    intent: governed.intent,
+                    memo: governed.memo,
+                    plannerInputs: governed.plannerInputs,
+                    planner: governed.planner || planObj,
+                },
+                null,
+                2,
+            )}\n`,
         },
         {
             path: `${LONGFORM.runtimeDir}/chapter-${pad}.context.json`,
@@ -521,13 +616,15 @@ async function writeOneChapter(
     ]);
     if (!commit.ok) return fail("write_chapters", commit.error || "atomic commit failed");
 
-    return ok("write_chapters", commit.written, {
+    return okSynced(env, "write_chapters", commit.written, {
         workId: "default",
         observations: obs,
         meta: {
             chapterNumber,
             title,
             plan: planObj,
+            governedPlanPath: `${LONGFORM.runtimeDir}/chapter-${pad}.plan.json`,
+            reusedPlan: !instruction.trim() && governed.runtimePath.endsWith(".plan.json"),
             crew: crew.trace,
             reconciliationRequired: false,
             snapshot: prevSnap,
@@ -828,11 +925,33 @@ export const applyForecastToFocus: ActionHandler = async (env, args) => {
 export const recoverChapter: ActionHandler = async (env, args) => {
     const n = Number(args.chapterNumber) || (await nextChapterNumber(env)) - 1;
     if (n < 1) return fail("recover_chapter", "no chapter");
+    const path = chapterPath(n);
+    // Prefer artifact parent revision when available.
+    try {
+        const { artifactIdForPath, adoptWorkRevision, readWorkManifest } = await import("../artifact-revisions");
+        const manifest = await readWorkManifest(env.files);
+        const artifact = manifest.artifacts.find((item) => item.id === artifactIdForPath(path));
+        const current = artifact?.revisions.find((rev) => rev.id === artifact.currentRevisionId);
+        if (current?.parentRevisionId) {
+            const adopted = await adoptWorkRevision(env.files, {
+                artifactId: artifact!.id,
+                revisionId: current.parentRevisionId,
+                expectedCurrentRevisionId: current.id,
+            });
+            return ok("recover_chapter", [path, ".minimalist/harness/work.json"], {
+                artifactRevision: adopted.revisionId,
+                observations: [`Restored chapter ${n} by adopting parent revision ${adopted.revisionId}.`],
+            });
+        }
+    } catch {
+        // fall through to .prev.md
+    }
     const snap = `${LONGFORM.runtimeDir}/chapter-${String(n).padStart(2, "0")}.prev.md`;
     if (!(await env.files.exists(snap))) return fail("recover_chapter", `no snapshot ${snap}`);
-    const path = chapterPath(n);
     await env.files.writeText(path, await env.files.readText(snap));
-    return ok("recover_chapter", [path, snap], { observations: [`Restored chapter ${n} from runtime snapshot.`] });
+    return okSynced(env, "recover_chapter", [path, snap], {
+        observations: [`Restored chapter ${n} from runtime snapshot.`],
+    });
 };
 
 export const bookStatus: ActionHandler = async (env) => {

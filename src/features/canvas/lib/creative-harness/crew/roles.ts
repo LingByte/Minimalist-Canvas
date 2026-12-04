@@ -64,9 +64,9 @@ export const CREW_ROSTER: readonly CrewRole[] = [
         id: "writer",
         titleZh: "写作代理",
         titleEn: "Writer",
-        skillIds: ["longform-writing"],
+        skillIds: ["longform-writing", "story-deslop", "humanizer-chinese"],
         system:
-            "你是正文写作代理（Writer）。只写完整章节 Markdown。场景化、因果清楚、信息有意释放。禁止提纲体，禁止复述规则文档。以 # 标题 开头。",
+            "你是正文写作代理（Writer）。只写完整章节 Markdown。场景化、因果清楚、信息有意释放。禁止提纲体，禁止复述规则文档。以 # 标题 开头。避免套话与 AI 腔；能白描就不用比喻堆砌。",
     },
     {
         id: "settler",

@@ -1,6 +1,9 @@
 import humanizerSkillMd from "../../../../skills/humanizer-chinese/SKILL.md?raw";
 import aigcCheckSkillMd from "../../../../skills/aigc-check/SKILL.md?raw";
 import novelContinuitySkillMd from "../../../../skills/novel-continuity/SKILL.md?raw";
+import novelContinuityStateRef from "../../../../skills/novel-continuity/references/state-projection.md?raw";
+import novelContinuityHookRef from "../../../../skills/novel-continuity/references/hook-ledger.md?raw";
+import novelContinuityVolumeRef from "../../../../skills/novel-continuity/references/volume-and-roster.md?raw";
 
 /** Project metadata folder (parity with CinyuVerse `.cinyuverse`). */
 export const MINIMALIST_DIR = ".minimalist";
@@ -182,6 +185,11 @@ function createNovelWritingRulesMd(): string {
         "",
         "## 禁词表",
         "（列出需要避免的词汇，每行一个）",
+        "",
+        "## 标点",
+        "",
+        "- 人物对白一律用中文双引号 “ ”；禁止用「 」包对话",
+        "- 「 」只用于强调、专名、禁词列举等非对白用途；正文说话内容不得出现「 」",
         "",
         "## 文风节奏",
         "",
@@ -463,6 +471,9 @@ export function minimalistScaffoldFiles(projectName: string, kind: ProjectKind =
         // require_literal_leading_dot rejects nested dotfiles under a hidden
         // dir and aborts the rest of the write loop (skills never land).
         "skills/novel-continuity/SKILL.md": novelContinuitySkillMd,
+        "skills/novel-continuity/references/state-projection.md": novelContinuityStateRef,
+        "skills/novel-continuity/references/hook-ledger.md": novelContinuityHookRef,
+        "skills/novel-continuity/references/volume-and-roster.md": novelContinuityVolumeRef,
         ...sharedSkills,
     };
 }

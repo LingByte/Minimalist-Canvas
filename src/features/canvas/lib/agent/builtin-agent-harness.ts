@@ -24,7 +24,7 @@ import type { AiConfig } from "@canvas/stores/use-config-store";
 import type { AgentAttachment, AgentCanvasContext, AgentChatItem } from "@canvas/stores/use-agent-store";
 import { randomId } from "@canvas/lib/utils";
 
-export const BUILTIN_AGENT_MAX_TOOL_ROUNDS = 12;
+export const BUILTIN_AGENT_MAX_TOOL_ROUNDS = 60;
 const MAX_NO_TOOL_RETRIES = 2;
 
 export type BuiltinAgentHarnessHandlers = {
@@ -322,38 +322,6 @@ function looksLikeClaimedMutation(text: string) {
 }
 
 function serializeToolResult(result: BuiltinAgentToolResult) {
-    if (
-        result.name === "search_meme_wiki" &&
-        result.result &&
-        typeof result.result === "object" &&
-        typeof (result.result as { text?: unknown }).text === "string"
-    ) {
-        const payload = result.result as {
-            text: string;
-            found?: boolean;
-            query?: string;
-            mode?: string;
-            entry?: { title?: string };
-            hits?: Array<{ title?: string; tags?: string; usage?: string }>;
-        };
-        return {
-            ok: result.ok,
-            name: result.name,
-            summary: result.summary,
-            text: payload.text,
-            found: Boolean(payload.found),
-            mode: payload.mode || "lookup",
-            query: payload.query || "",
-            title: payload.entry?.title || "",
-            hits: Array.isArray(payload.hits)
-                ? payload.hits.slice(0, 12).map((hit) => ({
-                      title: hit.title || "",
-                      tags: hit.tags || "",
-                      usage: hit.usage || "",
-                  }))
-                : undefined,
-        };
-    }
     return {
         ok: result.ok,
         name: result.name,
@@ -364,24 +332,6 @@ function serializeToolResult(result: BuiltinAgentToolResult) {
 
 function formatBuiltinToolOutput(name: string, result: BuiltinAgentToolResult) {
     if (!result.ok) return result.summary || "failed";
-    if (name === "search_meme_wiki" && result.result && typeof result.result === "object") {
-        const hit = result.result as {
-            text?: string;
-            found?: boolean;
-            mode?: string;
-            query?: string;
-            entry?: { title?: string };
-            hits?: Array<{ title?: string }>;
-        };
-        if ((hit.mode === "search" || hit.mode === "pack") && Array.isArray(hit.hits)) {
-            return hit.hits
-                .slice(0, 8)
-                .map((item) => item.title)
-                .filter(Boolean)
-                .join("、");
-        }
-        return result.summary;
-    }
     if (name === "canvas_get_state" || name === "canvas_get_selection") {
         return compactJson(result.result, 2400);
     }

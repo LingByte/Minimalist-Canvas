@@ -67,13 +67,6 @@ export function buildBuiltinAgentSystemPrompt(
         "4) Optionally create Image nodes / connect them / run_generation for key shots.",
         "5) Video generation is optional—suggest it after images exist; do not force a full video run unless asked.",
         "",
-        "Meme × storyboard (when user wants 梗短剧 / 玩梗 / 抽象短剧):",
-        "- First call search_meme_wiki with mode=pack (theme like 校园/职场/抽象/短视频) or mode=search (keyword) to get 4–8 meme cards.",
-        "- Pick 2–4 memes max. Each shot should usually bind at most one primary meme.",
-        "- Write the meme into plotDescription as how to 接梗 (dialogue beat / action / camera punchline)—do NOT dump encyclopedia text into the storyboard.",
-        "- Use mode=lookup only when you need the exact meaning of one term.",
-        "- Optional: activate use_skill name=meme-storyboard when that skill is available.",
-        "",
         "Script node contract:",
         "- Prefer nodeType 'script' over many loose text nodes for storyboards.",
         "- metadata.storyboard.rows[] items: {id?, shotNumber, durationSeconds, plotDescription, imageNodeId?, videoNodeId?}.",
@@ -87,7 +80,6 @@ export function buildBuiltinAgentSystemPrompt(
         "- canvas_get_state / apply_ops return compact summaries (including storyboard row digests), not raw media payloads.",
         "- After tools succeed, summarize ONLY what the tool results show (updated/skipped counts and ids). Never invent success.",
         "",
-        "If you see unfamiliar Chinese memes/slang, call search_meme_wiki before guessing.",
         "Keep replies concise. Do not open with a generic capability list unless the user asks what you can do.",
         skillPrompt ? `\nActive skill instructions:\n${skillPrompt}` : "",
         "",
@@ -136,7 +128,9 @@ function buildCreativeEditorSystemPrompt(options: BuiltinAgentPromptOptions, ski
         "Skills inject methods only; they never grant write permission beyond harness actions.",
         "Keep replies concise. Summarize only what tool results show.",
         skillPrompt ? `\nActive skill instructions:\n${skillPrompt}` : "",
-        options.profileSkillGuidance ? `\nProfile skills (auto-attached methods):\n${options.profileSkillGuidance}` : "",
+        options.profileSkillGuidance
+            ? `\nForced profile skills (methods only — no write rights; do not skip):\n${options.profileSkillGuidance}`
+            : "",
         "",
         `Editor context: projectId=${options.projectId || "unknown"} kind=${kind} chapter=${options.threadFocus?.chapterPath || "unset"} workId=${options.threadFocus?.workId || "default"}`,
     ]

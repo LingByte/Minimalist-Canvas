@@ -96,7 +96,12 @@ export type HarnessActionId =
     | "apply_forecast_to_focus"
     | "recover_chapter"
     | "book_status"
-    | "bind_reference_novel";
+    | "bind_reference_novel"
+    | "list_artifact_revisions"
+    | "replace_work_artifact"
+    | "adopt_work_revision"
+    | "propose_author_edit_scope"
+    | "apply_author_edit_scopes";
 
 export type ReviseMode = "spot-fix" | "polish" | "rewrite" | "rework" | "anti-detect";
 

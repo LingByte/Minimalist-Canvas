@@ -1,6 +1,7 @@
+import { syncPathsIntoArtifacts } from "../artifact-revisions";
 import { artifactRevisionFromPaths, commitAtomicFileSet } from "../atomic-commit";
 import { splitImportedChapters } from "../chapter-split";
-import type { ActionHandler, ActionResult } from "../contracts";
+import type { ActionHandler, ActionResult, HarnessEnvironment } from "../contracts";
 import { createCrewRun, runCrewJson, runCrewWorker } from "../crew/run-worker";
 import { persistCoverImage } from "../env";
 import { ensureNovelContinuityLedger } from "../ledger-ensure";
@@ -20,9 +21,25 @@ function ok(actionId: ActionResult["actionId"], paths: string[], extra?: Partial
         capabilityId: extra?.capabilityId || "longform",
         actionId,
         persistedPaths: paths,
-        artifactRevision: artifactRevisionFromPaths(paths),
+        artifactRevision: extra?.artifactRevision || artifactRevisionFromPaths(paths),
         ...extra,
     };
+}
+
+async function okSynced(
+    env: HarnessEnvironment,
+    actionId: ActionResult["actionId"],
+    paths: string[],
+    extra?: Partial<ActionResult>,
+): Promise<ActionResult> {
+    let revisionId = extra?.artifactRevision;
+    try {
+        const synced = await syncPathsIntoArtifacts(env.files, paths);
+        revisionId = synced.primaryRevisionId || revisionId;
+    } catch {
+        // keep stamp
+    }
+    return ok(actionId, paths, { ...extra, artifactRevision: revisionId || artifactRevisionFromPaths(paths) });
 }
 
 async function readOptional(env: Parameters<ActionHandler>[0], path: string) {
@@ -83,7 +100,9 @@ export const patchChapterText: ActionHandler = async (env, args) => {
         { path, content: next },
     ]);
     if (!commit.ok) return fail("patch_chapter_text", commit.error || "commit failed");
-    return ok("patch_chapter_text", commit.written, { observations: ["Local patch only; run resync_chapter_state if facts changed."] });
+    return okSynced(env, "patch_chapter_text", commit.written, {
+        observations: ["Local patch only; run resync_chapter_state if facts changed."],
+    });
 };
 
 export const replaceChapterText: ActionHandler = async (env, args) => {
@@ -97,7 +116,7 @@ export const replaceChapterText: ActionHandler = async (env, args) => {
     if (prev) mutations.push({ path: snap, content: prev });
     const commit = await commitAtomicFileSet(env.files, mutations);
     if (!commit.ok) return fail("replace_chapter_text", commit.error || "commit failed");
-    return ok("replace_chapter_text", commit.written);
+    return okSynced(env, "replace_chapter_text", commit.written);
 };
 
 export const deleteLatestChapter: ActionHandler = async (env) => {
@@ -591,7 +610,7 @@ export const commitRewriteWorkspace: ActionHandler = async (env, args) => {
         }
     }
 
-    return ok("commit_rewrite_workspace", written, {
+    return okSynced(env, "commit_rewrite_workspace", written, {
         observations,
         meta: { chapterNumber: n, mode, resettled: shouldResettle },
     });

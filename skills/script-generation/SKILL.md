@@ -30,5 +30,5 @@ description: 把想法写成画布 Script 分镜表，并按需触发生图/视�
 ## 工具备忘
 
 - `canvas_apply_ops`：`nodeType: "script"` + `metadata.storyboard`
-- `search_meme_wiki`：遇到不熟的梗先查
 - `generation_get_status`：轮询异步生成
+- 查梗 / 组梗包：用外部 skill `minimalist-canvas-meme-wiki`（`scripts/meme-wiki.mjs`），不要硬猜

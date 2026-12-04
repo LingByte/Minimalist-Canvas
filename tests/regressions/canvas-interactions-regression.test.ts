@@ -55,6 +55,8 @@ describe("regression: canvas list / project interactions", () => {
         expect(scaffold).toContain("skills/humanizer-chinese/SKILL.md");
         expect(scaffold).toContain("skills/aigc-check/SKILL.md");
         expect(scaffold).toContain("skills/novel-continuity/SKILL.md");
+        expect(scaffold).toContain("skills/novel-continuity/references/state-projection.md");
+        expect(scaffold).toContain("skills/novel-continuity/references/hook-ledger.md");
         expect(scaffold).toContain("characters/README.md");
         expect(scaffold).toContain("characters/_template.md");
         expect(scaffold).toContain("volumes/volume-01.md");
@@ -102,6 +104,9 @@ describe("regression: canvas list / project interactions", () => {
         const novel = minimalistScaffoldFiles("Demo Novel", "novel");
         for (const key of [
             "skills/novel-continuity/SKILL.md",
+            "skills/novel-continuity/references/state-projection.md",
+            "skills/novel-continuity/references/hook-ledger.md",
+            "skills/novel-continuity/references/volume-and-roster.md",
             "skills/humanizer-chinese/SKILL.md",
             "skills/aigc-check/SKILL.md",
             "characters/README.md",
@@ -109,6 +114,7 @@ describe("regression: canvas list / project interactions", () => {
             expect(typeof novel[key]).toBe("string");
             expect(novel[key]!.trim().length).toBeGreaterThan(20);
         }
+        expect(fs.existsSync(path.join(root, "skills/bundled/longform-writing/references/foundation-design.md"))).toBe(true);
         expect(novel).not.toHaveProperty("aigc/.gitkeep");
 
         const video = minimalistScaffoldFiles("Demo Video", "video");

@@ -6,6 +6,7 @@ export const AGENT_CONFIRM_ACTIONS = new Set<HarnessActionId>([
     "rewrite_chapter",
     "commit_rewrite_workspace",
     "replace_chapter_text",
+    "apply_author_edit_scopes",
     "schedule_write",
     "remove_node",
 ]);

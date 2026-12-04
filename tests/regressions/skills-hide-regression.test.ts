@@ -14,8 +14,8 @@ function read(rel: string) {
 
 describe("regression: skills hide / delete", () => {
     it("treats only shipped paths as non-uninstallable", () => {
-        expect(isShippedBuiltinSkill({ name: "meme-storyboard", path: "shipped:meme-storyboard" })).toBe(true);
-        expect(isShippedBuiltinSkill({ name: "meme-storyboard", path: "/tmp/skills/meme-storyboard/SKILL.md" })).toBe(false);
+        expect(isShippedBuiltinSkill({ name: "script-generation", path: "shipped:bundled/script-generation" })).toBe(true);
+        expect(isShippedBuiltinSkill({ name: "script-generation", path: "/tmp/skills/script-generation/SKILL.md" })).toBe(false);
     });
 
     it("skills page exposes hide + restore controls", () => {

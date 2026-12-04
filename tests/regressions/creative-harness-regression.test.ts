@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { detectCreativeActionIntent } from "../../src/features/canvas/lib/agent/builtin-agent-harness";
 import { mergeProjectSkills } from "../../src/features/canvas/lib/agent/project-workspace-skills";
+import { finalizeInterruptedToolMessages } from "../../src/features/canvas/lib/canvas/builtin-agent-threads";
 import {
     applyThreadFocusToArgs,
     commitAtomicFileSet,
@@ -11,10 +12,12 @@ import {
     ensureNovelContinuityLedger,
     executeHarnessAction,
     getRegisteredAction,
+    isCreateBookArchitectComplete,
     listRegisteredActions,
     mergeFocusFromActionResult,
     twoThreadsCanTargetDifferentChapters,
 } from "../../src/features/canvas/lib/creative-harness";
+import type { AgentChatItem } from "../../src/features/canvas/stores/use-agent-store";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -23,7 +26,9 @@ describe("creative harness parity", () => {
         const ids = listRegisteredActions().map((a) => a.actionId).sort();
         expect(ids).toEqual(
             [
+                "adopt_work_revision",
                 "analytics_snapshot",
+                "apply_author_edit_scopes",
                 "apply_forecast_to_focus",
                 "bind_reference_novel",
                 "book_status",
@@ -55,6 +60,7 @@ describe("creative harness parity", () => {
                 "inspect_story_graph",
                 "inspect_work",
                 "interactive_film_create",
+                "list_artifact_revisions",
                 "list_works",
                 "market_research",
                 "patch_chapter_text",
@@ -63,11 +69,13 @@ describe("creative harness parity", () => {
                 "play_start",
                 "play_step",
                 "preview_rewrite_workspace",
+                "propose_author_edit_scope",
                 "recover_chapter",
                 "refresh_fanfic_canon",
                 "remove_node",
                 "rename_entity",
                 "replace_chapter_text",
+                "replace_work_artifact",
                 "retrieve_material",
                 "resync_chapter_state",
                 "review_chapter",
@@ -935,5 +943,83 @@ describe("creative harness parity", () => {
         expect(result.ok).toBe(true);
         const cfg = JSON.parse(await files.readText(".minimalist/harness/notify.json")) as { channel?: string };
         expect(cfg.channel).toBe("feishu");
+    });
+
+    it("finalizes orphan running tool cards left after refresh/quit", () => {
+        const messages: AgentChatItem[] = [
+            {
+                id: "u1",
+                role: "user",
+                text: "读样章",
+            },
+            {
+                id: "t1",
+                role: "tool",
+                title: "creative_execute",
+                text: "",
+                detail: {
+                    kind: "builtin_tool",
+                    name: "creative_execute",
+                    status: "running",
+                    subAgents: [{ runId: "r1", role: "architect", status: "running" }],
+                },
+            },
+            {
+                id: "a1",
+                role: "assistant",
+                text: "…",
+                streamId: "stream-1",
+            },
+        ];
+        const next = finalizeInterruptedToolMessages(messages, {
+            reasonText: "会话中断",
+            status: "interrupted",
+        });
+        expect((next[1].detail as { status?: string }).status).toBe("interrupted");
+        expect(next[1].text).toBe("会话中断");
+        expect(((next[1].detail as { subAgents?: Array<{ status?: string }> }).subAgents || [])[0].status).toBe("failed");
+        expect(next[2].streamId).toBeUndefined();
+        expect(finalizeInterruptedToolMessages(next)).toBe(next);
+    });
+
+    it("skips create_book after architect completed, but not after ensure-only scaffold", async () => {
+        const stubFiles = createMemoryHarnessFileStore({});
+        await ensureNovelContinuityLedger(stubFiles, "末日丧尸文");
+        expect(await isCreateBookArchitectComplete(stubFiles)).toBe(false);
+
+        const readyFiles = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({
+                kind: "novel",
+                title: "末日丧尸文",
+                genre: "末日",
+                volumes: 1,
+                foundationBuiltAt: "2026-01-01T00:00:00.000Z",
+            }),
+            ".minimalist/outline.md": "# 末日丧尸文\n\n## 总览\n\n主角在丧尸潮中求生。\n",
+            ".minimalist/writing-rules.md": "# 规则\n短句。\n",
+            ".minimalist/current-state.md": "# 状态\n",
+            ".minimalist/hooks.md": "# 伏笔\n",
+            ".minimalist/volumes/volume-01.md": "# 第1卷\n",
+        });
+        expect(await isCreateBookArchitectComplete(readyFiles)).toBe(true);
+
+        let llmCalls = 0;
+        const skipped = await executeHarnessAction({
+            actionId: "create_book",
+            args: { title: "另一本", brief: "不应再建" },
+            env: {
+                projectId: "dup",
+                files: readyFiles,
+                llm: async () => {
+                    llmCalls += 1;
+                    return "{}";
+                },
+            },
+        });
+        expect(skipped.ok).toBe(true);
+        expect(llmCalls).toBe(0);
+        expect(skipped.meta?.skipped).toBe(true);
+        expect((skipped.observations || []).join(" ")).toMatch(/skipped create_book/i);
+        expect(await readyFiles.readText(".minimalist/outline.md")).toContain("丧尸潮");
     });
 });

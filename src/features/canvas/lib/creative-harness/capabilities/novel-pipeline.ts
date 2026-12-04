@@ -1,6 +1,6 @@
 import { artifactRevisionFromPaths } from "../atomic-commit";
 import type { ActionHandler, ActionResult } from "../contracts";
-import { isLongformFoundationReady } from "../ledger-ensure";
+import { isCreateBookArchitectComplete } from "../ledger-ensure";
 import { createBook, nextChapterNumber, reviewChapter, reviseChapter, writeChapters } from "./longform";
 
 function fail(error: string, paths: string[], meta?: Record<string, unknown>): ActionResult {
@@ -38,8 +38,8 @@ export const runNovelPipeline: ActionHandler = async (env, args) => {
     const instruction = String(args.instruction || args.brief || "").trim();
 
     env.onStage?.("run_novel_pipeline", "check foundation");
-    const readiness = await isLongformFoundationReady(env.files);
-    if (!readiness.ready) {
+    // Path presence alone is not enough — ensure/scaffold placeholders must still run architect.
+    if (!(await isCreateBookArchitectComplete(env.files))) {
         stages.push("create_book");
         env.onStage?.("run_novel_pipeline", "create_book");
         const created = await createBook(env, {

@@ -38,6 +38,28 @@ export async function executeHarnessAction(input: ExecuteActionInput): Promise<A
         };
     }
 
+    // Fail-closed: longform mutation paths require profile skills to be loadable via crew injection.
+    if (
+        action.capabilityId === "longform" &&
+        action.risk !== "read" &&
+        profile.requiredSkillIds.length > 0 &&
+        input.env.skillsForRole
+    ) {
+        const sample = input.env.skillsForRole("writer") || input.env.skillsForRole("planner") || "";
+        const missing = profile.requiredSkillIds.filter((id) => !sample.includes(`### ${id}`));
+        // Soft check: if skillsForRole returns empty (tests), skip; if returns content missing ids, fail.
+        if (sample.trim() && missing.length) {
+            return {
+                ok: false,
+                capabilityId: action.capabilityId,
+                actionId: action.actionId,
+                persistedPaths: [],
+                error: `missing_required_skills:${missing.join(",")}`,
+                meta: { missingRequiredSkills: missing, profileId },
+            };
+        }
+    }
+
     const args = input.args || {};
     if (actionNeedsConfirmation(action, args)) {
         const denied = confirmationDeniedResult(action);

@@ -38,7 +38,7 @@ export function skillCategory(skill: Pick<BuiltinSkill, "name" | "path">): Skill
     if (PRODUCTION_SKILLS.has(name)) return "production";
     if (name.startsWith("sw-")) return "craft";
     if (STYLE_SKILLS.has(name)) return "style";
-    if (name === "meme-storyboard" || (skill.path.startsWith("shipped:") && !skill.path.includes("bundled/"))) {
+    if (skill.path.startsWith("shipped:") && !skill.path.includes("bundled/")) {
         return "canvas";
     }
     return "craft";

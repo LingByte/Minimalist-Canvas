@@ -15,3 +15,12 @@ description: |
 - 每段文字须改变冲突、证据、情绪、关系、知情、位置或未来后果；删注水，不冲字数。
 - 章末落在实质变化或新压力上，避免机械悬崖公式。
 - 结算时更新 `current-state` / hooks / summaries；审阅只出观察，改稿走 revise。
+
+## 深参考
+
+强制阅读（profile 激活时会注入）：
+
+- `references/foundation-design.md`
+- `references/scene-dialogue-and-length-budget.md`
+- `references/reader-contract-and-progression.md`
+- `references/state-projection.md`

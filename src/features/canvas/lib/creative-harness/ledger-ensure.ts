@@ -20,6 +20,9 @@ const REQUIRED_NOVEL_FILES = [
     `${LONGFORM.charactersDir}/README.md`,
     `${MINIMALIST_DIR}/AGENTS.md`,
     `${MINIMALIST_DIR}/skills/novel-continuity/SKILL.md`,
+    `${MINIMALIST_DIR}/skills/novel-continuity/references/state-projection.md`,
+    `${MINIMALIST_DIR}/skills/novel-continuity/references/hook-ledger.md`,
+    `${MINIMALIST_DIR}/skills/novel-continuity/references/volume-and-roster.md`,
     `${MINIMALIST_DIR}/skills/humanizer-chinese/SKILL.md`,
     `${MINIMALIST_DIR}/skills/aigc-check/SKILL.md`,
 ] as const;
@@ -61,18 +64,34 @@ export async function ensureNovelContinuityLedger(
     }
 
     if (!(await files.exists(LONGFORM.workManifest))) {
+        const now = new Date().toISOString();
         const manifest = JSON.stringify(
             {
-                version: 1,
+                version: 2,
+                id: "default",
                 profileId: "longform-novel",
                 title: projectName,
-                createdAt: new Date().toISOString(),
+                status: "draft",
+                artifacts: [],
+                createdAt: now,
+                updatedAt: now,
             },
             null,
             2,
         );
         await files.writeText(LONGFORM.workManifest, manifest);
         created.push(LONGFORM.workManifest);
+    } else {
+        // Migrate v1 → v2 in place (never wipe artifacts if already v2).
+        try {
+            const { migrateWorkManifest, writeWorkManifest } = await import("./artifact-revisions");
+            const raw = JSON.parse(await files.readText(LONGFORM.workManifest)) as Record<string, unknown>;
+            if (Number(raw.version) < 2 || !Array.isArray(raw.artifacts)) {
+                await writeWorkManifest(files, migrateWorkManifest({ ...raw, title: raw.title || projectName }));
+            }
+        } catch {
+            // leave existing manifest
+        }
     }
 
     return { created };
@@ -99,4 +118,25 @@ export async function isLongformFoundationReady(files: HarnessFileStore): Promis
         if (!(await files.exists(path))) missing.push(path);
     }
     return { ready: missing.length === 0, missing };
+}
+
+/**
+ * True only after create_book architect has committed (not mere ensure/scaffold placeholders).
+ * Scaffold project.json has empty genre and no volumes; create_book always sets both.
+ */
+export async function isCreateBookArchitectComplete(files: HarnessFileStore): Promise<boolean> {
+    if (!(await files.exists(LONGFORM.projectJson))) return false;
+    try {
+        const project = JSON.parse(await files.readText(LONGFORM.projectJson)) as {
+            foundationBuiltAt?: unknown;
+            volumes?: unknown;
+            genre?: unknown;
+        };
+        if (typeof project.foundationBuiltAt === "string" && project.foundationBuiltAt.trim()) return true;
+        const volumes = Number(project.volumes);
+        const genre = typeof project.genre === "string" ? project.genre.trim() : "";
+        return Number.isFinite(volumes) && volumes >= 1 && genre.length > 0;
+    } catch {
+        return false;
+    }
 }
