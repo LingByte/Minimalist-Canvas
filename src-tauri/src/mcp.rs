@@ -213,13 +213,81 @@ mod tests {
     }
 }
 
+fn resolve_terminal_workdir(cwd: Option<String>) -> String {
+    cwd.filter(|value| !value.trim().is_empty())
+        .or_else(|| std::env::var("HOME").ok())
+        .unwrap_or_else(|| ".".to_string())
+}
+
+/// Open a system terminal in `cwd` (interactive shell — no Codex).
+#[tauri::command]
+pub fn open_project_terminal(cwd: Option<String>) -> Result<(), String> {
+    let workdir = resolve_terminal_workdir(cwd);
+    let quoted = shell_quote(&workdir);
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!("tell application \"Terminal\"\nactivate\ndo script \"cd {quoted}\"\nend tell");
+        std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = quoted;
+        std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "start",
+                "cmd",
+                "/K",
+                &format!("cd /d {}", workdir.replace('/', "\\")),
+            ])
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        for program in [
+            "x-terminal-emulator",
+            "gnome-terminal",
+            "konsole",
+            "xfce4-terminal",
+            "alacritty",
+            "kitty",
+            "xterm",
+        ] {
+            let result = match program {
+                "gnome-terminal" => std::process::Command::new(program)
+                    .args(["--working-directory", &workdir])
+                    .spawn(),
+                "xfce4-terminal" => std::process::Command::new(program)
+                    .args([format!("--working-directory={workdir}")])
+                    .spawn(),
+                "konsole" => std::process::Command::new(program)
+                    .args(["--workdir", &workdir])
+                    .spawn(),
+                _ => std::process::Command::new(program)
+                    .args(["-e", "bash", "-lc", &format!("cd {quoted}; exec bash")])
+                    .spawn(),
+            };
+            if result.is_ok() {
+                return Ok(());
+            }
+        }
+        Err("No terminal emulator found".to_string())
+    }
+}
+
 /// Open a system terminal in `cwd` (optional) and start an interactive `codex` session.
 #[tauri::command]
 pub fn open_codex_terminal(cwd: Option<String>) -> Result<(), String> {
-    let workdir = cwd
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| std::env::var("HOME").ok())
-        .unwrap_or_else(|| ".".to_string());
+    let workdir = resolve_terminal_workdir(cwd);
     let quoted = shell_quote(&workdir);
 
     #[cfg(target_os = "macos")]

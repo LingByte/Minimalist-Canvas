@@ -178,8 +178,17 @@ export function AgentChatMessage({ item, theme, onRejectTool, onApproveTool }: {
                         <AgentUserMessageContent text={item.text} references={item.canvasReferences || []} skill={item.skill} theme={theme} />
                     ) : (
                         <>
-                            <Streamdown {...streamdownProps()} animated={streamdownAnimation} isAnimating={!!item.streamId}>{item.text}</Streamdown>
-                            <WorkspacePathChips paths={extractWorkspacePaths(item.text)} theme={theme} />
+                            <Streamdown {...streamdownProps()} animated={streamdownAnimation} isAnimating={!!item.streamId}>
+                                {stripEmbeddedWorkspacePaths(item.text)}
+                            </Streamdown>
+                            <WorkspacePathChips
+                                paths={
+                                    persistedPathsFromDetail(item.detail).length
+                                        ? persistedPathsFromDetail(item.detail)
+                                        : extractWorkspacePaths(item.text)
+                                }
+                                theme={theme}
+                            />
                         </>
                     )}
                 </div>
@@ -354,6 +363,20 @@ function extractWorkspacePaths(text: string): string[] {
     return [...new Set(matches)];
 }
 
+/** Drop inline path dumps like `已落盘：a, b, c` — chips below carry the same links. */
+function stripEmbeddedWorkspacePaths(text: string): string {
+    return text
+        .replace(/^(已落盘|Persisted)[：:]\s*(?:\.minimalist|chapters|works)\/[^\n]*/i, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+function shortWorkspacePath(path: string): string {
+    const parts = path.split("/").filter(Boolean);
+    if (parts.length <= 2) return path;
+    return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+}
+
 function WorkspacePathChips({
     paths,
     theme,
@@ -361,22 +384,39 @@ function WorkspacePathChips({
     paths: string[];
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
 }) {
+    const { t } = useTranslation();
     const openWorkspaceFile = useProjectWorkspaceModeStore((state) => state.openWorkspaceFile);
     if (!paths.length) return null;
+    const shown = paths.slice(0, 8);
+    const more = paths.length - shown.length;
     return (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-            {paths.slice(0, 8).map((path) => (
-                <button
-                    key={path}
-                    type="button"
-                    className="max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-4 transition hover:opacity-100"
-                    style={{ borderColor: `${theme.node.stroke}88`, background: theme.toolbar.activeBg, color: theme.node.text }}
-                    title={path}
-                    onClick={() => openWorkspaceFile(path)}
-                >
-                    {path}
-                </button>
-            ))}
+        <div className="mt-2 border-t pt-2" style={{ borderColor: `${theme.node.stroke}55` }}>
+            <div className="mb-1 text-[10px] font-medium uppercase tracking-wide opacity-55" style={{ color: theme.node.muted }}>
+                {t("agent.creative.persistedFiles", { count: paths.length })}
+            </div>
+            <ul className="space-y-0.5">
+                {shown.map((path) => (
+                    <li key={path}>
+                        <button
+                            type="button"
+                            className="group flex max-w-full items-center gap-1.5 rounded px-0.5 py-0.5 text-left transition hover:opacity-100"
+                            style={{ color: theme.node.muted }}
+                            title={path}
+                            onClick={() => openWorkspaceFile(path)}
+                        >
+                            <FileText className="size-3 shrink-0 opacity-50 group-hover:opacity-80" />
+                            <span className="min-w-0 truncate font-mono text-[11px] leading-4 underline-offset-2 group-hover:underline">
+                                {shortWorkspacePath(path)}
+                            </span>
+                        </button>
+                    </li>
+                ))}
+            </ul>
+            {more > 0 ? (
+                <div className="mt-0.5 text-[10px] opacity-50" style={{ color: theme.node.muted }}>
+                    {t("agent.creative.persistedMore", { count: more })}
+                </div>
+            ) : null}
         </div>
     );
 }
@@ -720,6 +760,7 @@ function toolCardState(title: string, text: string, detail?: unknown) {
     const status = String(objectField(detail, "status") || "").toLowerCase();
     if (status === "noop" || /未生效|无需|没有找到|没有.*可|已存在/.test(raw)) return { label: tr("noEffect"), color: "#d97706", icon: <CircleAlert className="size-4" />, isError: false };
     if (["declined", "rejected", "cancelled", "canceled"].includes(status) || /拒绝|取消/.test(raw)) return { label: tr("canceled"), color: "#dc2626", icon: <XCircle className="size-4" />, isError: true };
+    if (["interrupted", "stopped"].includes(status)) return { label: tr("stopped"), color: "#d97706", icon: <CircleAlert className="size-4" />, isError: false };
     if (["failed", "error"].includes(status) || /失败|错误/.test(raw) || lower.includes("failed") || lower.includes("error")) return { label: tr("failed"), color: "#dc2626", icon: <XCircle className="size-4" />, isError: true };
     if (["inprogress", "in_progress", "running", "started", "pending"].includes(status)) return { label: tr("running"), color: "#d97706", icon: <LoaderCircle className="size-4 animate-spin" />, isError: false };
     if (["completed", "succeeded", "success"].includes(status) || /完成|成功/.test(raw)) return { label: tr("completed"), color: "#16a34a", icon: <CheckCircle2 className="size-4" />, isError: false };

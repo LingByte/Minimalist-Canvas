@@ -23,6 +23,7 @@ import {
     createWorkspaceFile,
     listWorkspaceChildren,
 } from "@canvas/lib/project-workspace-fs";
+import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
 
 import "@canvas/styles/file-tree/file-tree-base.css";
 import "@canvas/styles/file-tree/file-tree-bridge.css";
@@ -45,6 +46,7 @@ type InlineCreate = {
  */
 export function ProjectFileTree({ projectId, title, selectedPath, onOpenFile }: ProjectFileTreeProps) {
     const { t } = useTranslation();
+    const treeFocusNonce = useProjectWorkspaceModeStore((state) => state.treeFocusNonce);
     const [workspacePath, setWorkspacePath] = useState("");
     const [files, setFiles] = useState<string[]>([]);
     const [directories, setDirectories] = useState<string[]>(EMPTY_DIRECTORIES);
@@ -61,6 +63,8 @@ export function ProjectFileTree({ projectId, title, selectedPath, onOpenFile }: 
     const [inlineCreate, setInlineCreate] = useState<InlineCreate | null>(null);
     const [inlineName, setInlineName] = useState("");
     const inlineInputRef = useRef<HTMLInputElement | null>(null);
+    const panelRef = useRef<HTMLElement | null>(null);
+    const lastTreeFocusNonce = useRef(0);
     const loadedLazyDirectoriesRef = useRef(loadedLazyDirectories);
     const loadingLazyDirectoriesRef = useRef(loadingLazyDirectories);
     const loadLazyDirectoryChildrenRef = useRef<(relativeDir: string) => Promise<void>>(async () => undefined);
@@ -106,6 +110,16 @@ export function ProjectFileTree({ projectId, title, selectedPath, onOpenFile }: 
     useEffect(() => {
         void loadRoot();
     }, [loadRoot, refreshToken]);
+
+    useEffect(() => {
+        if (!treeFocusNonce || treeFocusNonce === lastTreeFocusNonce.current) return;
+        lastTreeFocusNonce.current = treeFocusNonce;
+        setRootExpanded(true);
+        setSelectedNodePath("");
+        panelRef.current?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+        const focusable = panelRef.current?.querySelector<HTMLElement>("button.file-tree-row.is-root, button.file-tree-row");
+        window.setTimeout(() => focusable?.focus?.(), 0);
+    }, [treeFocusNonce]);
 
     const loadLazyDirectoryChildren = useCallback(
         async (relativeDir: string) => {
@@ -410,7 +424,7 @@ export function ProjectFileTree({ projectId, title, selectedPath, onOpenFile }: 
     };
 
     return (
-        <aside className="diff-panel file-tree-panel mc-file-tree">
+        <aside ref={panelRef} className="diff-panel file-tree-panel mc-file-tree">
             <div className="file-tree-top-zone">
                 <div className="file-tree-root-row">
                     <div className="file-tree-root-wrap">

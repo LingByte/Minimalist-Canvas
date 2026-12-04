@@ -99,9 +99,7 @@ fn clear_macos_quarantine(path: &Path) {
 fn platform_download_url() -> Result<&'static str, String> {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
-        Ok(
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip",
-        )
+        Ok("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip")
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {

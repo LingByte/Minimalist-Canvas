@@ -31,6 +31,7 @@ pub fn run() {
             mcp::mcp_registered,
             mcp::register_codex_mcp,
             mcp::open_codex_terminal,
+            mcp::open_project_terminal,
             media_api::media_api_endpoint,
             media_api::media_api_result,
             tomato::library_get_settings,

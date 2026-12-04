@@ -155,6 +155,10 @@
 }
 
 .mc-editor-main-body {
+  position: relative;
+  z-index: 1;
   min-height: 0;
   flex: 1;
+  overflow: auto;
+  pointer-events: auto;
 }

@@ -23,7 +23,7 @@ import {
     type ScheduleDaemonJob,
 } from "@canvas/lib/creative-harness";
 import { CREW_ROSTER, type CrewRoleId } from "@canvas/lib/creative-harness/crew/roles";
-import { collectProfileSkillGuidance } from "@canvas/lib/agent/project-workspace-skills";
+import { collectRoleSkillGuidance } from "@canvas/lib/agent/project-workspace-skills";
 import {
     encodeChannelModel,
     guessCapability,
@@ -95,7 +95,7 @@ export function ScheduleDaemonHost({
         const files = createTauriHarnessFileStore(projectId);
         const skillsForRole = (role: CrewRoleId) => {
             const pack = CREW_ROSTER.find((item) => item.id === role);
-            return collectProfileSkillGuidance(skillsRef.current, pack?.skillIds || []);
+            return collectRoleSkillGuidance(skillsRef.current, pack?.skillIds || []);
         };
 
         registerScheduleDaemonEnv(projectId, async () => {

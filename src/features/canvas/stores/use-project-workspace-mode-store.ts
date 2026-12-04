@@ -28,17 +28,21 @@ type ProjectWorkspaceModeStore = {
     mode: ProjectWorkspaceMode;
     /** Relative workspace path waiting to open in the editor preview. */
     pendingOpenPath: string | null;
+    /** Bumped to ask the file tree to expand root and take focus. */
+    treeFocusNonce: number;
     /** Bind mode to the open project (loads persisted preference). */
     bindProject: (projectId: string) => void;
     setMode: (mode: ProjectWorkspaceMode) => void;
     openWorkspaceFile: (relativePath: string) => void;
     consumePendingOpenPath: () => string | null;
+    requestFileTreeFocus: () => void;
 };
 
 export const useProjectWorkspaceModeStore = create<ProjectWorkspaceModeStore>((set, get) => ({
     projectId: "",
     mode: "canvas",
     pendingOpenPath: null,
+    treeFocusNonce: 0,
     bindProject: (projectId) => {
         if (!projectId) {
             set({ projectId: "", mode: "canvas", pendingOpenPath: null });
@@ -65,4 +69,5 @@ export const useProjectWorkspaceModeStore = create<ProjectWorkspaceModeStore>((s
         set({ pendingOpenPath: null });
         return path;
     },
+    requestFileTreeFocus: () => set((state) => ({ treeFocusNonce: state.treeFocusNonce + 1 })),
 }));

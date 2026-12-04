@@ -80,13 +80,16 @@ export function ProjectEditorShell({
         if (path) openFile(path);
     }, [consumePendingOpenPath, openFile, pendingOpenPath]);
 
+    const requestFileTreeFocus = useProjectWorkspaceModeStore((state) => state.requestFileTreeFocus);
+
     const focusFileTree = useCallback(() => {
         setTreePulse(true);
+        requestFileTreeFocus();
         treeColRef.current?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
         const focusable = treeColRef.current?.querySelector<HTMLElement>("button, [tabindex], input, [role='tree']");
         focusable?.focus?.();
         window.setTimeout(() => setTreePulse(false), 900);
-    }, []);
+    }, [requestFileTreeFocus]);
 
     const closeTab = useCallback((path: string, event?: MouseEvent) => {
         event?.stopPropagation();

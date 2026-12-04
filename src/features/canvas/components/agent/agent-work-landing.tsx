@@ -7,7 +7,6 @@ import type { CanvasTheme } from "@canvas/lib/canvas-theme";
 
 const CANVAS_SUGGESTIONS = [
     "agent.chat.suggestions.storyboard",
-    "agent.chat.suggestions.memeStoryboard",
     "agent.chat.suggestions.shotList",
 ] as const;
 

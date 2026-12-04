@@ -17,9 +17,13 @@ import { ForecastCompareModal, type ForecastBranch } from "./forecast-compare-mo
 import { ReferenceNovelModal, type ReferenceNovelBindRequest } from "./reference-novel-modal";
 import { RewriteWorkspaceModal } from "./rewrite-workspace-modal";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
-import { collectProfileSkillGuidance } from "@canvas/lib/agent/project-workspace-skills";
+import {
+    collectForcedProfileSkillGuidance,
+    collectRoleSkillGuidance,
+} from "@canvas/lib/agent/project-workspace-skills";
 import {
     deleteBuiltinAgentThread,
+    finalizeInterruptedToolMessages,
     loadBuiltinAgentThreads,
     titleFromMessages,
     upsertBuiltinAgentThread,
@@ -219,18 +223,26 @@ export function BuiltinAgentPanel() {
         controller?.abort();
         abortByThreadRef.current.delete(threadId);
         markThreadRunning(threadId, false);
+        const latest =
+            activeThreadIdRef.current === threadId
+                ? useAgentStore.getState().messages
+                : threadsRef.current.find((item) => item.id === threadId)?.messages || [];
+        const settled = finalizeInterruptedToolMessages(latest, {
+            reasonText: t("agent.message.interruptedByStop"),
+            status: "interrupted",
+        });
+        writeThreadMessages(threadId, settled);
         if (activeThreadIdRef.current !== threadId) return;
-        const latest = useAgentStore.getState().messages;
         setAgentState({
             sending: false,
             waiting: false,
-            messages: latest.map((item) => (item.streamId ? { ...item, streamId: undefined } : item)),
+            messages: settled,
         });
     };
 
     const skillsForRole = (role: CrewRoleId) => {
         const pack = CREW_ROSTER.find((item) => item.id === role);
-        return collectProfileSkillGuidance(builtinSkills, pack?.skillIds || []);
+        return collectRoleSkillGuidance(builtinSkills, pack?.skillIds || []);
     };
 
     const patchSubAgent = (threadId: string, event: SubAgentEvent, toolId?: string) => {
@@ -622,10 +634,9 @@ export function BuiltinAgentPanel() {
             const payload = result.result as ActionResult | undefined;
             if (payload?.ok) rememberFocus(runThreadId, payload);
             const locale = (i18n.language || "").startsWith("zh") ? "zh" : "en";
+            const persistedPaths = payload?.persistedPaths || [];
             const summary = result.ok
-                ? t("agent.creative.explicitOk", {
-                      paths: (payload?.persistedPaths || []).slice(0, 6).join(", ") || "—",
-                  }) +
+                ? t("agent.creative.explicitOk", { count: persistedPaths.length }) +
                   ((payload?.observations || [])[0] ? `\n${(payload?.observations || [])[0]}` : "")
                 : formatHarnessError(payload?.error || result.summary, locale);
             writeThreadMessages(runThreadId, [
@@ -636,11 +647,29 @@ export function BuiltinAgentPanel() {
                     : item,
             ).concat(
                 result.ok
-                    ? [{ id: randomId(), role: "assistant" as const, text: summary, threadId: runThreadId }]
+                    ? [
+                          {
+                              id: randomId(),
+                              role: "assistant" as const,
+                              text: summary,
+                              threadId: runThreadId,
+                              detail: persistedPaths.length
+                                  ? { kind: "persisted_paths", result: { persistedPaths } }
+                                  : undefined,
+                          },
+                      ]
                     : [{ id: randomId(), role: "error" as const, text: summary, threadId: runThreadId }],
             ));
             return payload;
         } catch (error) {
+            const latest = readThreadMessages(runThreadId, seeded);
+            writeThreadMessages(
+                runThreadId,
+                finalizeInterruptedToolMessages(latest, {
+                    reasonText: t("agent.message.interruptedByStop"),
+                    status: "interrupted",
+                }),
+            );
             message.error(friendlyAgentError(error, t("agent.creative.explicitFailed")));
             return undefined;
         } finally {
@@ -742,7 +771,11 @@ export function BuiltinAgentPanel() {
                 projectKind: undefined,
                 threadFocus: threadsRef.current.find((item) => item.id === runThreadId)?.focus,
                 profileSkillGuidance:
-                    workspaceMode === "editor" ? collectProfileSkillGuidance(builtinSkills) : undefined,
+                    workspaceMode === "editor"
+                        ? collectForcedProfileSkillGuidance(builtinSkills, "longform-novel", {
+                              includeRecommended: false,
+                          }).guidance
+                        : undefined,
                 crewModels,
                 skillsForRole,
                 handlers: {
@@ -859,21 +892,31 @@ export function BuiltinAgentPanel() {
                 });
             }
         } catch (error) {
+            const latest =
+                activeThreadIdRef.current === runThreadId
+                    ? useAgentStore.getState().messages
+                    : threadsRef.current.find((item) => item.id === runThreadId)?.messages || seeded;
             if (controller.signal.aborted) {
+                writeThreadMessages(
+                    runThreadId,
+                    finalizeInterruptedToolMessages(latest, {
+                        reasonText: t("agent.message.interruptedByStop"),
+                        status: "interrupted",
+                    }),
+                );
                 if (activeThreadIdRef.current === runThreadId) {
                     setAgentState({ sending: false, waiting: false, activity: textModel ? modelOptionName(textModel) : "" });
                 }
                 return;
             }
             const errText = friendlyAgentError(error, t("apiErrors.networkRequestFailed"));
-            const latest =
-                activeThreadIdRef.current === runThreadId
-                    ? useAgentStore.getState().messages
-                    : threadsRef.current.find((item) => item.id === runThreadId)?.messages || seeded;
-            const cleaned = latest.map((item) =>
-                item.role === "assistant" && isRawNetworkFailureText(item.text)
-                    ? { ...item, text: t("agent.message.interruptedByNetwork") }
-                    : item,
+            const cleaned = finalizeInterruptedToolMessages(
+                latest.map((item) =>
+                    item.role === "assistant" && isRawNetworkFailureText(item.text)
+                        ? { ...item, text: t("agent.message.interruptedByNetwork") }
+                        : item,
+                ),
+                { reasonText: t("agent.message.interruptedByNetwork"), status: "interrupted" },
             );
             const withError: AgentChatItem[] = [
                 ...cleaned,
@@ -899,15 +942,36 @@ export function BuiltinAgentPanel() {
         }
     };
 
-    useEffect(
-        () => () => {
-            // Only abort on real teardown of this project panel — not on React Strict Mode
-            // remount (that was surfacing false `action_cancelled` for bind_reference_novel).
-            // Explicit stop still goes through stopThread().
+    useEffect(() => {
+        const settleOpenThreads = (reasonText: string) => {
+            for (const [threadId, controller] of abortByThreadRef.current.entries()) {
+                controller.abort();
+                const latest =
+                    activeThreadIdRef.current === threadId
+                        ? useAgentStore.getState().messages
+                        : threadsRef.current.find((item) => item.id === threadId)?.messages || [];
+                const settled = finalizeInterruptedToolMessages(latest, {
+                    reasonText,
+                    status: "interrupted",
+                });
+                persistThread(threadId, settled);
+                if (activeThreadIdRef.current === threadId) {
+                    setAgentState({ sending: false, waiting: false, messages: settled });
+                }
+                markThreadRunning(threadId, false);
+            }
             abortByThreadRef.current.clear();
-        },
-        [],
-    );
+        };
+        const onPageHide = () => settleOpenThreads(t("agent.message.interruptedBySession"));
+        window.addEventListener("pagehide", onPageHide);
+        return () => {
+            window.removeEventListener("pagehide", onPageHide);
+            // Only clear controllers on panel teardown — do not abort here (Strict Mode remount
+            // used to cancel bind_reference_novel). pagehide + hydrate finalize cover refresh/quit.
+            abortByThreadRef.current.clear();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- mount/teardown for this panel instance
+    }, []);
 
     const conversationTabs = useMemo(() => {
         const listed = [...threads];

@@ -361,7 +361,6 @@ const toolTranslationKeys: Record<string, string> = {
     site_navigate: "openPage",
     update_plan: "updatePlan",
     use_skill: "useSkill",
-    search_meme_wiki: "searchMemeWiki",
 };
 
 function siteToolSummary(name: string, result: unknown, input: unknown) {
@@ -396,14 +395,10 @@ export function toolCallDetail(name: string, input: unknown, status: string, err
 function toolInputRows(name: string, input: unknown) {
     input = parseToolArguments(input);
     if (name === "site_navigate") return [detailRow(tr("targetPage"), routeName(stringText(objectField(input, "path")) || "/"))].flatMap((row) => (row ? [row] : []));
-    if (name === "prompts_search" || name === "search_meme_wiki") {
-        return [
-            detailRow(tr("searchContent"), objectField(input, "query") || objectField(input, "keyword")),
-            name === "search_meme_wiki" ? detailRow(tr("memeMode", { defaultValue: "模式" }), objectField(input, "mode") || "lookup") : null,
-            name === "search_meme_wiki" && objectField(input, "limit") != null
-                ? detailRow(tr("memeLimit", { defaultValue: "条数" }), objectField(input, "limit"))
-                : null,
-        ].flatMap((row) => (row ? [row] : []));
+    if (name === "prompts_search") {
+        return [detailRow(tr("searchContent"), objectField(input, "query") || objectField(input, "keyword"))].flatMap((row) =>
+            row ? [row] : [],
+        );
     }
     if (name === "canvas_create_text_node") return [detailRow(tr("textContent"), objectField(input, "text"))].flatMap((row) => (row ? [row] : []));
     if (name === "canvas_apply_ops") return [detailRow(tr("operationContent"), summarizeCanvasAgentOps((objectField(input, "ops") as CanvasAgentOp[] | undefined) || []))].flatMap((row) => (row ? [row] : []));

@@ -3,7 +3,6 @@ import type { NavigateFunction } from "react-router-dom";
 import i18n from "@canvas/i18n";
 import { isSiteTool, runSiteTool, type SiteToolName } from "@canvas/lib/agent/agent-site-tools";
 import { compactCanvasSnapshot } from "@canvas/lib/agent/builtin-agent-context";
-import { searchMemeWiki } from "@canvas/lib/agent/meme-wiki";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@canvas/lib/canvas/canvas-agent-ops";
 import { isMcpToolName } from "@canvas/lib/mcp/mcp-client";
 import { callMcpTool, mcpAgentTools } from "@canvas/stores/use-mcp-client-store";
@@ -128,28 +127,6 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
                         page: { type: "number" },
                         pageSize: { type: "number" },
                     },
-                },
-            },
-        },
-        {
-            type: "function",
-            function: {
-                name: "search_meme_wiki",
-                description:
-                    "Local Chinese meme wiki (~6800 entries). mode=lookup (default): one entry by name/alias. mode=search: ranked multi-hit cards for a keyword. mode=pack: theme pack for storyboards (校园/职场/抽象/短视频…). For meme short dramas: pack/search first, then write Script rows that actually 接梗.",
-                parameters: {
-                    type: "object",
-                    properties: {
-                        query: { type: "string", description: "Meme name, slang, keyword, or theme (for pack)" },
-                        mode: {
-                            type: "string",
-                            description: "lookup | search | pack",
-                            enum: ["lookup", "search", "pack"],
-                        },
-                        limit: { type: "number", description: "Max hits for search/pack (1-12, default 6)" },
-                        tags: { type: "string", description: "Optional extra tag filters for pack, comma-separated" },
-                    },
-                    required: ["query"],
                 },
             },
         },
@@ -409,14 +386,6 @@ export async function runBuiltinAgentTool(
             if (!skill) throw new Error(i18n.t("agent.builtin.skillNotFound", { name: skillName }));
             store.select(skill.name);
             return { ok: true, skill: skill.name, instructions: skill.instructions };
-        }
-        case "search_meme_wiki": {
-            return searchMemeWiki({
-                query: String(args.query || ""),
-                mode: typeof args.mode === "string" ? args.mode : undefined,
-                limit: args.limit == null ? undefined : Number(args.limit),
-                tags: typeof args.tags === "string" ? args.tags : undefined,
-            });
         }
         case "canvas_get_state": {
             const snapshot = canvasContext?.snapshot;
@@ -776,35 +745,6 @@ function summarizeBuiltinToolResult(name: string, result: unknown) {
             return `需要确认后才能执行：${err.slice("confirmation_required:".length)}`;
         }
         return err;
-    }
-    if (name === "search_meme_wiki" && result && typeof result === "object") {
-        const hit = result as {
-            ok?: boolean;
-            found?: boolean;
-            mode?: string;
-            query?: string;
-            entry?: { title?: string };
-            hits?: Array<{ title?: string }>;
-            text?: string;
-        };
-        const mode = String(hit.mode || "lookup");
-        if ((mode === "search" || mode === "pack") && Array.isArray(hit.hits)) {
-            if (hit.hits.length) {
-                return i18n.t("agent.eventMore.memePack", {
-                    count: hit.hits.length,
-                    query: hit.query || "",
-                    defaultValue: `梗素材 ${hit.hits.length} 条 · ${hit.query || mode}`,
-                });
-            }
-            return i18n.t("agent.eventMore.memeMissing", { query: hit.query || "", defaultValue: `未找到「${hit.query || ""}」相关梗` });
-        }
-        if (hit.found && hit.entry?.title) {
-            return i18n.t("agent.eventMore.memeFound", { title: hit.entry.title, defaultValue: `查到「${hit.entry.title}」` });
-        }
-        if (hit.query) {
-            return i18n.t("agent.eventMore.memeMissing", { query: hit.query, defaultValue: `未收录「${hit.query}」` });
-        }
-        if (typeof hit.text === "string" && hit.text.trim()) return hit.text.trim();
     }
     if (name === "canvas_get_state" || name === "canvas_get_selection") {
         return i18n.t(name === "canvas_get_selection" ? "agent.eventMore.selectionRead" : "agent.eventMore.canvasRead");
