@@ -37,9 +37,17 @@ export default function IntegratePage() {
     const pack = useMemo(() => getExternalSkillPack(packId), [packId]);
     const skillMd = pack.files.find((file) => file.path === "SKILL.md")?.content || "";
     const meta = useMemo(() => parseExternalSkillFrontmatter(skillMd, pack.name), [skillMd, pack.name]);
-    const tree = useMemo(() => formatExternalSkillTree(pack.name, pack.files), [pack]);
+    const treeFiles = useMemo(
+        () => [
+            ...pack.files,
+            ...(pack.deferredAssets || []).map((asset) => ({ path: asset.path, content: "" })),
+        ],
+        [pack],
+    );
+    const tree = useMemo(() => formatExternalSkillTree(pack.name, treeFiles), [pack.name, treeFiles]);
     const previewContent = pack.files.find((file) => file.path === previewPath)?.content || "";
     const githubUrl = `https://github.com/LingByte/Minimalist-Canvas/tree/main/${pack.githubPath}`;
+    const fileCount = pack.files.length + (pack.deferredAssets?.length || 0);
 
     useEffect(() => {
         setPreviewPath("SKILL.md");
@@ -150,7 +158,7 @@ export default function IntegratePage() {
                 <div className="mt-4 flex min-w-0 shrink-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="font-mono text-sm font-medium text-stone-700 dark:text-stone-200">@{meta.name}</span>
                     <span className="text-[11px] text-stone-400">
-                        {t("integrate.fileCount", { count: pack.files.length })}
+                        {t("integrate.fileCount", { count: fileCount })}
                     </span>
                     <code className="font-mono text-[11px] text-stone-500 dark:text-stone-400">{mediaApi}</code>
                 </div>
@@ -182,13 +190,15 @@ export default function IntegratePage() {
                         </ul>
 
                         <div className="mt-4 space-y-2.5">
-                            <CommandRow
-                                label={t("integrate.localApi")}
-                                command={healthCmd}
-                                copied={copied === "health"}
-                                onCopy={() => void copyText(healthCmd, "health")}
-                                copyLabel={t("integrate.copyCommand")}
-                            />
+                            {pack.pillar === "media" || pack.pillar === "assets" ? (
+                                <CommandRow
+                                    label={t("integrate.localApi")}
+                                    command={healthCmd}
+                                    copied={copied === "health"}
+                                    onCopy={() => void copyText(healthCmd, "health")}
+                                    copyLabel={t("integrate.copyCommand")}
+                                />
+                            ) : null}
                             <CommandRow
                                 label={t("integrate.skillsCli")}
                                 command={skillsAddCmd}

@@ -33,6 +33,7 @@ Built-in novel/drama packs live under `skills/bundled/`. Installable packs for o
 | --- | --- |
 | `skills/minimalist-canvas-media/` | Image / video via live desktop media API |
 | `skills/minimalist-canvas-game-assets/` | Game asset pipeline (sheets, 8-dir, action packs, VFX) |
+| `skills/minimalist-canvas-meme-wiki/` | Offline 热梗百科 (~6800) + `scripts/meme-wiki.mjs` |
 | `skills/cursor-media/` | npm package (`minimalist-canvas-media`) + CLI bin |
 
 Download / preview both from the in-app **外部接入** page.
@@ -46,6 +47,7 @@ npx minimalist-canvas-media image --prompt "海报" --out ./out.png
 # Cursor / Claude skills from this GitHub repo
 npx skills add LingByte/Minimalist-Canvas --skill minimalist-canvas-media -g -a cursor -y
 npx skills add LingByte/Minimalist-Canvas --skill minimalist-canvas-game-assets -g -a cursor -y
+npx skills add LingByte/Minimalist-Canvas --skill minimalist-canvas-meme-wiki -g -a cursor -y
 ```
 
 Details: [`skills/cursor-media/README.md`](./cursor-media/README.md).

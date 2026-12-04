@@ -49,7 +49,12 @@ const DEFAULT_SEARCH_LIMIT = 6;
 const DEFAULT_PACK_LIMIT = 6;
 const MAX_LIMIT = 12;
 
-/** Bundled static asset for the search_meme_wiki tool — not a temp preview dump. */
+/**
+ * Dev/test fetch for the meme wiki JSON (same bytes as
+ * `skills/minimalist-canvas-meme-wiki/assets/meme-wiki.json`, also mirrored at
+ * `public/agent/meme-wiki.json`). Agent runtime uses the external skill script,
+ * not this module.
+ */
 function memeWikiUrl() {
     const base = (import.meta.env.BASE_URL || "/").replace(/\/?$/, "/");
     return `${base}agent/meme-wiki.json`;

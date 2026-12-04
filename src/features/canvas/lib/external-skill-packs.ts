@@ -11,23 +11,35 @@ import gameEffectsProps from "../../../../skills/minimalist-canvas-game-assets/r
 import gamePromptPatterns from "../../../../skills/minimalist-canvas-game-assets/references/prompt-patterns.md?raw";
 import gameSkillScript from "../../../../skills/minimalist-canvas-game-assets/scripts/game-assets.mjs?raw";
 
+import memeSkillMd from "../../../../skills/minimalist-canvas-meme-wiki/SKILL.md?raw";
+import memeSkillScript from "../../../../skills/minimalist-canvas-meme-wiki/scripts/meme-wiki.mjs?raw";
+
 export type ExternalSkillFile = {
     path: string;
     content: string;
 };
 
-export type ExternalSkillPackId = "media" | "game-assets";
+export type ExternalSkillDeferredAsset = {
+    path: string;
+    /** Repo-relative path used in Node/tests; also the public URL suffix after BASE_URL. */
+    repoPath: string;
+    publicUrl: string;
+};
+
+export type ExternalSkillPackId = "media" | "game-assets" | "meme-wiki";
 
 export type ExternalSkillPack = {
     id: ExternalSkillPackId;
     name: string;
     githubPath: string;
-    pillar: "novel" | "drama" | "assets" | "media";
+    pillar: "novel" | "drama" | "assets" | "media" | "meme";
     files: ExternalSkillFile[];
+    /** Large assets not Vite-bundled; resolved when building the zip. */
+    deferredAssets?: ExternalSkillDeferredAsset[];
     smokeCommand: (skillFolder: string) => string;
 };
 
-function installMarkdown(name: string, treeHint: string, smoke: string) {
+function installMarkdown(name: string, treeHint: string, smoke: string, notes = "") {
     return `# Install (Agent Skills)
 
 This zip is a standard Agent Skills package:
@@ -49,10 +61,7 @@ unzip -o ${name}.zip
 cp -R ${name} .cursor/skills/   # or .claude/skills / skills
 \`\`\`
 
-## How it works
-
-Keep **Minimalist Canvas desktop running**. The app listens on \`http://127.0.0.1:17373\`
-and proxies generation through your live channel config.
+${notes}
 
 \`\`\`bash
 ${smoke}
@@ -77,14 +86,19 @@ const gameFilesBase: ExternalSkillFile[] = [
     { path: "scripts/game-assets.mjs", content: gameSkillScript },
 ];
 
-function withInstall(name: string, files: ExternalSkillFile[], smoke: string): ExternalSkillFile[] {
+const memeFilesBase: ExternalSkillFile[] = [
+    { path: "SKILL.md", content: memeSkillMd },
+    { path: "scripts/meme-wiki.mjs", content: memeSkillScript },
+];
+
+function withInstall(name: string, files: ExternalSkillFile[], smoke: string, notes = ""): ExternalSkillFile[] {
     const treeHint = `${name}/\n${files
         .map((file) => {
             const parts = file.path.split("/");
             return `${"  ".repeat(parts.length - 1)}├── ${parts[parts.length - 1]}`;
         })
         .join("\n")}`;
-    return [{ path: "INSTALL.md", content: installMarkdown(name, treeHint, smoke) }, ...files];
+    return [{ path: "INSTALL.md", content: installMarkdown(name, treeHint, smoke, notes) }, ...files];
 }
 
 export const EXTERNAL_SKILL_PACKS: ExternalSkillPack[] = [
@@ -98,6 +112,7 @@ export const EXTERNAL_SKILL_PACKS: ExternalSkillPack[] = [
             mediaFilesBase,
             `node minimalist-canvas-media/scripts/canvas-media.mjs health
 node minimalist-canvas-media/scripts/canvas-media.mjs image --prompt "海报" --out ./out.png`,
+            "Keep **Minimalist Canvas desktop running**. The app listens on `http://127.0.0.1:17373` and proxies generation through your live channel config.",
         ),
         smokeCommand: (folder) => `node ${folder}/scripts/canvas-media.mjs image --prompt "海报" --out ./out.png`,
     },
@@ -114,6 +129,28 @@ node minimalist-canvas-game-assets/scripts/game-assets.mjs layout --name hero --
         ),
         smokeCommand: (folder) =>
             `node ${folder}/scripts/game-assets.mjs layout --name hero --out ./game-assets`,
+    },
+    {
+        id: "meme-wiki",
+        name: "minimalist-canvas-meme-wiki",
+        githubPath: "skills/minimalist-canvas-meme-wiki",
+        pillar: "meme",
+        files: withInstall(
+            "minimalist-canvas-meme-wiki",
+            memeFilesBase,
+            `node minimalist-canvas-meme-wiki/scripts/meme-wiki.mjs stats
+node minimalist-canvas-meme-wiki/scripts/meme-wiki.mjs lookup "绝绝子"
+node minimalist-canvas-meme-wiki/scripts/meme-wiki.mjs pack "校园" --limit 6`,
+            "Offline Chinese meme wiki. JSON lives under `assets/meme-wiki.json` (~12MB). No network, no desktop app required.",
+        ),
+        deferredAssets: [
+            {
+                path: "assets/meme-wiki.json",
+                repoPath: "skills/minimalist-canvas-meme-wiki/assets/meme-wiki.json",
+                publicUrl: "agent/meme-wiki.json",
+            },
+        ],
+        smokeCommand: (folder) => `node ${folder}/scripts/meme-wiki.mjs pack "校园" --limit 6`,
     },
 ];
 
@@ -156,9 +193,29 @@ export function formatExternalSkillTree(name: string, files: ExternalSkillFile[]
     return lines.join("\n");
 }
 
+async function resolveDeferredAsset(asset: ExternalSkillDeferredAsset): Promise<string> {
+    // Node / vitest: read from the repo so we never Vite-bundle the 12MB JSON.
+    if (typeof process !== "undefined" && process.versions?.node) {
+        const { readFile } = await import("node:fs/promises");
+        const { dirname, join } = await import("node:path");
+        const { fileURLToPath } = await import("node:url");
+        const here = dirname(fileURLToPath(import.meta.url));
+        const root = join(here, "../../../..");
+        return readFile(join(root, asset.repoPath), "utf8");
+    }
+    const base = (import.meta.env.BASE_URL || "/").replace(/\/?$/, "/");
+    const response = await fetch(`${base}${asset.publicUrl.replace(/^\//, "")}`);
+    if (!response.ok) throw new Error(`Failed to load ${asset.path}: ${response.status}`);
+    return response.text();
+}
+
 export async function buildExternalSkillPackZip(pack: ExternalSkillPack) {
+    const files = [...pack.files];
+    for (const asset of pack.deferredAssets || []) {
+        files.push({ path: asset.path, content: await resolveDeferredAsset(asset) });
+    }
     return createZip(
-        pack.files.map((file) => ({
+        files.map((file) => ({
             name: `${pack.name}/${file.path}`,
             data: file.content,
         })),
