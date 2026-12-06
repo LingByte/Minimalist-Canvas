@@ -30,7 +30,7 @@ tauri-plugin-process = "2.4.0"
 tauri-plugin-clipboard-manager = "2"
 tomato-library = { path = "../crates/tomato-library" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 panic = "abort"
