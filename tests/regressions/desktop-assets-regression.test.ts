@@ -65,4 +65,19 @@ describe("regression: desktop assets + capabilities", () => {
         expect((manifest.skills ?? []).length).toBeGreaterThan(0);
         expect(manifest.count).toBeGreaterThan(0);
     });
+
+    it("ships novel-adaptation skill scripts and examples", () => {
+        for (const [name, script] of [
+            ["character-refs", "scripts/character-refs.mjs"],
+            ["novel-outline", "scripts/novel-outline.mjs"],
+            ["novel-art", "scripts/novel-art.mjs"],
+            ["novel-characters", "scripts/novel-characters.mjs"],
+            ["novel-script", "scripts/novel-script.mjs"],
+            ["novel-staging", "scripts/novel-staging.mjs"],
+            ["novel-storyboard", "scripts/novel-storyboard.mjs"],
+        ] as const) {
+            expect(fs.existsSync(path.join(root, "skills/bundled", name, script)), `${name}/${script}`).toBe(true);
+            expect(fs.existsSync(path.join(root, "skills/bundled", name, "examples")), `${name}/examples`).toBe(true);
+        }
+    });
 });

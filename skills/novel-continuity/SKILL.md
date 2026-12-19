@@ -45,6 +45,20 @@ description: |
 - `references/hook-ledger.md`
 - `references/volume-and-roster.md`
 
+## 与改编管线
+
+短剧改编不走写章结算，走另一条链：`novel-outline` → `novel-characters` / `character-refs` → `novel-art` → `novel-script` → `novel-staging` → `novel-storyboard`。
+本 Skill 不改改编 JSON，只负责把需要留在长篇项目里的事实写回真源：
+
+| 改编产物 | 回写位置 |
+| --- | --- |
+| 人物分档、关系、别名 | `.minimalist/characters/*.md` |
+| 主场景、世界规则 | `.minimalist/world-view.md` |
+| 未回收伏笔、钩子 | `.minimalist/hooks.md` |
+| 当前时间线与物资 | `.minimalist/current-state.md` |
+
+没有打开长篇项目、用户也没要求回写时，不要主动改 `.minimalist`。
+
 ## 与其它 Skills
 
 - 去 AI 味：`humanizer-chinese`
