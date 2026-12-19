@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Empty, Input, Spin } from "antd";
+import { Button, Input, Spin } from "antd";
 import { ArrowLeft, Check, ExternalLink, FileText, FolderTree, RefreshCw, Search, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -17,6 +17,8 @@ import {
     SKILL_CATEGORY_ORDER,
     type SkillCategoryId,
 } from "@canvas/lib/agent/skill-categories";
+import { skillCardBlurb, skillSearchText } from "@canvas/lib/agent/skill-display";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { useAgentStore } from "@canvas/stores/use-agent-store";
 import { useThemeStore } from "@canvas/stores/use-theme-store";
@@ -63,7 +65,9 @@ export function BuiltinAgentSkillsView() {
         return skills.filter((skill) => {
             if (category !== "all" && skillCategory(skill) !== category) return false;
             if (!keyword) return true;
-            return [skill.name, skill.description].some((value) => value.toLowerCase().includes(keyword));
+            const title = t(`skillsLibrary.titles.${skill.name}`, { defaultValue: "" });
+            const summary = t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" });
+            return skillSearchText(skill, [title, summary].filter(Boolean).join(" ")).includes(keyword);
         });
     }, [category, query, skills]);
 
@@ -122,15 +126,28 @@ export function BuiltinAgentSkillsView() {
                         onClick={() => setDetailName(null)}
                     />
                     <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold">@{detail.name}</div>
+                        <div className="truncate text-sm font-semibold">
+                            {t(`skillsLibrary.titles.${detail.name}`, { defaultValue: detail.name })}
+                        </div>
+                        <div className="truncate text-[11px] leading-4" style={{ color: theme.node.muted }}>
+                            @{detail.name}
+                        </div>
                         <div className="truncate text-[11px] leading-4" style={{ color: theme.node.muted }}>
                             {t(`skillsLibrary.categories.${cat}`)} · {t("skillsLibrary.packageEntryCount", { count: packageEntryCount(detail) })}
                         </div>
                     </div>
                 </div>
 
+                {detail.previewUrl ? (
+                    <img src={detail.previewUrl} alt="" className="mb-3 h-28 w-full rounded-xl object-cover object-top" />
+                ) : null}
+
                 <p className="mb-3 line-clamp-3 text-xs leading-5" style={{ color: theme.node.muted }}>
-                    {detail.description || t("skillsLibrary.noDescription")}
+                    {skillCardBlurb(
+                        detail.description,
+                        t(`skillsLibrary.summaries.${detail.name}`, { defaultValue: "" }),
+                        t("skillsLibrary.noDescription"),
+                    )}
                 </p>
 
                 <div className="mb-3 flex flex-wrap gap-2">
@@ -290,11 +307,17 @@ export function BuiltinAgentSkillsView() {
                                                     </span>
                                                     <span className="min-w-0 flex-1">
                                                         <span className="flex items-center gap-1">
-                                                            <span className="truncate text-[13px] font-medium leading-5">@{skill.name}</span>
+                                                            <span className="truncate text-[13px] font-medium leading-5">
+                                                                {t(`skillsLibrary.titles.${skill.name}`, { defaultValue: skill.name })}
+                                                            </span>
                                                             {active ? <Check className="size-3 shrink-0 opacity-70" /> : null}
                                                         </span>
                                                         <span className="mt-0.5 line-clamp-1 block text-[11px] leading-4" style={{ color: theme.node.muted }}>
-                                                            {skill.description || t("skillsLibrary.noDescription")}
+                                                            @{skill.name} · {skillCardBlurb(
+                                                                skill.description,
+                                                                t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+                                                                t("skillsLibrary.noDescription"),
+                                                            )}
                                                         </span>
                                                     </span>
                                                 </button>
@@ -314,7 +337,7 @@ export function BuiltinAgentSkillsView() {
                         ))}
                     </div>
                 ) : (
-                    <Empty
+                    <EmptyState
                         className="py-12"
                         description={
                             <div className="space-y-2 text-sm" style={{ color: theme.node.muted }}>

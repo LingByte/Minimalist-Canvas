@@ -1,33 +1,21 @@
 import { isShippedBuiltinSkill, type BuiltinSkill } from "@canvas/lib/agent/builtin-skills";
+import { compareNovelSkills } from "@canvas/lib/agent/skill-display";
 
 /** Coarse groups for the skills library — keeps 50+ packs browsable. */
 export type SkillCategoryId =
     | "short-drama"
     | "novel"
-    | "production"
     | "craft"
-    | "style"
     | "canvas"
     | "installed";
 
 export const SKILL_CATEGORY_ORDER: SkillCategoryId[] = [
     "short-drama",
     "novel",
-    "production",
     "craft",
-    "style",
     "canvas",
     "installed",
 ];
-
-const STYLE_SKILLS = new Set([
-    "chekhov-dramaturgy",
-    "ozu-screenplay-style",
-    "succession-series-writing",
-    "screenwriting-master",
-]);
-
-const PRODUCTION_SKILLS = new Set(["story-to-script", "write-screenplay", "script-generation"]);
 
 export function skillCategory(skill: Pick<BuiltinSkill, "name" | "path">): SkillCategoryId {
     if (!isShippedBuiltinSkill(skill)) return "installed";
@@ -35,9 +23,7 @@ export function skillCategory(skill: Pick<BuiltinSkill, "name" | "path">): Skill
     const name = skill.name;
     if (name === "short-drama" || name.startsWith("short-drama-")) return "short-drama";
     if (name.startsWith("novel-") || name === "character-refs") return "novel";
-    if (PRODUCTION_SKILLS.has(name)) return "production";
     if (name.startsWith("sw-")) return "craft";
-    if (STYLE_SKILLS.has(name)) return "style";
     if (skill.path.startsWith("shipped:") && !skill.path.includes("bundled/")) {
         return "canvas";
     }
@@ -51,5 +37,9 @@ export function groupSkillsByCategory<T extends Pick<BuiltinSkill, "name" | "pat
         const id = skillCategory(skill);
         buckets.get(id)!.push(skill);
     }
-    return SKILL_CATEGORY_ORDER.map((id) => ({ id, skills: buckets.get(id) || [] })).filter((group) => group.skills.length > 0);
+    return SKILL_CATEGORY_ORDER.map((id) => {
+        const skills = buckets.get(id) || [];
+        if (id === "novel") skills.sort(compareNovelSkills);
+        return { id, skills };
+    }).filter((group) => group.skills.length > 0);
 }

@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Empty, Input, Spin, Tooltip, Upload } from "antd";
-import { CircleHelp, Eye, EyeOff, FileArchive, RefreshCw, Trash2 } from "lucide-react";
+import { App, Button, Drawer, Input, Spin, Tooltip, Upload } from "antd";
+import { ChevronRight, CircleHelp, Eye, EyeOff, FileArchive, FileText, Folder, FolderOpen, FolderTree, RefreshCw, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { isShippedBuiltinSkill, isZipMagic, normalizeSkillName, packageEntryCount, SKILL_ZIP_LIMITS } from "@canvas/lib/agent/builtin-skills";
+import { isShippedBuiltinSkill, isZipMagic, normalizeSkillName, packageEntryCount, SKILL_ZIP_LIMITS, type BuiltinSkill, type BuiltinSkillPackageEntry } from "@canvas/lib/agent/builtin-skills";
 import {
     groupSkillsByCategory,
     skillCategory,
     SKILL_CATEGORY_ORDER,
     type SkillCategoryId,
 } from "@canvas/lib/agent/skill-categories";
+import { NOVEL_SKILL_ORDER, skillCardBlurb, skillSearchText } from "@canvas/lib/agent/skill-display";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { useAgentStore } from "@canvas/stores/use-agent-store";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 
 const PACKAGE_STRUCTURE = `skill-name.zip
 └── skill-name/
@@ -30,6 +32,8 @@ export default function SkillsPage() {
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState<SkillCategoryId | "all">("all");
     const [uploading, setUploading] = useState(false);
+    const [detailName, setDetailName] = useState<string | null>(null);
+    const [previewPath, setPreviewPath] = useState("SKILL.md");
     const skills = useBuiltinSkillStore((state) => state.skills);
     const hiddenNames = useBuiltinSkillStore((state) => state.hiddenNames);
     const showHidden = useBuiltinSkillStore((state) => state.showHidden);
@@ -61,11 +65,18 @@ export default function SkillsPage() {
         return visible.filter((skill) => {
             if (category !== "all" && skillCategory(skill) !== category) return false;
             if (!keyword) return true;
-            return [skill.name, skill.description].some((value) => value.toLowerCase().includes(keyword));
+            const title = t(`skillsLibrary.titles.${skill.name}`, { defaultValue: "" });
+            const summary = t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" });
+            return skillSearchText(skill, [title, summary].filter(Boolean).join(" ")).includes(keyword);
         });
     }, [category, query, visible]);
 
     const grouped = useMemo(() => groupSkillsByCategory(filtered), [filtered]);
+    const detail = useMemo(() => (detailName ? skills.find((skill) => skill.name === detailName) || null : null), [detailName, skills]);
+
+    useEffect(() => {
+        setPreviewPath("SKILL.md");
+    }, [detailName]);
 
     const categoryCounts = useMemo(() => {
         const counts = Object.fromEntries(SKILL_CATEGORY_ORDER.map((id) => [id, 0])) as Record<SkillCategoryId, number>;
@@ -281,11 +292,16 @@ export default function SkillsPage() {
                         ) : grouped.length ? (
                             grouped.map((group) => (
                                 <section key={group.id} aria-labelledby={`skill-cat-${group.id}`}>
-                                    <header className="mb-3 flex items-baseline gap-2">
-                                        <h2 id={`skill-cat-${group.id}`} className="text-sm font-semibold tracking-tight text-stone-700 dark:text-stone-200">
-                                            {t(`skillsLibrary.categories.${group.id}`)}
-                                        </h2>
-                                        <span className="text-xs text-stone-400">{group.skills.length}</span>
+                                    <header className="mb-3">
+                                        <div className="flex items-baseline gap-2">
+                                            <h2 id={`skill-cat-${group.id}`} className="text-sm font-semibold tracking-tight text-stone-700 dark:text-stone-200">
+                                                {t(`skillsLibrary.categories.${group.id}`)}
+                                            </h2>
+                                            <span className="text-xs text-stone-400">{group.skills.length}</span>
+                                        </div>
+                                        {group.id === "novel" ? (
+                                            <p className="mt-1 text-xs leading-5 text-stone-500 dark:text-stone-400">{t("skillsLibrary.pipelineHint")}</p>
+                                        ) : null}
                                     </header>
                                     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                                         {group.skills.map((skill) => {
@@ -293,36 +309,64 @@ export default function SkillsPage() {
                                             const entryCount = packageEntryCount(skill);
                                             const shipped = isShippedBuiltinSkill(skill);
                                             const isHidden = hiddenSet.has(skill.name);
+                                            const title = t(`skillsLibrary.titles.${skill.name}`, { defaultValue: skill.name });
+                                            const step = group.id === "novel" ? NOVEL_SKILL_ORDER.indexOf(skill.name as (typeof NOVEL_SKILL_ORDER)[number]) + 1 : 0;
                                             return (
                                                 <div
                                                     key={skill.path || skill.name}
-                                                    className="flex h-full flex-col rounded-2xl border border-stone-200/80 bg-white/80 p-4 dark:border-stone-700/80 dark:bg-stone-900/50"
+                                                    className="flex h-full cursor-pointer flex-col rounded-2xl border border-stone-200/80 bg-white/80 p-4 transition hover:border-stone-300 hover:shadow-sm dark:border-stone-700/80 dark:bg-stone-900/50 dark:hover:border-stone-600"
+                                                    onClick={() => setDetailName(skill.name)}
                                                 >
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <span className="truncate text-base font-semibold">@{skill.name}</span>
-                                                        {active ? (
-                                                            <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-600 dark:text-sky-300">
-                                                                {t("skillsLibrary.active")}
+                                                    {skill.previewUrl ? (
+                                                        <img src={skill.previewUrl} alt="" className="mb-3 h-28 w-full rounded-xl object-cover object-top" />
+                                                    ) : null}
+                                                    <div className="flex items-start gap-2">
+                                                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                                                            <span className="truncate text-base font-semibold">{title}</span>
+                                                            {step ? (
+                                                                <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-500">
+                                                                    {t("skillsLibrary.pipelineStep", { n: step })}
+                                                                </span>
+                                                            ) : null}
+                                                            <span className="truncate text-xs text-stone-400">@{skill.name}</span>
+                                                            {active ? (
+                                                                <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-600 dark:text-sky-300">
+                                                                    {t("skillsLibrary.active")}
+                                                                </span>
+                                                            ) : null}
+                                                            {shipped ? (
+                                                                <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-400">
+                                                                    {t("skillsLibrary.shipped")}
+                                                                </span>
+                                                            ) : null}
+                                                            {isHidden ? (
+                                                                <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                                                                    {t("skillsLibrary.hiddenBadge")}
+                                                                </span>
+                                                            ) : null}
+                                                            <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-500">
+                                                                {t("skillsLibrary.packageEntryCount", { count: entryCount })}
                                                             </span>
-                                                        ) : null}
-                                                        {shipped ? (
-                                                            <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-400">
-                                                                {t("skillsLibrary.shipped")}
-                                                            </span>
-                                                        ) : null}
-                                                        {isHidden ? (
-                                                            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
-                                                                {t("skillsLibrary.hiddenBadge")}
-                                                            </span>
-                                                        ) : null}
-                                                        <span className="rounded-full bg-stone-500/10 px-2 py-0.5 text-[11px] text-stone-500">
-                                                            {t("skillsLibrary.packageEntryCount", { count: entryCount })}
-                                                        </span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            className="shrink-0 rounded-md px-1.5 py-0.5 text-xs text-stone-500 transition hover:bg-stone-100 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                setDetailName(skill.name);
+                                                            }}
+                                                        >
+                                                            {t("skillsLibrary.openDetail")}
+                                                        </button>
                                                     </div>
-                                                    <p className="mt-1 line-clamp-3 flex-1 text-sm text-stone-500 dark:text-stone-400">
-                                                        {skill.description || t("skillsLibrary.noDescription")}
+                                                    <p className="mt-1 line-clamp-2 flex-1 text-sm leading-6 text-stone-500 dark:text-stone-400">
+                                                        {skillCardBlurb(
+                                                            skill.description,
+                                                            t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+                                                            t("skillsLibrary.noDescription"),
+                                                        )}
                                                     </p>
-                                                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                                                    <div className="mt-4 flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
                                                         <Button
                                                             type={active ? "default" : "primary"}
                                                             className="flex-1"
@@ -357,11 +401,233 @@ export default function SkillsPage() {
                                 </section>
                             ))
                         ) : (
-                            <Empty className="py-16" description={t("skillsLibrary.emptyZip")} />
+                            <EmptyState className="py-16" description={t("skillsLibrary.emptyZip")} />
                         )}
                     </div>
                 </div>
             </main>
+            <SkillDetailDrawer
+                skill={detail}
+                selected={Boolean(detail && detail.name === selectedName)}
+                previewPath={previewPath}
+                onPreviewPath={setPreviewPath}
+                onClose={() => setDetailName(null)}
+                onUse={(name) => {
+                    useInAgent(name);
+                    setDetailName(null);
+                }}
+            />
+        </div>
+    );
+}
+
+function skillPackageEntries(skill: BuiltinSkill): BuiltinSkillPackageEntry[] {
+    if (skill.packageEntries?.length) return skill.packageEntries;
+    return [
+        { path: "SKILL.md", bytes: skill.instructions.length, role: "skill", encoding: "text" },
+        ...Object.keys(skill.files || {}).map(
+            (path): BuiltinSkillPackageEntry => ({
+                path,
+                bytes: (skill.files?.[path] || "").length,
+                role: "other",
+                encoding: "text",
+            }),
+        ),
+    ];
+}
+
+function SkillDetailDrawer({
+    skill,
+    selected,
+    previewPath,
+    onPreviewPath,
+    onClose,
+    onUse,
+}: {
+    skill: BuiltinSkill | null;
+    selected: boolean;
+    previewPath: string;
+    onPreviewPath: (path: string) => void;
+    onClose: () => void;
+    onUse: (name: string) => void;
+}) {
+    const { t } = useTranslation();
+    const entries = skill ? skillPackageEntries(skill) : [];
+    const previewBody = !skill ? "" : previewPath === "SKILL.md" ? skill.instructions : skill.files?.[previewPath] || "";
+    const previewIsText =
+        previewPath === "SKILL.md" ||
+        entries.find((item) => item.path === previewPath)?.encoding === "text" ||
+        /\.(md|txt|json|ya?ml|toml|csv|tsv|js|ts|mjs|cjs|py|sh|html|css|svg)$/i.test(previewPath);
+
+    return (
+        <Drawer title={skill ? t(`skillsLibrary.titles.${skill.name}`, { defaultValue: skill.name }) : t("skillsLibrary.details")} open={Boolean(skill)} size="large" onClose={onClose}>
+            {skill ? (
+                <div className="space-y-4">
+                    <div>
+                        <div className="text-xs text-stone-400">@{skill.name}</div>
+                        <p className="mt-2 text-sm leading-6 text-stone-600 dark:text-stone-300">
+                            {skillCardBlurb(
+                                skill.description,
+                                t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+                                t("skillsLibrary.noDescription"),
+                            )}
+                        </p>
+                    </div>
+                    {skill.previewUrl ? <img src={skill.previewUrl} alt="" className="h-36 w-full rounded-xl object-cover object-top" /> : null}
+                    <div className="flex flex-wrap gap-2">
+                        <Button type="primary" onClick={() => onUse(skill.name)}>
+                            {selected ? t("skillsLibrary.active") : t("skillsLibrary.useInChat")}
+                        </Button>
+                    </div>
+                    <div className="rounded-xl border border-stone-200 px-3 py-3 dark:border-stone-700">
+                        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-stone-400">
+                            <FolderTree className="size-3.5" />
+                            {t("skillsLibrary.packageStructure")}
+                        </div>
+                        <SkillPackageTree skillName={skill.name} entries={entries} selectedPath={previewPath} onSelect={onPreviewPath} />
+                    </div>
+                    <div className="rounded-xl border border-stone-200 px-3 py-3 dark:border-stone-700">
+                        <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-stone-400">
+                            {previewPath === "SKILL.md" ? t("skillsLibrary.instructions") : previewPath}
+                        </div>
+                        {previewIsText && previewBody ? (
+                            <pre className="m-0 max-h-[46vh] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-5 text-stone-700 dark:text-stone-200">
+                                {previewBody}
+                            </pre>
+                        ) : (
+                            <div className="text-xs leading-5 text-stone-500">{t("skillsLibrary.binaryFilePreview")}</div>
+                        )}
+                    </div>
+                </div>
+            ) : null}
+        </Drawer>
+    );
+}
+
+type PackageTreeNode = {
+    name: string;
+    path: string;
+    file: boolean;
+    children: PackageTreeNode[];
+};
+
+function buildPackageTree(skillName: string, entries: BuiltinSkillPackageEntry[]): PackageTreeNode {
+    const root: PackageTreeNode = { name: skillName || "skill", path: "", file: false, children: [] };
+    const paths = entries.map((entry) => entry.path);
+    if (!paths.some((path) => /^SKILL\.md$/i.test(path))) paths.unshift("SKILL.md");
+    for (const filePath of [...new Set(paths)].sort((a, b) => a.localeCompare(b, "zh-CN"))) {
+        const parts = filePath.split("/").filter(Boolean);
+        let current = root;
+        parts.forEach((part, index) => {
+            const isFile = index === parts.length - 1;
+            const path = parts.slice(0, index + 1).join("/");
+            let child = current.children.find((item) => item.name === part && item.file === isFile);
+            if (!child) {
+                child = { name: part, path, file: isFile, children: [] };
+                current.children.push(child);
+            }
+            current = child;
+        });
+    }
+    const sortNodes = (nodes: PackageTreeNode[]) => {
+        nodes.sort((a, b) => Number(a.file) - Number(b.file) || a.name.localeCompare(b.name, "zh-CN"));
+        nodes.forEach((node) => sortNodes(node.children));
+    };
+    sortNodes(root.children);
+    return root;
+}
+
+function SkillPackageTree({
+    skillName,
+    entries,
+    selectedPath,
+    onSelect,
+}: {
+    skillName: string;
+    entries: BuiltinSkillPackageEntry[];
+    selectedPath: string;
+    onSelect: (path: string) => void;
+}) {
+    const tree = useMemo(() => buildPackageTree(skillName, entries), [entries, skillName]);
+    const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+
+    useEffect(() => {
+        const next: Record<string, boolean> = { "": true };
+        const walk = (node: PackageTreeNode) => {
+            if (!node.file) next[node.path] = true;
+            node.children.forEach(walk);
+        };
+        walk(tree);
+        setOpenFolders(next);
+    }, [tree]);
+
+    return (
+        <div className="max-h-56 overflow-auto rounded-lg bg-stone-50/80 py-1 dark:bg-stone-950/40">
+            <PackageTreeRow node={tree} depth={0} selectedPath={selectedPath} openFolders={openFolders} onToggle={(path) => setOpenFolders((prev) => ({ ...prev, [path]: !prev[path] }))} onSelect={onSelect} />
+        </div>
+    );
+}
+
+function PackageTreeRow({
+    node,
+    depth,
+    selectedPath,
+    openFolders,
+    onToggle,
+    onSelect,
+}: {
+    node: PackageTreeNode;
+    depth: number;
+    selectedPath: string;
+    openFolders: Record<string, boolean>;
+    onToggle: (path: string) => void;
+    onSelect: (path: string) => void;
+}) {
+    const open = openFolders[node.path] !== false;
+    if (node.file) {
+        const selected = selectedPath === node.path;
+        return (
+            <button
+                type="button"
+                className={cn(
+                    "flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-xs transition",
+                    selected ? "bg-stone-200/80 text-stone-950 dark:bg-stone-800 dark:text-stone-50" : "text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-900",
+                )}
+                style={{ paddingLeft: 8 + depth * 14 }}
+                onClick={() => onSelect(node.path)}
+                title={node.path}
+            >
+                <FileText className="size-3.5 shrink-0 opacity-60" />
+                <span className="truncate">{node.name}</span>
+            </button>
+        );
+    }
+
+    return (
+        <div>
+            <button
+                type="button"
+                className="flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-xs text-stone-700 transition hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-stone-900"
+                style={{ paddingLeft: 8 + depth * 14 }}
+                onClick={() => onToggle(node.path)}
+            >
+                <ChevronRight className={cn("size-3.5 shrink-0 text-stone-400 transition", open && "rotate-90")} />
+                {open ? <FolderOpen className="size-3.5 shrink-0 text-amber-600/80" /> : <Folder className="size-3.5 shrink-0 text-amber-600/80" />}
+                <span className="truncate font-medium">{node.name}/</span>
+            </button>
+            {open
+                ? node.children.map((child) => (
+                      <PackageTreeRow
+                          key={`${child.file ? "f" : "d"}:${child.path}`}
+                          node={child}
+                          depth={depth + 1}
+                          selectedPath={selectedPath}
+                          openFolders={openFolders}
+                          onToggle={onToggle}
+                          onSelect={onSelect}
+                      />
+                  ))
+                : null}
         </div>
     );
 }

@@ -28,7 +28,7 @@ export function ConfigSkillBindings() {
         .filter((skill) => !hidden.has(skill.name))
         .map((skill) => ({
             value: skill.name,
-            label: skill.description ? `${skill.name} — ${skill.description}` : skill.name,
+            label: `${t(`skillsLibrary.titles.${skill.name}`, { defaultValue: skill.name })} — ${skill.name}`,
         }));
 
     return (

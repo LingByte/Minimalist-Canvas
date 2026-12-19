@@ -1,4 +1,6 @@
 import type { BuiltinSkill, BuiltinSkillPackageEntry } from "@canvas/lib/agent/builtin-skills";
+import { applyCanvasSkillOverlay } from "@canvas/lib/agent/canvas-skill-overlay";
+import { parseSkillMarkdown } from "@canvas/lib/agent/skill-markdown";
 
 /**
  * Build-time bundled screenwriting skills under skills/bundled/.
@@ -12,8 +14,12 @@ const skillMdModules = import.meta.glob("../../../../../skills/bundled/*/SKILL.m
     import: "default",
 }) as Record<string, string>;
 
-const referenceModules = import.meta.glob(
-    "../../../../../skills/bundled/*/references/**/*.{md,txt,json,yml,yaml,toml,csv,tsv}",
+const packageTextModules = import.meta.glob(
+    [
+        "../../../../../skills/bundled/*/references/**/*.{md,txt,json,yml,yaml,toml,csv,tsv}",
+        "../../../../../skills/bundled/*/scripts/**/*.{mjs,js,cjs,ts,py,sh,md,txt,json}",
+        "../../../../../skills/bundled/*/examples/**/*.{md,txt,json}",
+    ],
     {
         query: "?raw",
         eager: true,
@@ -21,11 +27,17 @@ const referenceModules = import.meta.glob(
     },
 ) as Record<string, string>;
 
+const previewModules = import.meta.glob("../../../../../skills/bundled/*/assets/report.webp", {
+    eager: true,
+    query: "?url",
+    import: "default",
+}) as Record<string, string>;
+
 let cached: BuiltinSkill[] | null = null;
 
 export function loadBundledShippedSkills(): BuiltinSkill[] {
     if (cached) return cached;
-    const byDir = new Map<string, { skillMd?: string; files: Record<string, string> }>();
+    const byDir = new Map<string, { skillMd?: string; files: Record<string, string>; previewUrl?: string }>();
 
     for (const [modulePath, content] of Object.entries(skillMdModules)) {
         const dir = skillDirFromModulePath(modulePath);
@@ -35,7 +47,7 @@ export function loadBundledShippedSkills(): BuiltinSkill[] {
         byDir.set(dir, entry);
     }
 
-    for (const [modulePath, content] of Object.entries(referenceModules)) {
+    for (const [modulePath, content] of Object.entries(packageTextModules)) {
         const dir = skillDirFromModulePath(modulePath);
         if (!dir) continue;
         const relative = relativeUnderSkill(modulePath, dir);
@@ -45,18 +57,28 @@ export function loadBundledShippedSkills(): BuiltinSkill[] {
         byDir.set(dir, entry);
     }
 
+    for (const [modulePath, url] of Object.entries(previewModules)) {
+        const dir = skillDirFromModulePath(modulePath);
+        if (!dir) continue;
+        const entry = byDir.get(dir) || { files: {} };
+        entry.previewUrl = asText(url);
+        byDir.set(dir, entry);
+    }
+
     const skills: BuiltinSkill[] = [];
     for (const [dir, payload] of byDir) {
         if (!payload.skillMd?.trim()) continue;
-        const parsed = parseSkillMarkdown(payload.skillMd, dir);
+        const parsed = parseSkillMarkdown(payload.skillMd, dir, normalizeName);
         if (!parsed) continue;
+        const overlaid = applyCanvasSkillOverlay(parsed);
         const files = payload.files;
-        const packageEntries = buildEntries(files, payload.skillMd.length);
+        const packageEntries = buildEntries(files, payload.skillMd.length, payload.previewUrl);
         skills.push({
-            ...parsed,
+            ...overlaid,
             path: `shipped:bundled/${parsed.name}`,
             ...(Object.keys(files).length ? { files } : {}),
             ...(packageEntries.length ? { packageEntries } : {}),
+            ...(payload.previewUrl ? { previewUrl: payload.previewUrl } : {}),
         });
     }
 
@@ -94,36 +116,27 @@ function normalizeName(value: string) {
         .replace(/^-|-$/g, "");
 }
 
-function parseSkillMarkdown(content: string, dirName: string): Omit<BuiltinSkill, "path"> | null {
-    const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-    const meta: Record<string, string> = {};
-    if (match) {
-        for (const line of match[1].split(/\r?\n/)) {
-            const idx = line.indexOf(":");
-            if (idx <= 0) continue;
-            const key = line.slice(0, idx).trim();
-            const value = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
-            if (key) meta[key] = value;
-        }
-    }
-    const instructions = (match ? match[2] : content).trim();
-    const name = normalizeName(meta.name || dirName);
-    if (!name || !instructions) return null;
-    return { name, description: (meta.description || "").trim(), instructions };
-}
-
-function buildEntries(files: Record<string, string>, skillMdBytes: number): BuiltinSkillPackageEntry[] {
+function buildEntries(files: Record<string, string>, skillMdBytes: number, previewUrl?: string): BuiltinSkillPackageEntry[] {
     const entries: BuiltinSkillPackageEntry[] = [
         { path: "SKILL.md", bytes: skillMdBytes, role: "skill", encoding: "text" },
     ];
     for (const [path, body] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
-        const role = path.startsWith("references/") ? "reference" : path.startsWith("scripts/") ? "script" : path.startsWith("assets/") ? "asset" : "other";
+        const role = path.startsWith("references/")
+            ? "reference"
+            : path.startsWith("scripts/")
+              ? "script"
+              : path.startsWith("assets/")
+                ? "asset"
+                : "other";
         entries.push({
             path,
             bytes: new TextEncoder().encode(body).byteLength,
             role,
             encoding: "text",
         });
+    }
+    if (previewUrl) {
+        entries.push({ path: "assets/report.webp", bytes: 0, role: "asset", encoding: "none" });
     }
     return entries;
 }

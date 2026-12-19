@@ -72,7 +72,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             type: "function",
             function: {
                 name: "use_skill",
-                description: `Activate a local skill's instructions. Available skills: ${skills.map((skill) => `${skill.name}${skill.description ? ` — ${skill.description}` : ""}`).join("; ")}.`,
+                description: `Activate a local skill's instructions. Available skills: ${skills.map((skill) => `${skill.name}${skill.description ? ` — ${skill.description.split("\n")[0]}` : ""}`).join("; ")}.`,
                 parameters: {
                     type: "object",
                     properties: { name: { type: "string" } },
@@ -385,7 +385,25 @@ export async function runBuiltinAgentTool(
             const skill = store.skills.find((item) => item.name === skillName);
             if (!skill) throw new Error(i18n.t("agent.builtin.skillNotFound", { name: skillName }));
             store.select(skill.name);
-            return { ok: true, skill: skill.name, instructions: skill.instructions };
+            const projectId = runtime?.projectId || canvasContext?.snapshot?.projectId;
+            let packageRoot = "";
+            if (projectId) {
+                try {
+                    const { materializeSkillPackage } = await import("@canvas/lib/agent/materialize-skill-package");
+                    packageRoot = await materializeSkillPackage(skill, projectId);
+                } catch {
+                    packageRoot = "";
+                }
+            }
+            const { canvasSkillRuntimeNote } = await import("@canvas/lib/agent/skill-display");
+            return {
+                ok: true,
+                skill: skill.name,
+                instructions: skill.instructions,
+                files: Object.keys(skill.files || {}),
+                ...(packageRoot ? { packageRoot } : {}),
+                runtime: canvasSkillRuntimeNote(skill.name),
+            };
         }
         case "canvas_get_state": {
             const snapshot = canvasContext?.snapshot;

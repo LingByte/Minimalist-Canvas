@@ -2,6 +2,7 @@ import { unzipSync, strFromU8 } from "fflate";
 
 import i18n from "@canvas/i18n";
 import { loadBundledShippedSkills } from "@canvas/lib/agent/bundled-skills-loader";
+import { parseSkillMarkdown } from "@canvas/lib/agent/skill-markdown";
 import { isTauri, storageRoot } from "@canvas/services/fs-store";
 
 export type BuiltinSkillPackageRole = "skill" | "reference" | "script" | "asset" | "other";
@@ -23,6 +24,8 @@ export type BuiltinSkill = {
     files?: Record<string, string>;
     /** Package structure parsed at install time (includes SKILL.md). */
     packageEntries?: BuiltinSkillPackageEntry[];
+    /** Optional report screenshot for library cards. */
+    previewUrl?: string;
 };
 
 export type BuiltinSkillInput = {
@@ -51,7 +54,7 @@ export const SKILL_ZIP_LIMITS = {
     maxSingleFileBytes: 16 * 1024 * 1024,
 } as const;
 
-const ALLOWED_TOP_DIRS = new Set(["references", "scripts", "assets"]);
+const ALLOWED_TOP_DIRS = new Set(["references", "scripts", "assets", "examples"]);
 const TEXT_EXTS = new Set(["md", "txt", "json", "yaml", "yml", "toml", "csv", "tsv", "js", "ts", "mjs", "cjs", "py", "sh", "html", "css", "svg"]);
 const ASSET_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "ico", "svg", "woff", "woff2", "otf", "ttf", "json", "md", "txt"]);
 const SCRIPT_EXTS = new Set(["sh", "py", "js", "ts", "mjs", "cjs"]);
@@ -134,12 +137,7 @@ export async function loadBuiltinSkills(): Promise<{ skills: BuiltinSkill[]; err
 }
 
 export function parseSkillFile(content: string, dirName: string): Omit<BuiltinSkill, "path"> | null {
-    const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-    const meta = match ? parseFrontmatter(match[1]) : {};
-    const instructions = (match ? match[2] : content).trim();
-    const name = normalizeSkillName(meta.name || dirName);
-    if (!name || !instructions) return null;
-    return { name, description: (meta.description || "").trim(), instructions };
+    return parseSkillMarkdown(content, dirName, normalizeSkillName);
 }
 
 export function serializeSkillFile(input: BuiltinSkillInput) {
@@ -657,16 +655,6 @@ function bytesToBase64(bytes: Uint8Array) {
         binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
     }
     return btoa(binary);
-}
-
-function parseFrontmatter(text: string): Record<string, string> {
-    const meta: Record<string, string> = {};
-    for (const line of text.split(/\r?\n/)) {
-        const match = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
-        if (!match) continue;
-        meta[match[1]] = match[2].replace(/^["']|["']$/g, "").trim();
-    }
-    return meta;
 }
 
 function escapeFrontmatter(value: string) {

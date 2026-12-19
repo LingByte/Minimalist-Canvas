@@ -11,6 +11,9 @@ import {
     type BuiltinSkillInput,
     type BuiltinSkillInstallResult,
 } from "@canvas/lib/agent/builtin-skills";
+import { hydrateSkillResources } from "@canvas/lib/creative-harness/skills/skill-resources";
+import { canvasSkillRuntimeNote, skillCardBlurb } from "@canvas/lib/agent/skill-display";
+import i18n from "@canvas/i18n";
 
 const STORAGE_KEY = "canvas-builtin-skill";
 const HIDDEN_KEY = "canvas-builtin-skill-hidden";
@@ -160,29 +163,30 @@ export function selectedBuiltinSkillPrompt(): string {
     const skill = skills.find((item) => item.name === selectedName);
     if (!skill) return "";
     const tree = formatSkillPackageTree(skill.name, skill.packageEntries);
-    const fileNames = Object.keys(skill.files || {});
-    const referenceSnippets = fileNames
-        .filter((name) => name.toLowerCase().startsWith("references/") && name.toLowerCase().endsWith(".md"))
-        .slice(0, 3)
-        .map((name) => {
-            const body = (skill.files?.[name] || "").trim();
-            if (!body) return "";
-            const clipped = body.length > 1200 ? `${body.slice(0, 1200)}…` : body;
-            return `\n\n### ${name}\n${clipped}`;
+    const resources = hydrateSkillResources(skill)
+        .map((resource) => {
+            const body = resource.body.trim();
+            const clipped = body.length > 8000 ? `${body.slice(0, 8000)}…` : body;
+            return `\n\n### ${resource.path}\n${clipped}`;
         })
-        .filter(Boolean)
         .join("");
-    return `The user selected the "${skill.name}" skill. Follow these instructions:\n\n${skill.instructions}\n\nPackage structure (read-only; scripts are never auto-executed):\n${tree}${referenceSnippets}`;
+    return `The user selected the "${skill.name}" skill. Follow these instructions:\n\n${skill.instructions}\n\n${canvasSkillRuntimeNote(skill.name)}\n\nPackage structure (read-only; scripts are never auto-executed):\n${tree}${resources}`;
 }
 
 export function builtinSkillToSummary(skill: BuiltinSkill) {
     return {
         name: skill.name,
         description: skill.description,
-        shortDescription: skill.description,
+        shortDescription: skillCardBlurb(
+            skill.description,
+            i18n.t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+        ),
         interface: {
-            displayName: skill.name,
-            shortDescription: skill.description,
+            displayName: i18n.t(`skillsLibrary.titles.${skill.name}`, { defaultValue: skill.name }),
+            shortDescription: skillCardBlurb(
+                skill.description,
+                i18n.t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+            ),
             defaultPrompt: "",
         },
         path: skill.path,

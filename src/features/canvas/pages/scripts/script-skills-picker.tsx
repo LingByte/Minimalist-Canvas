@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { BuiltinSkill } from "@canvas/lib/agent/builtin-skills";
+import { skillCardBlurb, skillSearchText } from "@canvas/lib/agent/skill-display";
 
 type ScriptSkillsPickerProps = {
     skills: BuiltinSkill[];
@@ -21,7 +22,15 @@ export function ScriptSkillsPicker({ skills, loading, selectedNames, disabled, o
         const keyword = query.trim().toLowerCase();
         if (!keyword) return skills;
         return skills.filter((skill) =>
-            [skill.name, skill.description].some((value) => value.toLowerCase().includes(keyword)),
+            skillSearchText(
+                skill,
+                [
+                    t(`skillsLibrary.titles.${skill.name}`, { defaultValue: "" }),
+                    t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+                ]
+                    .filter(Boolean)
+                    .join(" "),
+            ).includes(keyword),
         );
     }, [query, skills]);
 
@@ -72,9 +81,15 @@ export function ScriptSkillsPicker({ skills, loading, selectedNames, disabled, o
                                     }}
                                 />
                                 <span className="min-w-0">
-                                    <span className="block truncate text-sm font-medium">{skill.name}</span>
+                                    <span className="block truncate text-sm font-medium">
+                                        {t(`skillsLibrary.titles.${skill.name}`, { defaultValue: skill.name })}
+                                    </span>
                                     <span className="block truncate text-xs text-stone-500">
-                                        {skill.description || t("skillsLibrary.noDescription")}
+                                        @{skill.name} · {skillCardBlurb(
+                                            skill.description,
+                                            t(`skillsLibrary.summaries.${skill.name}`, { defaultValue: "" }),
+                                            t("skillsLibrary.noDescription"),
+                                        )}
                                     </span>
                                 </span>
                             </label>
