@@ -4,6 +4,7 @@ import { Button, Card, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { SmartImage } from "@/components/smart-image";
+import { DEFAULT_PROMPT_COVER } from "@/lib/constants";
 import { formatPromptDate, type Prompt } from "@canvas/services/api/prompts";
 
 export function PromptCard({
@@ -42,17 +43,23 @@ export function PromptCard({
       cover={
         <button type="button" className="block w-full cursor-pointer text-left" onClick={onOpen}>
           <SmartImage
-            src={item.coverUrl}
+            src={item.coverUrl || DEFAULT_PROMPT_COVER}
             alt={item.title}
             className={
               compact
                 ? "aspect-square w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                 : "aspect-[4/3] w-full object-cover"
             }
-            fallbackClassName={
-              compact
-                ? "aspect-square w-full"
-                : "aspect-[4/3] w-full"
+            fallback={
+              <img
+                src={DEFAULT_PROMPT_COVER}
+                alt=""
+                className={
+                  compact
+                    ? "aspect-square w-full object-cover"
+                    : "aspect-[4/3] w-full object-cover"
+                }
+              />
             }
           />
         </button>

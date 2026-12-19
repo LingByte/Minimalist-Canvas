@@ -1,10 +1,11 @@
 import { ArrowLeft, ArrowRight, BookOpen, CheckSquare, ClipboardPaste, Download, FolderPlus, History, ImagePlus, LoaderCircle, PenLine, Plus, SlidersHorizontal, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Checkbox, Drawer, Dropdown, Empty, Input, Modal, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, Drawer, Dropdown, Input, Modal, Tag, Tooltip, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { toIntlLocale } from "@/i18n/languages";
 import { cn } from "@/lib/utils";
 
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { CanvasPromptChipInput } from "@canvas/components/canvas/canvas-prompt-chip-input";
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@canvas/components/image-settings-panel";
 import { ModelPicker } from "@canvas/components/model-picker";
@@ -956,7 +957,7 @@ export default function ImagePage() {
                             </div>
                         ) : (
                             <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-dashed border-stone-200/90 bg-stone-50/40 text-center dark:border-stone-800 dark:bg-[#0c0e13]/60 lg:min-h-[560px]">
-                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("imageWorkbench.empty")} />
+                                <EmptyState compact description={t("imageWorkbench.empty")} />
                             </div>
                         )}
                     </div>
@@ -1272,9 +1273,7 @@ function LogPanel({
                     />
                 ))}
                 {!logs.length ? (
-                    <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-stone-300/80 text-center text-sm text-stone-500 dark:border-stone-700/80">
-                        {t("workbench.noLogs")}
-                    </div>
+                    <EmptyState compact description={t("workbench.noLogs")} className="min-h-48 rounded-xl border border-dashed border-stone-300/80 dark:border-stone-700/80" />
                 ) : null}
             </div>
         </>

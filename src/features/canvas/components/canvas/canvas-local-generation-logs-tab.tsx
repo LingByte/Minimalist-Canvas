@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { App, Empty, Input, Spin, Tag } from "antd";
+import { App, Input, Spin, Tag } from "antd";
 import { Download, Image as ImageIcon, Plus, Search, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toIntlLocale } from "@/i18n/languages";
 
 import type { CanvasTheme } from "@canvas/lib/canvas-theme";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { resolveMediaUrl } from "@canvas/services/file-storage";
 import { resolveImageUrl } from "@canvas/services/image-storage";
 import { saveBlobAs } from "@canvas/lib/save-file";
@@ -274,7 +275,7 @@ export const CanvasLocalGenerationLogsTab = memo(function CanvasLocalGenerationL
                         })}
                     </div>
                 ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("canvas.noLogs")} className="pt-16" />
+                    <EmptyState compact description={t("canvas.noLogs")} className="pt-16" />
                 )}
             </div>
         </div>

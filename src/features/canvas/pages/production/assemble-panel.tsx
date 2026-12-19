@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { App, Button, Empty, Switch } from "antd";
+import { App, Button, Switch } from "antd";
 import { Download, Film } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { exportAssembledVideo, includedShotTakes } from "@canvas/lib/production/assemble-export";
 import type { ProductionPanelProps } from "@canvas/lib/production/types";
 import { isTauri } from "@canvas/services/fs-store";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 
 export function ProductionAssemblePanel(props: ProductionPanelProps) {
     const { t } = useTranslation();
@@ -75,7 +76,7 @@ export function ProductionAssemblePanel(props: ProductionPanelProps) {
     if (!shots.length) {
         return (
             <div className="flex h-full items-center justify-center rounded-2xl border border-stone-200/80 dark:border-stone-700/80">
-                <Empty description={t("productionStudio.assemble.empty")} />
+                <EmptyState description={t("productionStudio.assemble.empty")} />
             </div>
         );
     }

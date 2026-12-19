@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { App, Button, Drawer, Empty, Popconfirm, Segmented, Spin, Table, Tag, Tooltip } from "antd";
+import { App, Button, Drawer, Popconfirm, Segmented, Spin, Table, Tag, Tooltip } from "antd";
 import { BarChart3, Image as ImageIcon, Mic, RefreshCw, Sparkles, Trash2, Type, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -18,6 +18,7 @@ import {
     type UsageSummary,
 } from "@canvas/services/usage-meter";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 
 type TabKey = "overview" | "models" | "recent";
 
@@ -84,7 +85,7 @@ function UsagePieChart({
     const [activeKey, setActiveKey] = useState<string | null>(null);
     const [tip, setTip] = useState<{ x: number; y: number; label: string; value: number; percent: number } | null>(null);
     const total = slices.reduce((sum, slice) => sum + slice.value, 0);
-    if (!total) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyLabel} />;
+    if (!total) return <EmptyState compact description={emptyLabel} />;
     let angle = 0;
     const arcs = slices
         .filter((slice) => slice.value > 0)
@@ -252,7 +253,7 @@ function DailyCallsChart({
 }) {
     const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
     const maxCalls = niceAxisMax(Math.max(1, ...daily.map((row) => row.calls)));
-    if (!daily.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+    if (!daily.length) return <EmptyState compact />;
 
     return (
         <div className="space-y-3">
@@ -390,7 +391,7 @@ function DailyTokensChart({
 }) {
     const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
     const maxTokens = niceAxisMax(Math.max(1, ...daily.map((row) => row.totalTokens)));
-    if (!daily.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+    if (!daily.length) return <EmptyState compact />;
 
     return (
         <div className="space-y-3">
@@ -911,7 +912,7 @@ export default function UsagePage() {
                             <Spin />
                         </div>
                     ) : !summary || summary.totalCalls === 0 ? (
-                        <Empty description={t("usage.empty")} />
+                        <EmptyState description={t("usage.empty")} />
                     ) : tab === "overview" ? (
                         <div className="space-y-4">
                             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -1164,7 +1165,7 @@ export default function UsagePage() {
                             !detail.request?.response &&
                             !detail.request?.params &&
                             !detail.error ? (
-                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("usage.detail.empty")} />
+                                <EmptyState compact description={t("usage.detail.empty")} />
                             ) : null}
                         </div>
                     ) : null}

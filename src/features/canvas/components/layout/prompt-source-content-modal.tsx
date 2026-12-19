@@ -1,13 +1,15 @@
-import { App, Button, Empty, Modal, Space, Table, Tag } from "antd";
+import { App, Button, Modal, Space, Table, Tag } from "antd";
 import { Copy, FolderPlus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PromptDetailDialog } from "@canvas/pages/prompts/components/prompt-detail-dialog";
 import { SmartImage } from "@/components/smart-image";
+import { DEFAULT_PROMPT_COVER } from "@/lib/constants";
 import { useCopyText } from "@canvas/hooks/use-copy-text";
 import { useAssetStore } from "@canvas/stores/use-asset-store";
 import { fetchAllSourcePrompts, type Prompt } from "@canvas/services/api/prompts";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import type { PromptSource } from "@canvas/services/api/prompt-source-presets";
 
 export function PromptSourceContentModal({ source, onClose }: { source: PromptSource | null; onClose: () => void }) {
@@ -67,13 +69,13 @@ export function PromptSourceContentModal({ source, onClose }: { source: PromptSo
                     dataSource={items}
                     pagination={{ pageSize: 10, showSizeChanger: false, size: "small" }}
                     scroll={{ y: "56vh" }}
-                    locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("config.promptSources.content.empty")} /> }}
+                    locale={{ emptyText: <EmptyState compact description={t("config.promptSources.content.empty")} /> }}
                     columns={[
                         {
                             title: t("config.promptSources.content.cover"),
                             dataIndex: "coverUrl",
                             width: 72,
-                            render: (coverUrl: string) => <SmartImage src={coverUrl} alt="" className="size-12 rounded object-cover" fallbackClassName="size-12 rounded" fallbackIconClassName="size-4" />,
+                            render: (coverUrl: string) => <SmartImage src={coverUrl || DEFAULT_PROMPT_COVER} alt="" className="size-12 rounded object-cover" fallback={<img src={DEFAULT_PROMPT_COVER} alt="" className="size-12 rounded object-cover" />} />,
                         },
                         {
                             title: t("config.promptSources.content.titleColumn"),

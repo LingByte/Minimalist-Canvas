@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { App, Drawer, Empty, Input, Select, Spin } from "antd";
+import { App, Drawer, Input, Select, Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import {
     BookOpen,
@@ -8,7 +8,6 @@ import {
     Clapperboard,
     Download,
     Eye,
-    FileText,
     Image as ImageIcon,
     ListVideo,
     Music2,
@@ -25,6 +24,8 @@ import { canvasThemes, type CanvasTheme } from "@canvas/lib/canvas-theme";
 import { exportCanvasNodes } from "@canvas/lib/canvas/canvas-export";
 import { getNodeDefinition } from "@canvas/lib/canvas/node-registry";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
+import { DEFAULT_PROMPT_COVER } from "@/lib/constants";
 import { PromptDetailDialog } from "@canvas/pages/prompts/components/prompt-detail-dialog";
 import { fetchSourcePrompts, type Prompt } from "@canvas/services/api/prompts";
 import { usePromptSourceStore } from "@canvas/stores/use-prompt-source-store";
@@ -364,7 +365,7 @@ export const CanvasPromptsTab = memo(function CanvasPromptsTab({
                             />
                         ))
                     ) : (
-                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("canvas.sidePanel.noPrompts")} className="pt-12" />
+                        <EmptyState compact description={t("canvas.sidePanel.noPrompts")} className="pt-12" />
                     )}
                 </div>
             </div>
@@ -455,9 +456,7 @@ function PromptSourceGroup({
                             ))}
                         </div>
                     ) : (
-                        <div className="py-4 text-center text-xs opacity-40">
-                            {debouncedKeyword.trim() ? t("canvas.sidePanel.noMatchingPrompts") : t("canvas.sidePanel.sourceEmpty")}
-                        </div>
+                        <EmptyState compact description={debouncedKeyword.trim() ? t("canvas.sidePanel.noMatchingPrompts") : t("canvas.sidePanel.sourceEmpty")} className="py-6" />
                     )}
                 </div>
             ) : null}
@@ -479,13 +478,7 @@ function PromptRow({
     const { t } = useTranslation();
     return (
         <div className="group relative flex items-center gap-2.5 rounded-lg px-2 py-2 transition hover:bg-black/5 dark:hover:bg-white/5">
-            {item.coverUrl ? (
-                <img src={item.coverUrl} alt="" className="size-10 shrink-0 rounded-md object-cover" loading="lazy" />
-            ) : (
-                <span className="grid size-10 shrink-0 place-items-center rounded-md" style={{ background: theme.node.panel }}>
-                    <FileText className="size-4 opacity-50" />
-                </span>
-            )}
+            <img src={item.coverUrl || DEFAULT_PROMPT_COVER} alt="" className="size-10 shrink-0 rounded-md object-cover" loading="lazy" />
             <button type="button" onClick={onView} className="min-w-0 flex-1 text-left">
                 <div className="truncate text-sm font-medium leading-snug">{item.title}</div>
                 <div className="mt-0.5 truncate text-xs leading-snug opacity-50">{item.prompt}</div>

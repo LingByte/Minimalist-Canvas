@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { App, Empty, Input, Spin } from "antd";
+import { App, Input, Spin } from "antd";
 import { ArrowRight, Clapperboard, Film, Images, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,7 @@ import { productionStats } from "@canvas/lib/production/defaults";
 import type { ProductionStats } from "@canvas/lib/production/types";
 import { peekProductionState } from "@canvas/stores/use-production-store";
 import { useScriptStore } from "@canvas/stores/use-script-store";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 
 function formatUpdatedAt(value: string) {
     try {
@@ -163,7 +164,7 @@ export default function ProductionPage() {
                             })}
                         </ul>
                     ) : (
-                        <Empty
+                        <EmptyState
                             className="py-20"
                             description={
                                 query ? t("productionStudio.noMatch") : t("productionStudio.empty")
@@ -179,7 +180,7 @@ export default function ProductionPage() {
                             >
                                 {t("productionStudio.goScripts")}
                             </button>
-                        </Empty>
+                        </EmptyState>
                     )}
                 </div>
             </main>

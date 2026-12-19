@@ -1,10 +1,11 @@
 import { Search } from "lucide-react";
 import { type UIEvent, useEffect, useState } from "react";
-import { App, Empty, Input, Modal, Spin, Tag } from "antd";
+import { App, Input, Modal, Spin, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { ALL_PROMPTS_OPTION } from "@canvas/services/api/prompts";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { PromptCard } from "./prompt-card";
 import { usePromptList } from "./use-prompt-list";
 
@@ -70,7 +71,7 @@ export function PromptSelectDialog({ open, onOpenChange, onSelect }: { open: boo
                                 <PromptCard key={item.id} item={item} onOpen={() => selectPrompt(item.prompt)} onCopy={() => selectPrompt(item.prompt)} compact />
                             ))}
                         </div>
-                        {!query.isLoading && items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("prompts.empty")} className="py-8" /> : null}
+                        {!query.isLoading && items.length === 0 ? <EmptyState compact description={t("prompts.empty")} className="py-8" /> : null}
                         {query.isFetchingNextPage ? (
                             <div className="py-4 text-center">
                                 <Spin size="small" />

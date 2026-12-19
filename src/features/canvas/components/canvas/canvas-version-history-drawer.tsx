@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { App, Button, Drawer, Empty, Spin } from "antd";
+import { App, Button, Drawer, Spin } from "antd";
 import { History, RotateCcw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toIntlLocale } from "@/i18n/languages";
@@ -12,6 +12,7 @@ import {
     type CanvasCloudVersionMeta,
 } from "@canvas/services/canvas-cloud-versions";
 import { isObjectStorageConfigured, useConfigStore } from "@canvas/stores/use-config-store";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import type { CanvasProject } from "@canvas/stores/canvas/use-canvas-store";
 
 function formatBytes(bytes: number) {
@@ -130,20 +131,21 @@ export function CanvasVersionHistoryDrawer({
             </div>
 
             {!configured ? (
-                <Empty
+                <EmptyState
+                    compact
                     description={t("canvas.cloudVersion.configureFirst")}
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                >
-                    <Button type="primary" onClick={() => openConfigDialog(false, "object-storage")}>
-                        {t("canvas.cloudVersion.openSettings")}
-                    </Button>
-                </Empty>
+                    action={
+                        <Button type="primary" onClick={() => openConfigDialog(false, "object-storage")}>
+                            {t("canvas.cloudVersion.openSettings")}
+                        </Button>
+                    }
+                />
             ) : loading ? (
                 <div className="flex min-h-48 items-center justify-center">
                     <Spin />
                 </div>
             ) : !versions.length ? (
-                <Empty description={t("canvas.versions.empty")} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <EmptyState compact description={t("canvas.versions.empty")} />
             ) : (
                 <div className="space-y-2">
                     {versions.map((version, index) => (

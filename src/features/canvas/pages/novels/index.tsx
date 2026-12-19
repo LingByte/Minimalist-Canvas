@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { App, Button, Empty, Input, Modal, Progress, Segmented, Spin, Tag, Tooltip } from "antd";
+import { App, Button, Input, Modal, Progress, Segmented, Spin, Tag, Tooltip } from "antd";
 import { BookOpen, ChevronLeft, ChevronRight, Clapperboard, Download, FolderOpen, HardDriveDownload, Info, List, Play, RefreshCw, Search, Square, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { loadLibraryReferenceSample } from "@canvas/lib/creative-harness/library-reference";
 import { isTauri } from "@canvas/services/fs-store";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { useScriptStore } from "@canvas/stores/use-script-store";
 import {
     deleteLocalNovel,
@@ -436,7 +437,7 @@ export default function NovelsPage() {
     if (!desktop) {
         return (
             <div className="flex h-full items-center justify-center p-8">
-                <Empty description={t("novels.desktopOnly")} />
+                <EmptyState description={t("novels.desktopOnly")} />
             </div>
         );
     }
@@ -583,7 +584,7 @@ export default function NovelsPage() {
                                 ))}
                             </div>
                         ) : (
-                            <Empty className="py-16" description={t("novels.local.empty")} />
+                            <EmptyState className="py-16" description={t("novels.local.empty")} />
                         )
                     ) : searching ? (
                         <div className="flex justify-center py-20">
@@ -648,7 +649,7 @@ export default function NovelsPage() {
                             })}
                         </div>
                     ) : (
-                        <Empty className="py-16" description={running ? t("novels.search.empty") : t("novels.downloader.needRunning")} />
+                        <EmptyState className="py-16" description={running ? t("novels.search.empty") : t("novels.downloader.needRunning")} />
                     )}
                 </div>
             </main>
@@ -755,7 +756,7 @@ export default function NovelsPage() {
                                                 );
                                             })
                                         ) : (
-                                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("novels.local.noChapters")} />
+                                            <EmptyState compact description={t("novels.local.noChapters")} />
                                         )}
                                     </div>
                                 </aside>
@@ -791,7 +792,7 @@ export default function NovelsPage() {
                                         onFlipChange={setReaderFlipping}
                                     />
                                 ) : (
-                                    <Empty className="py-20" description={t("novels.local.noChapters")} />
+                                    <EmptyState className="py-20" description={t("novels.local.noChapters")} />
                                 )}
                             </div>
                         </div>

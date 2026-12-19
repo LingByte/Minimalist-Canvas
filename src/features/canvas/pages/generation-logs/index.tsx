@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { App, Button, Drawer, Empty, Input, Popconfirm, Segmented, Spin, Tag } from "antd";
+import { App, Button, Drawer, Input, Popconfirm, Segmented, Spin, Tag } from "antd";
 import { Download, Image as ImageIcon, RefreshCw, Search, Trash2, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -7,6 +7,7 @@ import { toIntlLocale } from "@/i18n/languages";
 import { SectionPageLayout } from "@/components/layout";
 
 import { saveBlobAs } from "@canvas/lib/save-file";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import {
     deleteGenerationAssetsByClientIds,
     type GenerationAsset,
@@ -216,7 +217,7 @@ export default function GenerationLogsPage() {
                                 ) : null}
                             </>
                         ) : (
-                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No data")} className="py-24" />
+                            <EmptyState description={t("No data")} className="py-24" />
                         )}
                     </div>
                 </SectionPageLayout.Content>

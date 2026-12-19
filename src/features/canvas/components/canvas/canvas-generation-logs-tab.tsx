@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { App, Checkbox, Empty, Input, Modal, Popconfirm, Spin, Tag } from "antd";
+import { App, Checkbox, Input, Modal, Popconfirm, Spin, Tag } from "antd";
 import { saveBlobAs } from "@canvas/lib/save-file";
 import { Download, Image as ImageIcon, Loader2, Plus, Search, Trash2, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,7 @@ import { toIntlLocale } from "@/i18n/languages";
 
 import type { CanvasTheme } from "@canvas/lib/canvas-theme";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import {
     deleteGenerationAssetsByClientIds,
     type GenerationAsset,
@@ -351,7 +352,7 @@ export const CanvasGenerationLogsTab = memo(function CanvasGenerationLogsTab({ o
                         ) : null}
                     </div>
                 ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("workbench.noLogs")} className="pt-16" />
+                    <EmptyState compact description={t("workbench.noLogs")} className="pt-16" />
                 )}
             </div>
             <Modal
@@ -546,7 +547,7 @@ function GenerationLogPreview({
                     ))}
                 </div>
             ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={asset.error || t("canvas.sidePanel.cannotInsertLog")} />
+                <EmptyState compact description={asset.error || t("canvas.sidePanel.cannotInsertLog")} />
             )}
             <div className="flex justify-end gap-2">
                 <button

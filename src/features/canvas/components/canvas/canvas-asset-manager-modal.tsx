@@ -1,10 +1,11 @@
 import { memo, useMemo, useRef, useState } from "react";
-import { App, Empty, Input, Modal, Popconfirm, Tag } from "antd";
+import { App, Input, Modal, Popconfirm, Tag } from "antd";
 import { ChevronRight, FileText, FolderOpen, Image as ImageIcon, Plus, Search, Square, Trash2, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { uploadMediaFile } from "@canvas/services/file-storage";
 import { uploadImage } from "@canvas/services/image-storage";
 import { useAssetStore, type Asset, type AssetKind } from "@canvas/stores/use-asset-store";
@@ -178,7 +179,7 @@ const CanvasAssetsPanel = memo(function CanvasAssetsPanel({ onInsert }: { onInse
                         })}
                     </div>
                 ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("canvas.sidePanel.noAssets")} className="pt-16" />
+                    <EmptyState compact description={t("canvas.sidePanel.noAssets")} className="pt-16" />
                 )}
             </div>
         </div>
