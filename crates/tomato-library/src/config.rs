@@ -76,7 +76,7 @@ pub fn default_library_path() -> Result<PathBuf> {
             return Ok(docs.join("Minimalist-Canvas").join("Library"));
         }
         let local = dirs::data_local_dir().context("无法确定 LOCALAPPDATA")?;
-        return Ok(local.join("Minimalist-Canvas").join("Library"));
+        Ok(local.join("Minimalist-Canvas").join("Library"))
     }
     #[cfg(not(target_os = "windows"))]
     {
