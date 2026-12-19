@@ -97,6 +97,9 @@ describe("regression: scripts library", () => {
 
         const index = read("src/features/canvas/pages/scripts/index.tsx");
         expect(index).toContain("splitImportedScreenplay");
+        expect(index).toContain("scriptsLibrary.importMenu");
+        expect(index).toContain("scriptsLibrary.clearFilters");
+        expect(index).toContain("sourceFilter");
 
         const importLib = read("src/features/canvas/lib/scripts/import-screenplay.ts");
         expect(importLib).toContain("normalizeScreenplayLineBreaks");

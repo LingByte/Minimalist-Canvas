@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
-import { App, Button, Empty, Input, Modal, Spin, Upload } from "antd";
-import { ClipboardPaste, FilePlus2, FileText, Import, PenLine, Search, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { App, Button, Dropdown, Input, Modal, Spin, Tag } from "antd";
+import { ClipboardPaste, FilePlus2, FileText, Import, MoreHorizontal, PenLine, Search, Sparkles, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { loadLibraryReferenceSample } from "@canvas/lib/creative-harness/library-reference";
+import { splitEpisodes } from "@canvas/lib/scripts/episode-parse";
 import { splitImportedScreenplay } from "@canvas/lib/scripts/import-screenplay";
-import type { ScriptRecord } from "@canvas/lib/scripts/types";
+import { SCRIPT_SOURCES, type ScriptRecord, type ScriptSource } from "@canvas/lib/scripts/types";
+import { cn } from "@canvas/lib/utils";
 import { isTauri } from "@canvas/services/fs-store";
 import { listLocalNovels, type LocalNovel } from "@canvas/services/novel-library";
 import { useScriptStore } from "@canvas/stores/use-script-store";
@@ -14,16 +17,30 @@ import { ScriptAiProduceModal } from "./script-ai-produce-modal";
 
 function formatUpdatedAt(value: string) {
     try {
-        return new Date(value).toLocaleString();
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        return date.toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     } catch {
         return value;
     }
+}
+
+function scriptPreview(script: ScriptRecord, empty: string) {
+    const text = (script.content.trim() || script.workspace?.idea || "").replace(/\s+/g, " ");
+    return text || empty;
+}
+
+function scriptEpisodeCount(script: ScriptRecord) {
+    const written = splitEpisodes(script.content).length;
+    if (written) return written;
+    return script.workspace?.episodes || 0;
 }
 
 export default function ScriptsPage() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { message, modal } = App.useApp();
+    const fileRef = useRef<HTMLInputElement>(null);
     const scripts = useScriptStore((state) => state.scripts);
     const loading = useScriptStore((state) => state.loading);
     const loaded = useScriptStore((state) => state.loaded);
@@ -33,6 +50,7 @@ export default function ScriptsPage() {
     const remove = useScriptStore((state) => state.remove);
 
     const [query, setQuery] = useState("");
+    const [sourceFilter, setSourceFilter] = useState<ScriptSource | "all">("all");
     const [pasteOpen, setPasteOpen] = useState(false);
     const [pasteTitle, setPasteTitle] = useState("");
     const [pasteBody, setPasteBody] = useState("");
@@ -50,13 +68,17 @@ export default function ScriptsPage() {
 
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();
-        if (!keyword) return scripts;
         return scripts.filter((script) => {
+            if (sourceFilter !== "all" && script.source !== sourceFilter) return false;
+            if (!keyword) return true;
             return [script.title, script.content, script.source, script.workspace?.idea || ""].some((value) =>
                 value.toLowerCase().includes(keyword),
             );
         });
-    }, [query, scripts]);
+    }, [query, scripts, sourceFilter]);
+
+    const libraryEmpty = !scripts.length;
+    const filterEmpty = !libraryEmpty && !filtered.length;
 
     const openEditor = (id: string) => navigate(`/scripts/${id}`);
 
@@ -101,7 +123,7 @@ export default function ScriptsPage() {
             const text = await file.text();
             if (!text.trim()) {
                 message.error(t("scriptsLibrary.fileEmpty"));
-                return false;
+                return;
             }
             const { content, episodes } = splitImportedScreenplay(text);
             const title = file.name.replace(/\.[^.]+$/, "") || t("scriptsLibrary.untitled");
@@ -116,7 +138,6 @@ export default function ScriptsPage() {
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("scriptsLibrary.createFailed"));
         }
-        return false;
     };
 
     const openNovelPicker = async () => {
@@ -183,95 +204,175 @@ export default function ScriptsPage() {
         });
     };
 
+    const clearFilters = () => {
+        setQuery("");
+        setSourceFilter("all");
+    };
+
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-800 dark:text-stone-100">
-            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:py-8">
-                <div className="mx-auto max-w-5xl">
+            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                            <h1 className="text-2xl font-semibold tracking-tight">{t("scriptsLibrary.title")}</h1>
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                                <h1 className="text-xl font-semibold tracking-tight text-stone-950 dark:text-stone-100">{t("scriptsLibrary.title")}</h1>
+                                <span className="text-sm text-stone-500 dark:text-stone-400">{t("scriptsLibrary.count", { count: scripts.length })}</span>
+                            </div>
                             <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{t("scriptsLibrary.subtitle")}</p>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                            <Button type="primary" icon={<PenLine className="size-3.5" />} onClick={() => navigate("/scripts/original")}>
-                                {t("scriptsLibrary.newOriginal")}
-                            </Button>
+                            <Dropdown
+                                trigger={["click"]}
+                                menu={{
+                                    items: [
+                                        {
+                                            key: "paste",
+                                            icon: <ClipboardPaste className="size-3.5" />,
+                                            label: t("scriptsLibrary.pasteImport"),
+                                            onClick: () => setPasteOpen(true),
+                                        },
+                                        {
+                                            key: "file",
+                                            icon: <FileText className="size-3.5" />,
+                                            label: t("scriptsLibrary.fileImport"),
+                                            onClick: () => fileRef.current?.click(),
+                                        },
+                                        {
+                                            key: "novel",
+                                            icon: <Import className="size-3.5" />,
+                                            label: t("scriptsLibrary.fromNovel"),
+                                            onClick: () => void openNovelPicker(),
+                                        },
+                                    ],
+                                }}
+                            >
+                                <Button icon={<MoreHorizontal className="size-3.5" />}>{t("scriptsLibrary.importMenu")}</Button>
+                            </Dropdown>
                             <Button icon={<FilePlus2 className="size-3.5" />} onClick={() => void onCreateBlank()}>
                                 {t("scriptsLibrary.newBlank")}
                             </Button>
-                            <Button icon={<ClipboardPaste className="size-3.5" />} onClick={() => setPasteOpen(true)}>
-                                {t("scriptsLibrary.pasteImport")}
-                            </Button>
-                            <Upload accept=".txt,.md,.markdown,text/plain,text/markdown" showUploadList={false} beforeUpload={onFileImport}>
-                                <Button icon={<FileText className="size-3.5" />}>{t("scriptsLibrary.fileImport")}</Button>
-                            </Upload>
-                            <Button icon={<Import className="size-3.5" />} onClick={() => void openNovelPicker()}>
-                                {t("scriptsLibrary.fromNovel")}
+                            <Button type="primary" icon={<PenLine className="size-3.5" />} onClick={() => navigate("/scripts/original")}>
+                                {t("scriptsLibrary.newOriginal")}
                             </Button>
                         </div>
                     </div>
 
-                    <div className="mt-5">
-                        <Input
-                            allowClear
-                            prefix={<Search className="size-4 text-stone-400" />}
-                            value={query}
-                            placeholder={t("scriptsLibrary.search")}
-                            onChange={(event) => setQuery(event.target.value)}
-                        />
-                    </div>
+                    <input
+                        ref={fileRef}
+                        type="file"
+                        accept=".txt,.md,.markdown,text/plain,text/markdown"
+                        className="hidden"
+                        onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (file) void onFileImport(file);
+                        }}
+                    />
+
+                    {!libraryEmpty ? (
+                        <div className="flex flex-col gap-3 rounded-2xl border border-stone-200/80 bg-white/70 p-3 dark:border-stone-700/80 dark:bg-stone-900/40">
+                            <Input
+                                allowClear
+                                prefix={<Search className="size-4 text-stone-400" />}
+                                value={query}
+                                placeholder={t("scriptsLibrary.search")}
+                                onChange={(event) => setQuery(event.target.value)}
+                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Tag.CheckableTag
+                                    checked={sourceFilter === "all"}
+                                    className={cn("prompt-filter-tag", sourceFilter === "all" && "is-active")}
+                                    onChange={() => setSourceFilter("all")}
+                                >
+                                    {t("common.all")}
+                                </Tag.CheckableTag>
+                                {SCRIPT_SOURCES.map((source) => (
+                                    <Tag.CheckableTag
+                                        key={source}
+                                        checked={sourceFilter === source}
+                                        className={cn("prompt-filter-tag", sourceFilter === source && "is-active")}
+                                        onChange={() => setSourceFilter(source)}
+                                    >
+                                        {t(`scriptsLibrary.sources.${source}`)}
+                                    </Tag.CheckableTag>
+                                ))}
+                            </div>
+                        </div>
+                    ) : null}
 
                     {!loaded || loading ? (
                         <div className="flex justify-center py-20">
                             <Spin />
                         </div>
                     ) : filtered.length ? (
-                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                            {filtered.map((script) => (
-                                <article
-                                    key={script.id}
-                                    className="group flex cursor-pointer flex-col rounded-2xl border border-stone-200/80 bg-white/80 p-4 transition hover:border-stone-300 dark:border-stone-700/80 dark:bg-stone-900/50 dark:hover:border-stone-600"
-                                    onClick={() => openEditor(script.id)}
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="min-w-0">
-                                            <div className="truncate font-medium">{script.title}</div>
-                                            <div className="mt-0.5 text-xs text-stone-500">
-                                                {t(`scriptsLibrary.sources.${script.source}`)} · {formatUpdatedAt(script.updatedAt)}
+                        <ul className="divide-y divide-stone-200/80 overflow-hidden rounded-2xl border border-stone-200/80 bg-white/80 dark:divide-stone-700/80 dark:border-stone-700/80 dark:bg-stone-900/50">
+                            {filtered.map((script) => {
+                                const episodes = scriptEpisodeCount(script);
+                                return (
+                                    <li key={script.id}>
+                                        <div
+                                            className="group flex cursor-pointer items-start gap-3 px-4 py-3 transition hover:bg-stone-50 dark:hover:bg-stone-800/50"
+                                            onClick={() => openEditor(script.id)}
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                                    <div className="truncate font-medium">{script.title}</div>
+                                                    <span className="text-xs text-stone-500">
+                                                        {t(`scriptsLibrary.sources.${script.source}`)}
+                                                        {episodes ? ` · ${t("scriptsLibrary.episodeCount", { count: episodes })}` : ""}
+                                                        {` · ${formatUpdatedAt(script.updatedAt)}`}
+                                                    </span>
+                                                </div>
+                                                <p className="mt-1 truncate text-sm text-stone-500 dark:text-stone-400">
+                                                    {scriptPreview(script, t("scriptsLibrary.emptyContent"))}
+                                                </p>
+                                            </div>
+                                            <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+                                                <Button
+                                                    size="small"
+                                                    type="text"
+                                                    icon={<Sparkles className="size-3.5" />}
+                                                    aria-label={t("scriptsLibrary.aiTitle")}
+                                                    onClick={(event) => {
+                                                        event.stopPropagation();
+                                                        setAiScript(script);
+                                                    }}
+                                                />
+                                                <Button
+                                                    size="small"
+                                                    danger
+                                                    type="text"
+                                                    icon={<Trash2 className="size-3.5" />}
+                                                    aria-label={t("scriptsLibrary.delete")}
+                                                    onClick={(event) => {
+                                                        event.stopPropagation();
+                                                        onDelete(script.id, script.title);
+                                                    }}
+                                                />
                                             </div>
                                         </div>
-                                        <div className="flex shrink-0 items-center gap-0.5">
-                                            <Button
-                                                size="small"
-                                                type="text"
-                                                icon={<Sparkles className="size-3.5" />}
-                                                aria-label={t("scriptsLibrary.aiTitle")}
-                                                onClick={(event) => {
-                                                    event.stopPropagation();
-                                                    setAiScript(script);
-                                                }}
-                                            />
-                                            <Button
-                                                size="small"
-                                                danger
-                                                type="text"
-                                                icon={<Trash2 className="size-3.5" />}
-                                                aria-label={t("scriptsLibrary.delete")}
-                                                onClick={(event) => {
-                                                    event.stopPropagation();
-                                                    onDelete(script.id, script.title);
-                                                }}
-                                            />
-                                        </div>
-                                    </div>
-                                    <p className="mt-3 line-clamp-3 text-sm text-stone-600 dark:text-stone-300">
-                                        {script.content.trim() || script.workspace?.idea || t("scriptsLibrary.emptyContent")}
-                                    </p>
-                                </article>
-                            ))}
-                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
                     ) : (
-                        <Empty className="py-20" description={query ? t("scriptsLibrary.noMatch") : t("scriptsLibrary.empty")} />
+                        <EmptyState
+                            className="rounded-2xl border border-dashed border-stone-200/80 py-16 dark:border-stone-700/80"
+                            description={libraryEmpty ? t("scriptsLibrary.empty") : t("scriptsLibrary.noMatch")}
+                            action={
+                                libraryEmpty ? (
+                                    <>
+                                        <Button type="primary" onClick={() => navigate("/scripts/original")}>
+                                            {t("scriptsLibrary.newOriginal")}
+                                        </Button>
+                                        <Button onClick={() => void onCreateBlank()}>{t("scriptsLibrary.newBlank")}</Button>
+                                    </>
+                                ) : filterEmpty ? (
+                                    <Button onClick={clearFilters}>{t("scriptsLibrary.clearFilters")}</Button>
+                                ) : null
+                            }
+                        />
                     )}
                 </div>
             </main>
@@ -329,7 +430,7 @@ export default function ScriptsPage() {
                         ))}
                     </div>
                 ) : (
-                    <Empty className="py-10" description={t("scriptsLibrary.novelsEmpty")} />
+                    <EmptyState compact className="py-10" description={t("scriptsLibrary.novelsEmpty")} />
                 )}
             </Modal>
 
