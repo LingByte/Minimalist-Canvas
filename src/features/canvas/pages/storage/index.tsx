@@ -3,7 +3,6 @@ import {
     Copy,
     Eye,
     Folder,
-    HardDrive,
     Link2,
     RefreshCw,
     Settings2,
@@ -11,7 +10,7 @@ import {
     Upload as UploadIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Checkbox, DatePicker, Empty, Input, Modal, Pagination, Select, Spin, Tabs, Tooltip, Upload } from "antd";
+import { App, Button, Checkbox, DatePicker, Input, Modal, Pagination, Select, Spin, Tooltip, Upload } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
 
@@ -82,6 +81,7 @@ import { buildObjectAccessUrl, buildObjectKey, normalizePathPrefix } from "@canv
 import { isObjectStorageConfigured } from "@canvas/lib/object-storage/types";
 import { useConfigStore } from "@canvas/stores/use-config-store";
 import { cn } from "@canvas/lib/utils";
+import { EmptyState } from "@canvas/components/ui/empty-state";
 
 import { CdnTrafficChart, formatBandwidth, formatCdnTraffic } from "./cdn-traffic-chart";
 
@@ -500,18 +500,17 @@ export default function StoragePage() {
     if (!configured) {
         return (
             <div className="flex h-full flex-col overflow-hidden bg-background text-stone-800 dark:text-stone-100">
-                <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
-                    <div className="mx-auto w-full max-w-[1400px]">
-                        <h1 className="text-2xl font-semibold tracking-tight">{t("storageManager.title")}</h1>
-                        <div className="mt-10 flex flex-col items-center gap-4 rounded-2xl border border-dashed border-stone-300/80 px-6 py-16 dark:border-stone-700">
-                            <HardDrive className="size-10 text-stone-400" />
-                            <div className="max-w-md text-center text-sm text-stone-500 dark:text-stone-400">
-                                {t("storageManager.configureFirst")}
-                            </div>
-                            <Button type="primary" icon={<Settings2 className="size-3.5" />} onClick={() => openConfigDialog(false, "object-storage")}>
-                                {t("storageManager.openConfig")}
-                            </Button>
-                        </div>
+                <main className="mx-auto flex h-full min-h-0 w-full max-w-[1400px] flex-1 flex-col overflow-y-auto px-4 py-3 sm:px-6">
+                    <h1 className="shrink-0 text-xl font-semibold tracking-tight">{t("storageManager.title")}</h1>
+                    <div className="flex min-h-0 flex-1 items-center justify-center">
+                        <EmptyState
+                            description={t("storageManager.configureFirst")}
+                            action={
+                                <Button type="primary" icon={<Settings2 className="size-3.5" />} onClick={() => openConfigDialog(false, "object-storage")}>
+                                    {t("storageManager.openConfig")}
+                                </Button>
+                            }
+                        />
                     </div>
                 </main>
             </div>
@@ -520,10 +519,9 @@ export default function StoragePage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-800 dark:text-stone-100">
-            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
-                <div className="mx-auto w-full max-w-[1400px]">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <h1 className="text-2xl font-semibold tracking-tight">{t("storageManager.title")}</h1>
+            <main className="mx-auto flex h-full min-h-0 w-full max-w-[1400px] flex-1 flex-col overflow-y-auto px-4 py-3 sm:px-6">
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+                        <h1 className="text-xl font-semibold tracking-tight">{t("storageManager.title")}</h1>
                         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:max-w-[min(100%,36rem)]">
                             <Upload.Dragger
                                 multiple
@@ -568,10 +566,11 @@ export default function StoragePage() {
                         </div>
                     </div>
 
-                    <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                        <StatCard label={t("storageManager.provider")} value={providerLabel} hint={objectStorage.publicBaseUrl.trim() || undefined} />
-                        <StatCard label={t("storageManager.bucket")} value={objectStorage.bucket || "—"} hint={objectStorage.region || undefined} />
+                    <div className="mt-2 grid shrink-0 grid-cols-2 gap-2 xl:grid-cols-4">
+                        <StatCard compact label={t("storageManager.provider")} value={providerLabel} hint={objectStorage.publicBaseUrl.trim() || undefined} />
+                        <StatCard compact label={t("storageManager.bucket")} value={objectStorage.bucket || "—"} hint={objectStorage.region || undefined} />
                         <StatCard
+                            compact
                             label={t("storageManager.storageUsed")}
                             value={usageLoading && !usage ? "…" : displayBytes(usage?.totalBytes || 0)}
                             hint={
@@ -583,20 +582,35 @@ export default function StoragePage() {
                                       : t("storageManager.usageEmpty")
                             }
                         />
-                        <StatCard label={t("storageManager.cdnTrafficToday")} value={cdnValue} hint={cdnHint} />
+                        <StatCard compact label={t("storageManager.cdnTrafficToday")} value={cdnValue} hint={cdnHint} />
                     </div>
 
-                    <Tabs
-                        className="mt-4"
-                        activeKey={activeTab}
-                        onChange={(key) => setActiveTab(key as "files" | "cdn")}
-                        items={[
-                            {
-                                key: "files",
-                                label: t("storageManager.tabFiles"),
-                                children: (
-                                    <>
-                    <div className="mt-1 space-y-2">
+                    <div className="mt-2 flex shrink-0 gap-1 rounded-xl bg-stone-100/80 p-1 dark:bg-stone-900/50">
+                        <button
+                            type="button"
+                            className={cn(
+                                "rounded-lg px-3 py-1.5 text-sm",
+                                activeTab === "files" ? "bg-white font-medium shadow-sm dark:bg-stone-800" : "text-stone-500",
+                            )}
+                            onClick={() => setActiveTab("files")}
+                        >
+                            {t("storageManager.tabFiles")}
+                        </button>
+                        <button
+                            type="button"
+                            className={cn(
+                                "rounded-lg px-3 py-1.5 text-sm",
+                                activeTab === "cdn" ? "bg-white font-medium shadow-sm dark:bg-stone-800" : "text-stone-500",
+                            )}
+                            onClick={() => setActiveTab("cdn")}
+                        >
+                            {t("storageManager.tabCdn")}
+                        </button>
+                    </div>
+
+                    {activeTab === "files" ? (
+                    <div className="mt-2 flex min-h-[28rem] flex-1 flex-col">
+                    <div className="shrink-0 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
                             <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm">
                                 <button
@@ -663,8 +677,8 @@ export default function StoragePage() {
                         </div>
                     </div>
 
-                    <div className="mt-3 overflow-hidden rounded-2xl border border-stone-200/80 dark:border-stone-700/80">
-                        <div className="flex items-center gap-3 border-b border-stone-200/80 bg-stone-50/80 px-4 py-2.5 text-xs font-medium text-stone-500 dark:border-stone-700/80 dark:bg-stone-900/40 dark:text-stone-400">
+                    <div className="mt-2 flex min-h-[20rem] flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200/80 dark:border-stone-700/80">
+                        <div className="flex shrink-0 items-center gap-3 border-b border-stone-200/80 bg-stone-50/80 px-4 py-2 text-xs font-medium text-stone-500 dark:border-stone-700/80 dark:bg-stone-900/40 dark:text-stone-400">
                             <Checkbox checked={allSelected} indeterminate={someSelected && !allSelected} onChange={toggleAll} disabled={!visibleObjectKeys.length} />
                             <span className="min-w-0 flex-1">{t("storageManager.colName")}</span>
                             <span className="hidden w-24 text-right sm:block">{t("storageManager.colSize")}</span>
@@ -672,14 +686,15 @@ export default function StoragePage() {
                             <span className="w-28 text-right">{t("storageManager.colActions")}</span>
                         </div>
 
+                        <div className="min-h-0 flex-1 overflow-y-auto">
                         {loading ? (
-                            <div className="flex justify-center py-20">
+                            <div className="flex h-full items-center justify-center">
                                 <Spin />
                             </div>
                         ) : error && !rows.length ? (
-                            <Empty className="py-16" description={error} />
+                            <EmptyState className="h-full" description={error} />
                         ) : !rows.length ? (
-                            <Empty className="py-16" description={t("storageManager.empty")} />
+                            <EmptyState className="h-full" description={t("storageManager.empty")} />
                         ) : (
                             <ul className="divide-y divide-stone-200/70 dark:divide-stone-800">
                                 {pageRows.map((row) => {
@@ -688,7 +703,7 @@ export default function StoragePage() {
                                             <li key={`folder:${row.key}`}>
                                                 <button
                                                     type="button"
-                                                    className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-stone-50 dark:hover:bg-stone-900/50"
+                                                    className="flex w-full items-center gap-3 px-4 py-2 text-left transition hover:bg-stone-50 dark:hover:bg-stone-900/50"
                                                     onClick={() => goToPrefix(row.key)}
                                                 >
                                                     <span className="w-4" />
@@ -705,7 +720,7 @@ export default function StoragePage() {
                                     const checked = selected.has(item.key);
                                     const canPreview = guessPreviewKind(item.key) !== "other";
                                     return (
-                                        <li key={item.key} className="flex items-center gap-3 px-4 py-3 hover:bg-stone-50 dark:hover:bg-stone-900/50">
+                                        <li key={item.key} className="flex items-center gap-3 px-4 py-2 hover:bg-stone-50 dark:hover:bg-stone-900/50">
                                             <Checkbox checked={checked} onChange={() => toggleKey(item.key)} />
                                             <button
                                                 type="button"
@@ -768,8 +783,9 @@ export default function StoragePage() {
                                 })}
                             </ul>
                         )}
+                        </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200/80 px-4 py-3 dark:border-stone-700/80">
+                        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-stone-200/80 px-4 py-2 dark:border-stone-700/80">
                             <div className="flex items-center gap-2 text-xs text-stone-500">
                                 <span>{t("storageManager.pageTotal", { count: rows.length })}</span>
                                 {hasMore ? (
@@ -817,15 +833,10 @@ export default function StoragePage() {
                             </div>
                         </div>
                     </div>
-                                    </>
-                                ),
-                            },
-                            {
-                                key: "cdn",
-                                label: t("storageManager.tabCdn"),
-                                children: (
-                                    <div className="space-y-4 pb-2">
-                                        <div className="flex flex-wrap items-center gap-2">
+                    </div>
+                    ) : (
+                                    <div className="mt-2 flex min-h-[32rem] flex-1 flex-col gap-2">
+                                        <div className="flex shrink-0 flex-wrap items-center gap-2">
                                             <Select
                                                 size="middle"
                                                 value={cdnRangePreset}
@@ -899,8 +910,9 @@ export default function StoragePage() {
                                             </div>
                                         </div>
 
-                                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                                        <div className="grid shrink-0 grid-cols-2 gap-2 xl:grid-cols-5">
                                             <StatCard
+                                                compact
                                                 label={t("storageManager.bucketCapacity")}
                                                 value={usageLoading && !usage ? "…" : formatCdnTraffic(usage?.totalBytes || 0)}
                                                 hint={
@@ -910,6 +922,7 @@ export default function StoragePage() {
                                                 }
                                             />
                                             <StatCard
+                                                compact
                                                 label={t("storageManager.cdnTraffic")}
                                                 value={cdnLoading && !cdn ? "…" : formatCdnTraffic(cdn?.bytesTotal || 0)}
                                                 hint={
@@ -921,6 +934,7 @@ export default function StoragePage() {
                                                 }
                                             />
                                             <StatCard
+                                                compact
                                                 label={t("storageManager.peakBandwidth")}
                                                 value={formatBandwidth(cdn?.peakBandwidthBps)}
                                                 hint={
@@ -930,13 +944,15 @@ export default function StoragePage() {
                                                 }
                                             />
                                             <StatCard
+                                                compact
                                                 label={t("storageManager.downloadTraffic")}
                                                 value={formatCdnTraffic(
-                                                    (cdn?.downloadSeries || cdn?.series || []).reduce((sum, point) => sum + (point.bytes || 0), 0),
+                                                    (cdn?.downloadSeries || []).reduce((sum, point) => sum + (point.bytes || 0), 0),
                                                 )}
                                                 hint={t("storageManager.uploadTraffic") + `: ${formatCdnTraffic((cdn?.uploadSeries || []).reduce((sum, point) => sum + (point.bytes || 0), 0))}`}
                                             />
                                             <StatCard
+                                                compact
                                                 label={t("storageManager.originTraffic")}
                                                 value={formatCdnTraffic((cdn?.originSeries || []).reduce((sum, point) => sum + (point.bytes || 0), 0))}
                                                 hint={
@@ -949,15 +965,15 @@ export default function StoragePage() {
                                             />
                                         </div>
 
-                                        <div>
-                                            <div className="mb-2 text-sm font-medium">{t("storageManager.cdnTrendTitle")}</div>
+                                        <div className="flex min-h-[22rem] flex-1 flex-col">
+                                            <p className="mb-1 shrink-0 text-xs text-stone-500 dark:text-stone-400">{t("storageManager.cdnTrendHint")}</p>
                                             {cdnLoading && !(cdn?.series?.length) ? (
-                                                <div className="flex justify-center py-16">
+                                                <div className="flex min-h-0 flex-1 items-center justify-center">
                                                     <Spin />
                                                 </div>
                                             ) : cdn?.error === "missing-domain" || cdn?.error === "unsupported-provider" || cdn?.error ? (
-                                                <Empty
-                                                    className="py-12"
+                                                <EmptyState
+                                                    className="min-h-[22rem] flex-1"
                                                     description={
                                                         cdn.error === "missing-domain"
                                                             ? t("storageManager.cdnNeedDomainHint")
@@ -968,57 +984,39 @@ export default function StoragePage() {
                                                 />
                                             ) : (
                                                 <CdnTrafficChart
-                                                    lines={(() => {
-                                                        const edge = cdn?.series || [];
-                                                        const download = cdn?.downloadSeries || [];
-                                                        const upload = cdn?.uploadSeries || [];
-                                                        const origin = cdn?.originSeries || [];
-                                                        const sameAsEdge = (points: typeof edge) =>
-                                                            points.length === edge.length &&
-                                                            points.every((point, index) => point.time === edge[index]?.time && point.bytes === edge[index]?.bytes);
-                                                        return [
-                                                            {
-                                                                key: "cdn",
-                                                                label: t("storageManager.cdnTraffic"),
-                                                                color: "#2563eb",
-                                                                points: edge,
-                                                            },
-                                                            download.length && !sameAsEdge(download)
-                                                                ? {
-                                                                      key: "download",
-                                                                      label: t("storageManager.downloadTraffic"),
-                                                                      color: "#38bdf8",
-                                                                      points: download,
-                                                                  }
-                                                                : null,
-                                                            upload.length
-                                                                ? {
-                                                                      key: "upload",
-                                                                      label: t("storageManager.uploadTraffic"),
-                                                                      color: "#f59e0b",
-                                                                      points: upload,
-                                                                  }
-                                                                : null,
-                                                            origin.length
-                                                                ? {
-                                                                      key: "origin",
-                                                                      label: t("storageManager.originTraffic"),
-                                                                      color: "#22c55e",
-                                                                      points: origin,
-                                                                  }
-                                                                : null,
-                                                        ].filter((line): line is NonNullable<typeof line> => Boolean(line));
-                                                    })()}
+                                                    className="min-h-[22rem] flex-1"
+                                                    lines={[
+                                                        {
+                                                            key: "cdn",
+                                                            label: t("storageManager.cdnTraffic"),
+                                                            color: "#6366f1",
+                                                            points: cdn?.series || [],
+                                                        },
+                                                        {
+                                                            key: "download",
+                                                            label: t("storageManager.downloadTraffic"),
+                                                            color: "#06b6d4",
+                                                            points: cdn?.downloadSeries || [],
+                                                        },
+                                                        {
+                                                            key: "upload",
+                                                            label: t("storageManager.uploadTraffic"),
+                                                            color: "#fb7185",
+                                                            points: cdn?.uploadSeries || [],
+                                                        },
+                                                        {
+                                                            key: "origin",
+                                                            label: t("storageManager.originTraffic"),
+                                                            color: "#34d399",
+                                                            points: cdn?.originSeries || [],
+                                                        },
+                                                    ]}
                                                     emptyLabel={t("storageManager.cdnTrendEmpty")}
                                                 />
                                             )}
                                         </div>
                                     </div>
-                                ),
-                            },
-                        ]}
-                    />
-                </div>
+                    )}
             </main>
 
             <Modal
@@ -1061,12 +1059,12 @@ export default function StoragePage() {
     );
 }
 
-function StatCard(props: { label: string; value: string; hint?: string }) {
+function StatCard(props: { label: string; value: string; hint?: string; compact?: boolean }) {
     return (
-        <div className="rounded-2xl border border-stone-200/80 bg-white/70 px-4 py-3 dark:border-stone-700/80 dark:bg-stone-900/40">
+        <div className={cn("rounded-2xl border border-stone-200/80 bg-white/70 dark:border-stone-700/80 dark:bg-stone-900/40", props.compact ? "px-3 py-2" : "px-4 py-3")}>
             <div className="text-[11px] font-medium uppercase tracking-wide text-stone-400">{props.label}</div>
-            <div className="mt-1 truncate text-lg font-semibold tracking-tight">{props.value}</div>
-            {props.hint ? <div className="mt-0.5 line-clamp-2 text-xs text-stone-500 dark:text-stone-400">{props.hint}</div> : null}
+            <div className={cn("truncate font-semibold tracking-tight", props.compact ? "mt-0.5 text-base" : "mt-1 text-lg")}>{props.value}</div>
+            {props.hint ? <div className="mt-0.5 line-clamp-1 text-xs text-stone-500 dark:text-stone-400">{props.hint}</div> : null}
         </div>
     );
 }

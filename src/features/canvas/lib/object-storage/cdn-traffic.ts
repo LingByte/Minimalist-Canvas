@@ -115,19 +115,19 @@ export async function fetchCdnTrafficSummary(
     try {
         switch (config.provider) {
             case "kodo":
-                return { ...base, supported: true, ...(await fetchQiniuFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchQiniuFlux(config, domain, spec, signal)) }, interval);
             case "cos":
-                return { ...base, supported: true, ...(await fetchTencentCdnFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchTencentCdnFlux(config, domain, spec, signal)) }, interval);
             case "oss":
-                return { ...base, supported: true, ...(await fetchAliyunCdnFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchAliyunCdnFlux(config, domain, spec, signal)) }, interval);
             case "obs":
-                return { ...base, supported: true, ...(await fetchHuaweiCdnFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchHuaweiCdnFlux(config, domain, spec, signal)) }, interval);
             case "tos":
-                return { ...base, supported: true, ...(await fetchVolcengineCdnFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchVolcengineCdnFlux(config, domain, spec, signal)) }, interval);
             case "ks3":
-                return { ...base, supported: true, ...(await fetchKsyunCdnFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchKsyunCdnFlux(config, domain, spec, signal)) }, interval);
             case "s3":
-                return { ...base, supported: true, ...(await fetchAwsCloudFrontFlux(config, domain, spec, signal)) };
+                return withClippedBreakdown({ ...base, supported: true, ...(await fetchAwsCloudFrontFlux(config, domain, spec, signal)) }, interval);
             case "minio":
             default:
                 return { ...base, error: "unsupported-provider" };
@@ -188,7 +188,89 @@ async function fetchQiniuFlux(config: ObjectStorageConfig, domain: string, spec:
             })),
         );
     }
-    return finalizeSeriesResult(mergeSeriesChunks(seriesChunks), interval);
+    const cdn = finalizeSeriesResult(mergeSeriesChunks(seriesChunks), interval);
+    const storage = await fetchQiniuKodoTraffic(config, spec, signal).catch(() => null);
+    return {
+        ...cdn,
+        downloadSeries: storage?.downloadSeries?.length ? storage.downloadSeries : undefined,
+        uploadSeries: storage?.uploadSeries?.length ? storage.uploadSeries : undefined,
+        originSeries: storage?.originSeries?.length ? storage.originSeries : undefined,
+    };
+}
+
+async function fetchQiniuKodoTraffic(config: ObjectStorageConfig, spec: QuerySpec, signal?: AbortSignal) {
+    const [downloadSeries, originSeries, uploadSeries] = await Promise.all([
+        fetchQiniuBlobIo(config, spec, "flow_out", signal).catch(() => []),
+        fetchQiniuBlobIo(config, spec, "cdn_flow_out", signal).catch(() => []),
+        fetchQiniuBlobIo(config, spec, "flow_in", signal).catch(() => []),
+    ]);
+    return {
+        downloadSeries: downloadSeries.length ? maybeAggregateMonth(downloadSeries, spec.interval) : undefined,
+        originSeries: originSeries.length ? maybeAggregateMonth(originSeries, spec.interval) : undefined,
+        uploadSeries: uploadSeries.length ? maybeAggregateMonth(uploadSeries, spec.interval) : undefined,
+    };
+}
+
+async function fetchQiniuBlobIo(
+    config: ObjectStorageConfig,
+    spec: QuerySpec,
+    metric: "flow_out" | "cdn_flow_out" | "flow_in",
+    signal?: AbortSignal,
+) {
+    const windows = splitQueryWindows(spec, 31);
+    const chunks: CdnTrafficPoint[][] = [];
+    for (const window of windows) {
+        const begin = `${window.startDate.replace(/-/g, "")}000000`;
+        const endDate = new Date(`${window.endDate}T00:00:00`);
+        endDate.setDate(endDate.getDate() + 1);
+        const end = `${ymd(endDate).replace(/-/g, "")}000000`;
+        const params = new URLSearchParams({
+            begin,
+            end,
+            g: qiniuGranularity(spec.interval),
+            select: "flow",
+            $metric: metric,
+        });
+        if (config.bucket.trim()) params.set("$bucket", config.bucket.trim());
+        const path = `/v6/blob_io?${params.toString()}`;
+        const host = "api.qiniuapi.com";
+        const date = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+        const authorization = await qiniuManagementAuth({
+            accessKey: config.accessKeyId.trim(),
+            secretKey: config.secretAccessKey.trim(),
+            method: "GET",
+            host,
+            pathWithQuery: path,
+            contentType: "application/x-www-form-urlencoded",
+            date,
+        });
+        const response = await httpJson("GET", `https://${host}${path}`, {
+            headers: {
+                Authorization: authorization,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Qiniu-Date": date,
+            },
+            signal,
+        });
+        if (!Array.isArray(response) && (response.error || response.error_code)) {
+            throw new Error(response.error || String(response.error_code));
+        }
+        chunks.push(parseQiniuBlobIoSeries(response, spec.interval));
+    }
+    return mergeSeriesChunks(chunks);
+}
+
+export function parseQiniuBlobIoSeries(raw: unknown, interval: CdnTrafficInterval): CdnTrafficPoint[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .map((item) => {
+            const row = item as { time?: string; values?: { flow?: number }; flow?: number };
+            return {
+                time: normalizeTimeLabel(row.time, interval),
+                bytes: Number(row.values?.flow ?? row.flow) || 0,
+            };
+        })
+        .filter((point) => point.time);
 }
 
 async function fetchTencentCdnFlux(config: ObjectStorageConfig, domain: string, spec: QuerySpec, signal?: AbortSignal) {
@@ -197,11 +279,13 @@ async function fetchTencentCdnFlux(config: ObjectStorageConfig, domain: string, 
     const windows = splitQueryWindows(spec, maxApiDaySpan(interval));
     const seriesChunks: CdnTrafficPoint[][] = [];
     const originChunks: CdnTrafficPoint[][] = [];
+    const downloadChunks: CdnTrafficPoint[][] = [];
+    const uploadChunks: CdnTrafficPoint[][] = [];
     let peakBandwidthBps = 0;
 
     for (const window of windows) {
         const { startTime, endTime } = chinaDayRange(window.back, window.startDate, window.endDate);
-        const [fluxRes, bwRes, originRes] = await Promise.all([
+        const [fluxRes, bwRes, originRes, fluxOutRes, fluxInRes] = await Promise.all([
             tencentCloudApi({
                 service: "cdn",
                 host: "cdn.tencentcloudapi.com",
@@ -233,6 +317,40 @@ async function fetchTencentCdnFlux(config: ObjectStorageConfig, domain: string, 
                 secretKey: config.secretAccessKey.trim(),
                 signal,
             }).catch(() => null),
+            tencentCloudApi({
+                service: "cdn",
+                host: "cdn.tencentcloudapi.com",
+                action: "DescribeCdnData",
+                version: "2018-06-06",
+                payload: {
+                    StartTime: startTime,
+                    EndTime: endTime,
+                    Metric: "fluxOut",
+                    Interval: tcInterval,
+                    Domains: [domain],
+                    Product: "ecdn",
+                },
+                secretId: config.accessKeyId.trim(),
+                secretKey: config.secretAccessKey.trim(),
+                signal,
+            }).catch(() => null),
+            tencentCloudApi({
+                service: "cdn",
+                host: "cdn.tencentcloudapi.com",
+                action: "DescribeCdnData",
+                version: "2018-06-06",
+                payload: {
+                    StartTime: startTime,
+                    EndTime: endTime,
+                    Metric: "fluxIn",
+                    Interval: tcInterval,
+                    Domains: [domain],
+                    Product: "ecdn",
+                },
+                secretId: config.accessKeyId.trim(),
+                secretKey: config.secretAccessKey.trim(),
+                signal,
+            }).catch(() => null),
         ]);
         const error = fluxRes.Response?.Error;
         if (error?.Message) throw new Error(error.Message);
@@ -259,15 +377,93 @@ async function fetchTencentCdnFlux(config: ObjectStorageConfig, domain: string, 
                 })),
             );
         }
+        const fluxOutPoints = extractTencentMetricSeries(fluxOutRes, interval);
+        const fluxInPoints = extractTencentMetricSeries(fluxInRes, interval);
+        if (fluxOutPoints.length) downloadChunks.push(fluxOutPoints);
+        if (fluxInPoints.length) uploadChunks.push(fluxInPoints);
     }
 
     const series = mergeSeriesChunks(seriesChunks);
     const originSeries = mergeSeriesChunks(originChunks);
+    const cos = await fetchTencentCosTraffic(config, spec, signal).catch(() => null);
+    const cdnDownload = mergeSeriesChunks(downloadChunks);
+    const cdnUpload = mergeSeriesChunks(uploadChunks);
     return {
         ...finalizeSeriesResult(series, interval),
-        originSeries: originSeries.length ? maybeAggregateMonth(originSeries, interval) : undefined,
+        downloadSeries: clipBreakdown(cos?.downloadSeries?.length ? cos.downloadSeries : cdnDownload, interval),
+        uploadSeries: clipBreakdown(cos?.uploadSeries?.length ? cos.uploadSeries : cdnUpload, interval),
+        originSeries: clipBreakdown(originSeries.length ? originSeries : cos?.originSeries || [], interval),
         peakBandwidthBps: peakBandwidthBps > 0 ? peakBandwidthBps : undefined,
     };
+}
+
+function extractTencentMetricSeries(response: any, interval: CdnTrafficInterval) {
+    const points = response?.Response?.Data?.[0]?.CdnData?.[0]?.DetailData || [];
+    if (!Array.isArray(points) || !points.length) return [];
+    return points.map((point: { Value?: number; Time?: string }, index: number) => ({
+        time: normalizeTimeLabel(point.Time, interval) || timeLabelFromEnd(0, index, points.length, interval),
+        bytes: Number(point.Value) || 0,
+    }));
+}
+
+async function fetchTencentCosTraffic(config: ObjectStorageConfig, spec: QuerySpec, signal?: AbortSignal) {
+    const bucket = config.bucket.trim();
+    if (!bucket) return null;
+    const period = spec.interval === "5min" ? 300 : spec.interval === "hour" ? 3600 : 86400;
+    const start = startOfRangeDate(spec.startDate, spec.back);
+    const end = endOfRangeDate(spec.endDate);
+    const [downloadSeries, uploadSeries, originSeries] = await Promise.all([
+        fetchTencentCosMetric(config, "InternetTraffic", bucket, period, start, end, spec.interval, signal).catch(() => []),
+        fetchTencentCosMetric(config, "InternetTrafficUp", bucket, period, start, end, spec.interval, signal).catch(() =>
+            fetchTencentCosMetric(config, "InboundTraffic", bucket, period, start, end, spec.interval, signal).catch(() => []),
+        ),
+        fetchTencentCosMetric(config, "CdnOriginTraffic", bucket, period, start, end, spec.interval, signal).catch(() => []),
+    ]);
+    return {
+        downloadSeries: downloadSeries.length ? maybeAggregateMonth(downloadSeries, spec.interval) : undefined,
+        uploadSeries: uploadSeries.length ? maybeAggregateMonth(uploadSeries, spec.interval) : undefined,
+        originSeries: originSeries.length ? maybeAggregateMonth(originSeries, spec.interval) : undefined,
+    };
+}
+
+async function fetchTencentCosMetric(
+    config: ObjectStorageConfig,
+    metricName: string,
+    bucket: string,
+    period: number,
+    start: Date,
+    end: Date,
+    interval: CdnTrafficInterval,
+    signal?: AbortSignal,
+) {
+    const response = await tencentCloudApi({
+        service: "monitor",
+        host: "monitor.tencentcloudapi.com",
+        action: "GetMonitorData",
+        version: "2018-07-24",
+        region: "ap-guangzhou",
+        payload: {
+            Namespace: "QCE/COS",
+            MetricName: metricName,
+            Period: period,
+            StartTime: start.toISOString(),
+            EndTime: end.toISOString(),
+            Instances: [{ Dimensions: [{ Name: "bucket", Value: bucket }] }],
+        },
+        secretId: config.accessKeyId.trim(),
+        secretKey: config.secretAccessKey.trim(),
+        signal,
+    });
+    if (response.Response?.Error?.Message) throw new Error(response.Response.Error.Message);
+    const point = response.Response?.DataPoints?.[0];
+    const timestamps: number[] = Array.isArray(point?.Timestamps) ? point.Timestamps : [];
+    const values: number[] = Array.isArray(point?.Values) ? point.Values : [];
+    return timestamps
+        .map((stamp, index) => ({
+            time: normalizeTimeLabel(new Date(Number(stamp) * 1000).toISOString(), interval),
+            bytes: Number(values[index]) || 0,
+        }))
+        .filter((item) => item.time);
 }
 
 async function fetchAliyunCdnFlux(config: ObjectStorageConfig, domain: string, spec: QuerySpec, signal?: AbortSignal) {
@@ -325,10 +521,75 @@ async function fetchAliyunCdnFlux(config: ObjectStorageConfig, domain: string, s
 
     const series = mergeSeriesChunks(seriesChunks);
     const originSeries = mergeSeriesChunks(originChunks);
+    const oss = await fetchAliyunOssTraffic(config, spec, signal).catch(() => null);
+    const cdn = finalizeSeriesResult(series, interval);
     return {
-        ...finalizeSeriesResult(series, interval),
+        ...cdn,
+        downloadSeries: oss?.downloadSeries?.length ? oss.downloadSeries : undefined,
+        uploadSeries: oss?.uploadSeries?.length ? oss.uploadSeries : undefined,
         originSeries: originSeries.length ? maybeAggregateMonth(originSeries, interval) : undefined,
     };
+}
+
+async function fetchAliyunOssTraffic(config: ObjectStorageConfig, spec: QuerySpec, signal?: AbortSignal) {
+    const bucket = config.bucket.trim();
+    if (!bucket) return null;
+    const start = startOfRangeDate(spec.startDate, spec.back);
+    const end = endOfRangeDate(spec.endDate);
+    const period = spec.interval === "5min" ? "300" : spec.interval === "hour" ? "3600" : "86400";
+    const [downloadSeries, uploadSeries] = await Promise.all([
+        fetchAliyunOssMetric(config, "MeteringInternetTX", bucket, period, start, end, spec.interval, signal).catch(() => []),
+        fetchAliyunOssMetric(config, "MeteringInternetRX", bucket, period, start, end, spec.interval, signal).catch(() => []),
+    ]);
+    return {
+        downloadSeries: downloadSeries.length ? maybeAggregateMonth(downloadSeries, spec.interval) : undefined,
+        uploadSeries: uploadSeries.length ? maybeAggregateMonth(uploadSeries, spec.interval) : undefined,
+    };
+}
+
+async function fetchAliyunOssMetric(
+    config: ObjectStorageConfig,
+    metricName: string,
+    bucket: string,
+    period: string,
+    start: Date,
+    end: Date,
+    interval: CdnTrafficInterval,
+    signal?: AbortSignal,
+) {
+    const params: Record<string, string> = {
+        Format: "JSON",
+        Version: "2019-01-01",
+        AccessKeyId: config.accessKeyId.trim(),
+        SignatureMethod: "HMAC-SHA1",
+        Timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+        SignatureVersion: "1.0",
+        SignatureNonce: `${Date.now()}${Math.random().toString(36).slice(2, 10)}`,
+        Action: "DescribeMetricList",
+        Namespace: "acs_oss_dashboard",
+        MetricName: metricName,
+        Period: period,
+        StartTime: String(start.getTime()),
+        EndTime: String(end.getTime()),
+        Dimensions: JSON.stringify([{ BucketName: bucket }]),
+    };
+    params.Signature = await aliyunRpcSignature("GET", params, config.secretAccessKey.trim());
+    const query = Object.keys(params)
+        .sort()
+        .map((key) => `${percentEncode(key)}=${percentEncode(params[key])}`)
+        .join("&");
+    const response = await httpJson("GET", `https://metrics.aliyuncs.com/?${query}`, { signal });
+    if (response.Code && response.Code !== "200" && response.Success !== true) {
+        throw new Error(response.Message || response.Code);
+    }
+    const raw = typeof response.Datapoints === "string" ? JSON.parse(response.Datapoints) : response.Datapoints;
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .map((item: { timestamp?: number; Timestamp?: number; Value?: number; Average?: number; Sum?: number }) => ({
+            time: normalizeTimeLabel(new Date(Number(item.timestamp ?? item.Timestamp) || 0).toISOString(), interval),
+            bytes: Number(item.Sum ?? item.Value ?? item.Average) || 0,
+        }))
+        .filter((point: CdnTrafficPoint) => point.time);
 }
 
 async function aliyunCdnMetric(input: {
@@ -393,7 +654,136 @@ async function fetchHuaweiCdnFlux(config: ObjectStorageConfig, domain: string, s
         }
         seriesChunks.push(extractHuaweiFluxSeries(response.result ?? response, window.back, interval));
     }
-    return finalizeSeriesResult(mergeSeriesChunks(seriesChunks), interval);
+    const cdn = finalizeSeriesResult(mergeSeriesChunks(seriesChunks), interval);
+    const originSeries = await fetchHuaweiOriginFlux(config, domain, spec, signal).catch(() => []);
+    const obs = await fetchHuaweiObsTraffic(config, spec, signal).catch(() => null);
+    return {
+        ...cdn,
+        downloadSeries: obs?.downloadSeries,
+        uploadSeries: obs?.uploadSeries,
+        originSeries: originSeries.length
+            ? maybeAggregateMonth(originSeries, interval)
+            : obs?.originSeries,
+    };
+}
+
+async function fetchHuaweiOriginFlux(config: ObjectStorageConfig, domain: string, spec: QuerySpec, signal?: AbortSignal) {
+    const { interval } = spec;
+    const windows = splitQueryWindows(spec, maxApiDaySpan(interval));
+    const chunks: CdnTrafficPoint[][] = [];
+    for (const window of windows) {
+        const end = endOfRangeDate(window.endDate, true);
+        const start = startOfRangeDate(window.startDate, window.back);
+        const params = new URLSearchParams({
+            action: "detail",
+            start_time: String(start.getTime()),
+            end_time: String(end.getTime()),
+            domain_name: domain,
+            stat_type: "bs_flux",
+            interval: huaweiInterval(interval),
+        });
+        const path = `/v1.0/cdn/statistics/domain-stats?${params.toString()}`;
+        const host = "cdn.myhuaweicloud.com";
+        const headers = await huaweiSdkSign({
+            method: "GET",
+            host,
+            pathWithQuery: path,
+            accessKey: config.accessKeyId.trim(),
+            secretKey: config.secretAccessKey.trim(),
+        });
+        const response = await httpJson("GET", `https://${host}${path}`, { headers, signal });
+        if (response.error_msg || response.error_code) {
+            throw new Error(response.error_msg || response.error_code || "Huawei origin error");
+        }
+        const result = response.result ?? response;
+        const series = Array.isArray(result?.bs_flux)
+            ? extractHuaweiFluxSeries({ flux: result.bs_flux }, window.back, interval)
+            : extractHuaweiFluxSeries(result, window.back, interval);
+        chunks.push(series);
+    }
+    return mergeSeriesChunks(chunks);
+}
+
+async function fetchHuaweiObsTraffic(config: ObjectStorageConfig, spec: QuerySpec, signal?: AbortSignal) {
+    const bucket = config.bucket.trim();
+    if (!bucket) return null;
+    const region = (config.region || "cn-north-4").trim() || "cn-north-4";
+    const projectId = await fetchHuaweiProjectId(config, region, signal);
+    if (!projectId) return null;
+    const start = startOfRangeDate(spec.startDate, spec.back);
+    const end = endOfRangeDate(spec.endDate);
+    const period = Number(huaweiInterval(spec.interval));
+    const [downloadSeries, uploadSeries, originSeries] = await Promise.all([
+        fetchHuaweiObsMetric(config, projectId, region, "download_traffic", bucket, period, start, end, spec.interval, signal).catch(() => []),
+        fetchHuaweiObsMetric(config, projectId, region, "upload_traffic", bucket, period, start, end, spec.interval, signal).catch(() => []),
+        fetchHuaweiObsMetric(config, projectId, region, "cdn_bytes", bucket, period, start, end, spec.interval, signal).catch(() => []),
+    ]);
+    const toTraffic = (series: CdnTrafficPoint[], perSecond: boolean) =>
+        perSecond ? series.map((point) => ({ ...point, bytes: point.bytes * period })) : series;
+    return {
+        downloadSeries: downloadSeries.length ? maybeAggregateMonth(downloadSeries, spec.interval) : undefined,
+        uploadSeries: uploadSeries.length ? maybeAggregateMonth(uploadSeries, spec.interval) : undefined,
+        originSeries: originSeries.length ? maybeAggregateMonth(toTraffic(originSeries, true), spec.interval) : undefined,
+    };
+}
+
+async function fetchHuaweiProjectId(config: ObjectStorageConfig, region: string, signal?: AbortSignal) {
+    const host = "iam.myhuaweicloud.com";
+    const path = `/v3/projects?name=${encodeURIComponent(region)}`;
+    const headers = await huaweiSdkSign({
+        method: "GET",
+        host,
+        pathWithQuery: path,
+        accessKey: config.accessKeyId.trim(),
+        secretKey: config.secretAccessKey.trim(),
+    });
+    const response = await httpJson("GET", `https://${host}${path}`, { headers, signal });
+    const projects = Array.isArray(response.projects) ? response.projects : [];
+    const matched = projects.find((item: { id?: string; name?: string }) => item.name === region) || projects[0];
+    return String(matched?.id || "");
+}
+
+async function fetchHuaweiObsMetric(
+    config: ObjectStorageConfig,
+    projectId: string,
+    region: string,
+    metricName: string,
+    bucket: string,
+    period: number,
+    start: Date,
+    end: Date,
+    interval: CdnTrafficInterval,
+    signal?: AbortSignal,
+) {
+    const host = `ces.${region}.myhuaweicloud.com`;
+    const params = new URLSearchParams({
+        namespace: "SYS.OBS",
+        metric_name: metricName,
+        "dim.0": `bucket_name,${bucket}`,
+        filter: metricName === "cdn_bytes" ? "average" : "sum",
+        period: String(period),
+        from: String(start.getTime()),
+        to: String(end.getTime()),
+    });
+    const path = `/V1.0/${projectId}/metric-data?${params.toString()}`;
+    const headers = await huaweiSdkSign({
+        method: "GET",
+        host,
+        pathWithQuery: path,
+        accessKey: config.accessKeyId.trim(),
+        secretKey: config.secretAccessKey.trim(),
+    });
+    const response = await httpJson("GET", `https://${host}${path}`, { headers, signal });
+    if (response.error_msg || response.error_code) {
+        throw new Error(response.error_msg || response.error_code || "Huawei OBS metric error");
+    }
+    const points = Array.isArray(response.datapoints) ? response.datapoints : [];
+    return points
+        .map((item: { timestamp?: number; sum?: number; average?: number; max?: number }) => ({
+            time: normalizeTimeLabel(new Date(Number(item.timestamp) || 0).toISOString(), interval),
+            bytes: Number(item.sum ?? item.average ?? item.max) || 0,
+        }))
+        .filter((point: CdnTrafficPoint) => point.time);
 }
 
 /** Volcengine CDN DescribeDistrictData (TOS + CDN share AccessKey). */
@@ -439,13 +829,103 @@ async function fetchVolcengineCdnFlux(config: ObjectStorageConfig, domain: strin
         ]);
         const bytesTotal = extractVolcFlux(windowSum);
         const bytesToday = extractVolcFlux(today);
-        return finalizeSeriesResult([{ time: ymd(new Date()), bytes: bytesToday }], interval, {
+        const fallback = finalizeSeriesResult([{ time: ymd(new Date()), bytes: bytesToday }], interval, {
             bytesToday,
             bytesLast7Days: bytesTotal,
             bytesTotal,
         });
+        const tos = await fetchVolcengineTosTraffic(config, spec, signal).catch(() => null);
+        return {
+            ...fallback,
+            downloadSeries: tos?.downloadSeries,
+            uploadSeries: tos?.uploadSeries,
+            originSeries: tos?.originSeries,
+        };
     }
-    return finalizeSeriesResult(series, interval);
+    const cdn = finalizeSeriesResult(series, interval);
+    const origin = await volcengineCdnApi({
+        action: "DescribeOriginData",
+        payload: {
+            Metric: "traffic",
+            Domain: domain,
+            StartTime: startSec,
+            EndTime: endSec,
+            Interval: volcInterval(interval),
+        },
+        accessKey: config.accessKeyId.trim(),
+        secretKey: config.secretAccessKey.trim(),
+        signal,
+    }).catch(() => null);
+    const originSeries = origin ? extractVolcSeries(origin, back, interval) : [];
+    const tos = await fetchVolcengineTosTraffic(config, spec, signal).catch(() => null);
+    return {
+        ...cdn,
+        downloadSeries: tos?.downloadSeries,
+        uploadSeries: tos?.uploadSeries,
+        originSeries: originSeries.length
+            ? maybeAggregateMonth(originSeries, interval)
+            : tos?.originSeries,
+    };
+}
+
+async function fetchVolcengineTosTraffic(config: ObjectStorageConfig, spec: QuerySpec, signal?: AbortSignal) {
+    const bucket = config.bucket.trim();
+    if (!bucket) return null;
+    const startSec = Math.floor(startOfRangeDate(spec.startDate, spec.back).getTime() / 1000);
+    const endSec = Math.floor(endOfRangeDate(spec.endDate).getTime() / 1000);
+    const period = spec.interval === "5min" ? "5m" : spec.interval === "hour" ? "1h" : "1d";
+    const [downloadSeries, uploadSeries, originSeries] = await Promise.all([
+        fetchVolcengineTosMetric(config, "BucketExternalTrafficSize", bucket, period, startSec, endSec, spec.interval, signal).catch(() => []),
+        fetchVolcengineTosMetric(config, "BucketExternalInTrafficSize", bucket, period, startSec, endSec, spec.interval, signal).catch(() => []),
+        fetchVolcengineTosMetric(config, "BucketCDNBackhaulTrafficSize", bucket, period, startSec, endSec, spec.interval, signal).catch(() => []),
+    ]);
+    return {
+        downloadSeries: downloadSeries.length ? maybeAggregateMonth(downloadSeries, spec.interval) : undefined,
+        uploadSeries: uploadSeries.length ? maybeAggregateMonth(uploadSeries, spec.interval) : undefined,
+        originSeries: originSeries.length ? maybeAggregateMonth(originSeries, spec.interval) : undefined,
+    };
+}
+
+async function fetchVolcengineTosMetric(
+    config: ObjectStorageConfig,
+    metricName: string,
+    bucket: string,
+    period: string,
+    startSec: number,
+    endSec: number,
+    interval: CdnTrafficInterval,
+    signal?: AbortSignal,
+) {
+    const response = await volcengineCdnApi({
+        action: "GetMetricData",
+        version: "2018-01-01",
+        host: "cloudmonitor.volcengineapi.com",
+        service: "Volc_Observe",
+        region: (config.region || "cn-beijing").trim() || "cn-beijing",
+        payload: {
+            Namespace: "VCM_TOS",
+            SubNamespace: "bucket_overview",
+            MetricName: metricName,
+            Period: period,
+            StartTime: startSec,
+            EndTime: endSec,
+            Instances: [{ Dimensions: [{ Name: "ResourceID", Value: bucket }] }],
+        },
+        accessKey: config.accessKeyId.trim(),
+        secretKey: config.secretAccessKey.trim(),
+        signal,
+    });
+    if (response.ResponseMetadata?.Error?.Message) {
+        throw new Error(response.ResponseMetadata.Error.Message);
+    }
+    const results = response.Result?.Data?.MetricDataResults || response.Data?.MetricDataResults || [];
+    const points = Array.isArray(results) ? results.flatMap((item: { DataPoints?: Array<{ Timestamp?: number; Value?: number }> }) => item.DataPoints || []) : [];
+    return points
+        .map((item: { Timestamp?: number; Value?: number }) => ({
+            time: normalizeTimeLabel(new Date((Number(item.Timestamp) || 0) * 1000).toISOString(), interval),
+            bytes: (Number(item.Value) || 0) * 1024 * 1024,
+        }))
+        .filter((point: CdnTrafficPoint) => point.time);
 }
 
 /** Kingsoft CDN GetDomainUsageData (KS3 AK/SK, AWS4-style open API). */
@@ -547,18 +1027,70 @@ async function fetchAwsCloudFrontFlux(config: ObjectStorageConfig, domain: strin
     const start = startOfRangeDate(startDate, back);
     const period = awsPeriod(interval);
     const cwHost = "monitoring.us-east-1.amazonaws.com";
+    const downloadXml = await fetchAwsCloudFrontMetricXml({
+        accessKeyId,
+        secretAccessKey,
+        distributionId,
+        metricName: "BytesDownloaded",
+        start,
+        end,
+        period,
+        signal,
+    });
+    const uploadXml = await fetchAwsCloudFrontMetricXml({
+        accessKeyId,
+        secretAccessKey,
+        distributionId,
+        metricName: "BytesUploaded",
+        start,
+        end,
+        period,
+        signal,
+    }).catch(() => "");
+
+    const series = parseAwsCloudFrontSeries(downloadXml, interval);
+    const uploadSeries = parseAwsCloudFrontSeries(uploadXml, interval);
+    if (!series.length) {
+        const sums = [...downloadXml.matchAll(/<Sum>([^<]+)<\/Sum>/gi)].map((match) => Number(match[1]) || 0);
+        const fallback = finalizeSeriesResult(
+            sums.map((bytes, index) => ({
+                time: timeLabelFromEnd(back, index, sums.length, interval),
+                bytes,
+            })),
+            interval,
+        );
+        return { ...fallback, uploadSeries: uploadSeries.length ? uploadSeries : undefined };
+    }
+    const cdn = finalizeSeriesResult(series, interval);
+    return {
+        ...cdn,
+        uploadSeries: uploadSeries.length ? maybeAggregateMonth(uploadSeries, interval) : undefined,
+    };
+}
+
+async function fetchAwsCloudFrontMetricXml(input: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    distributionId: string;
+    metricName: string;
+    start: Date;
+    end: Date;
+    period: string;
+    signal?: AbortSignal;
+}) {
+    const cwHost = "monitoring.us-east-1.amazonaws.com";
     const makeParams = (withRegionDim: boolean) => {
         const params = new URLSearchParams({
             Action: "GetMetricStatistics",
             Version: "2010-08-01",
             Namespace: "AWS/CloudFront",
-            MetricName: "BytesDownloaded",
-            StartTime: start.toISOString().replace(/\.\d{3}Z$/, "Z"),
-            EndTime: end.toISOString().replace(/\.\d{3}Z$/, "Z"),
-            Period: period,
+            MetricName: input.metricName,
+            StartTime: input.start.toISOString().replace(/\.\d{3}Z$/, "Z"),
+            EndTime: input.end.toISOString().replace(/\.\d{3}Z$/, "Z"),
+            Period: input.period,
             "Statistics.member.1": "Sum",
             "Dimensions.member.1.Name": "DistributionId",
-            "Dimensions.member.1.Value": distributionId,
+            "Dimensions.member.1.Value": input.distributionId,
         });
         if (withRegionDim) {
             params.set("Dimensions.member.2.Name", "Region");
@@ -566,7 +1098,6 @@ async function fetchAwsCloudFrontFlux(config: ObjectStorageConfig, domain: strin
         }
         return params;
     };
-
     let xml = "";
     for (const withRegion of [true, false]) {
         const queryPath = `/?${makeParams(withRegion).toString()}`;
@@ -576,35 +1107,27 @@ async function fetchAwsCloudFrontFlux(config: ObjectStorageConfig, domain: strin
             path: queryPath,
             service: "monitoring",
             region: "us-east-1",
-            accessKeyId,
-            secretAccessKey,
+            accessKeyId: input.accessKeyId,
+            secretAccessKey: input.secretAccessKey,
             body: "",
         });
-        xml = await httpText("GET", `https://${cwHost}${queryPath}`, { headers: cwHeaders, signal });
+        xml = await httpText("GET", `https://${cwHost}${queryPath}`, { headers: cwHeaders, signal: input.signal });
         if (/<Sum>/i.test(xml)) break;
     }
+    return xml;
+}
 
-    const datapoints = [...xml.matchAll(/<member>([\s\S]*?)<\/member>/gi)];
-    const series = datapoints
+function parseAwsCloudFrontSeries(xml: string, interval: CdnTrafficInterval) {
+    return [...xml.matchAll(/<member>([\s\S]*?)<\/member>/gi)]
         .map((match) => {
             const block = match[1];
-            const sum = Number(xmlTag(block, "Sum")) || 0;
-            const timestamp = normalizeTimeLabel(xmlTag(block, "Timestamp"), interval);
-            return { time: timestamp, bytes: sum };
+            return {
+                time: normalizeTimeLabel(xmlTag(block, "Timestamp"), interval),
+                bytes: Number(xmlTag(block, "Sum")) || 0,
+            };
         })
         .filter((point) => point.time)
         .sort((a, b) => a.time.localeCompare(b.time));
-    if (!series.length) {
-        const sums = [...xml.matchAll(/<Sum>([^<]+)<\/Sum>/gi)].map((match) => Number(match[1]) || 0);
-        return finalizeSeriesResult(
-            sums.map((bytes, index) => ({
-                time: timeLabelFromEnd(back, index, sums.length, interval),
-                bytes,
-            })),
-            interval,
-        );
-    }
-    return finalizeSeriesResult(series, interval);
 }
 
 function summarizeSeries(series: CdnTrafficPoint[]) {
@@ -791,14 +1314,28 @@ function finalizeSeriesResult(
     interval: CdnTrafficInterval,
     overrides?: Partial<CdnTrafficSummary>,
 ) {
-    const normalized = trimTrailingEmpty(clipSeriesToNow(maybeAggregateMonth(series, interval), interval));
+    const normalized = clipBreakdown(series, interval) || [];
     return {
         ...summarizeSeries(normalized),
-        downloadSeries: normalized,
         peakBandwidthBps: estimatePeakBandwidthBps(normalized, interval),
         interval,
         ...overrides,
         series: overrides?.series || normalized,
+    };
+}
+
+function clipBreakdown(series: CdnTrafficPoint[] | undefined, interval: CdnTrafficInterval) {
+    if (!series?.length) return undefined;
+    const normalized = trimTrailingEmpty(clipSeriesToNow(maybeAggregateMonth(series, interval), interval));
+    return normalized.length ? normalized : undefined;
+}
+
+function withClippedBreakdown(summary: CdnTrafficSummary, interval: CdnTrafficInterval): CdnTrafficSummary {
+    return {
+        ...summary,
+        downloadSeries: clipBreakdown(summary.downloadSeries, interval),
+        uploadSeries: clipBreakdown(summary.uploadSeries, interval),
+        originSeries: clipBreakdown(summary.originSeries, interval),
     };
 }
 
@@ -1120,6 +1657,25 @@ async function qiniuQBoxAuth(accessKey: string, secretKey: string, pathWithQuery
     return `QBox ${accessKey}:${bytesToUrlSafeBase64(signature)}`;
 }
 
+async function qiniuManagementAuth(input: {
+    accessKey: string;
+    secretKey: string;
+    method: string;
+    host: string;
+    pathWithQuery: string;
+    contentType?: string;
+    date?: string;
+    body?: string;
+}) {
+    let signing = `${input.method.toUpperCase()} ${input.pathWithQuery}\nHost: ${input.host}`;
+    if (input.contentType) signing += `\nContent-Type: ${input.contentType}`;
+    if (input.date) signing += `\nX-Qiniu-Date: ${input.date}`;
+    signing += "\n\n";
+    if (input.body && input.contentType !== "application/octet-stream") signing += input.body;
+    const signature = await hmacSha1Raw(input.secretKey, signing);
+    return `Qiniu ${input.accessKey}:${bytesToUrlSafeBase64(signature)}`;
+}
+
 async function aliyunRpcSignature(method: string, params: Record<string, string>, secret: string) {
     const canonical = Object.keys(params)
         .sort()
@@ -1173,15 +1729,19 @@ async function volcengineCdnApi(input: {
     accessKey: string;
     secretKey: string;
     signal?: AbortSignal;
+    host?: string;
+    service?: string;
+    region?: string;
+    version?: string;
 }) {
-    const host = "cdn.volcengineapi.com";
-    const region = "cn-north-1";
-    const service = "CDN";
+    const host = input.host || "cdn.volcengineapi.com";
+    const region = input.region || "cn-north-1";
+    const service = input.service || "CDN";
     const body = JSON.stringify(input.payload);
     const xDate = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
     const shortDate = xDate.slice(0, 8);
     const payloadHash = await sha256Hex(body);
-    const query = `Action=${input.action}&Version=2021-03-01`;
+    const query = `Action=${input.action}&Version=${input.version || "2021-03-01"}`;
     const canonicalHeaders = [
         `content-type:application/json`,
         `host:${host}`,
@@ -1219,14 +1779,17 @@ async function tencentCloudApi(input: {
     payload: Record<string, unknown>;
     secretId: string;
     secretKey: string;
+    region?: string;
     signal?: AbortSignal;
 }) {
     const payload = JSON.stringify(input.payload);
     const timestamp = Math.floor(Date.now() / 1000);
     const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
     const hashedPayload = await sha256Hex(payload);
-    const canonicalHeaders = `content-type:application/json; charset=utf-8\nhost:${input.host}\nx-tc-action:${input.action.toLowerCase()}\n`;
-    const signedHeaders = "content-type;host;x-tc-action";
+    const canonicalHeaders = input.region
+        ? `content-type:application/json; charset=utf-8\nhost:${input.host}\nx-tc-action:${input.action.toLowerCase()}\nx-tc-region:${input.region}\n`
+        : `content-type:application/json; charset=utf-8\nhost:${input.host}\nx-tc-action:${input.action.toLowerCase()}\n`;
+    const signedHeaders = input.region ? "content-type;host;x-tc-action;x-tc-region" : "content-type;host;x-tc-action";
     const canonicalRequest = ["POST", "/", "", canonicalHeaders, signedHeaders, hashedPayload].join("\n");
     const credentialScope = `${date}/${input.service}/tc3_request`;
     const stringToSign = ["TC3-HMAC-SHA256", String(timestamp), credentialScope, await sha256Hex(canonicalRequest)].join("\n");
@@ -1244,6 +1807,7 @@ async function tencentCloudApi(input: {
             "X-TC-Action": input.action,
             "X-TC-Timestamp": String(timestamp),
             "X-TC-Version": input.version,
+            ...(input.region ? { "X-TC-Region": input.region } : {}),
         },
         body: payload,
         signal: input.signal,
