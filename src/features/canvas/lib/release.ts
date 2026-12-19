@@ -9,8 +9,9 @@ export function parseChangelog(content: string): ReleaseInfo[] {
         .split(/^## /m)
         .slice(1)
         .map((block) => {
-            const [title = "", ...lines] = block.trim().split("\n");
-            const [, version = title.trim(), date = ""] = title.match(/^(.+?)(?:\s+-\s+(.+))?$/) || [];
+            const [title = "", ...lines] = block.trim().split(/\r?\n/);
+            const heading = title.trim();
+            const [, version = heading, date = ""] = heading.match(/^(.+?)(?:\s+-\s+(.+))?$/) || [];
             return {
                 version: version.trim(),
                 date: date.trim(),
