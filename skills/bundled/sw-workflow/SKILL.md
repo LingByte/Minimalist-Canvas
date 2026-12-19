@@ -49,13 +49,12 @@ story-bible 模板与各阶段工作单见 [reference.md](reference.md)；跨语
 
 **参照类 skill 何时进入**：
 - `sw-american-case-studies`：阶段 1–2 找同类型片单和陈词滥调；阶段 6 对照同类型高潮。
-- `chekhov-dramaturgy`、`ozu-screenplay-style`：写反高潮、多主人公、家庭题材、"事件画外反应画内"时，从阶段 2 起作为结构与语气的样板。
 - 戏曲四个 skill（`sw-chinese-opera-banqiang`、`sw-chinese-opera-qupai` 与两个 `-cases`）：项目是戏曲时不走本节的长片阶段表，改走三之三的 X 表或 Q 表；两个方法 skill 开头的媒介边界表决定通用 skill 哪几层能用。
 - `sw-japanese-screenwriting`、`sw-korean-french-screenwriting`：片段优先、主题后置、类型承诺、集体创作等替代路径；用户明确不走三幕经典设计时在阶段 1 就引入。
 - `sw-truby-anatomy`（有机故事解剖）：页码地图与有机骨架并排——阶段 2 的 BS2 板定稿后做有机校验（七大步骤倒查＋22 步骤中段组件）；阶段 3 人物表配四角对立工作单；阶段 4 步骤大纲的结构位置列可标 22 步骤名＋线号；阶段 6 中段松散跑它的诊断十问。契诃夫／小津式反高潮、多主人公项目与剧集项目不适用其中心对决组件。
 - `sw-genre-anatomy`（类型解剖）：阶段 0 定主类型与副类型；阶段 1 主控思想对照该类型的人生哲学；阶段 2 结构定稿后过该类型的节拍表，跑混合类型工作单；阶段 3 人物表对照该类型的主角／对手模板；阶段 6 跑类型诊断 12 问。剧集只取它标明的四处剧集结论，戏曲与反高潮项目不套节拍表。
 - `sw-character-bio`（人物小传与人物表）：只管人物文档。先过它的分流表，判断这个媒介、这个读者要不要交人物文档、交哪一种（没有交付对象时写工作稿；英美 spec 长片不随剧本交；日本剧本大赛交人物表，韩国剧本公募的企划案有人物栏，各地征稿与申报的要求在它的第一、五节）；阶段 3 与 S2 出工作稿，S3 出交付稿；已有初稿的项目可用它第八节的核对表让小传与现稿对账。戏曲项目只取人物表体例，行当仍按戏曲 skill。
-- 剧集类 skill（`sw-series-structure`、`sw-series-engine-bible`、`sw-writers-room`、`sw-sitcom-comedy`、`sw-chinese-series-practice`、`succession-series-writing`、`sw-series-case-studies`）：只在入口路径判为剧集时进入，走三之二的剧集阶段表。
+- 剧集类 skill（`sw-series-structure`、`sw-series-engine-bible`、`sw-writers-room`、`sw-sitcom-comedy`、`sw-chinese-series-practice`、`sw-series-case-studies`）：只在入口路径判为剧集时进入，走三之二的剧集阶段表。
 
 **阶段可以回退**：阶段 5 发现对白写不动，通常是阶段 3 的人物或阶段 1 的前提有洞，回去补，然后在决策日志记一笔。
 
@@ -91,7 +90,7 @@ story-bible 模板与各阶段工作单见 [reference.md](reference.md)；跨语
 | S6 | 初稿与改稿 | `sw-dialogue` ＋ `sw-format-adaptation` ＋ `sw-writers-room`（接 note） | 剧本文件（teaser / ACT 标记或 day 标记）、页数、warm read 与 cold read 记录 | 页数在格式区间内（一小时 48–63、半小时单机 ≈30、多机 ≈50）；cold read 能答"下一集是什么" |
 | S7 | 提交 / 行业 | `sw-industry-business`（美国）/ `sw-chinese-series-practice`（国内：立项、备案、审查、交付节点） | pitch 20 分钟稿、leave-behind 一页、目标平台清单 | 一次会议只 pitch 一个；国产剧过内容与技术两道审查的自检 |
 
-**参照类 skill 何时进入**：`succession-series-writing`（流媒体群像、隐形幕、季形对称、结局工程）从 S2 起作样板；`sw-series-case-studies`（West Wing 四幕、Sopranos pilot、Downton 多线、Fleabag 六集季、Calvisi 八个 pilot 节拍表、坂元裕二、卢熙京）在 S1 找同类 comp、S4 对照节拍。`chekhov-dramaturgy` 与 `ozu-screenplay-style` 是**跨阶段表通用参照**（不专属长片）：写反高潮、多主人公、家庭题材、"事件画外反应画内"时，剧集线从 S2 起同样调用，但先过 `ozu-screenplay-style` 二之 1 与二之 14 的容量前件与剧集换算。**长片 skill 的媒介无关部分照用**：对白、场景价值转折、三维人物、前提——不要因为是剧集就跳过它们。
+**参照类 skill 何时进入**：`sw-series-case-studies`（West Wing 四幕、Sopranos pilot、Downton 多线、Fleabag 六集季、Calvisi 八个 pilot 节拍表、坂元裕二、卢熙京）在 S1 找同类 comp、S4 对照节拍。**长片 skill 的媒介无关部分照用**：对白、场景价值转折、三维人物、前提——不要因为是剧集就跳过它们。
 
 **S5 的两套场级工具分工**：剧集的场级方法**优先用 `sw-series-structure` 六的五件套**（一场一个目的、进出点、价值转折、信息差、下一场的钩），破 beat sheet 与写 outline 时逐场过；`sw-scene-craft` 的**演示板 40 卡与"删掉会怎样"在 outline 成形后补一遍**（40 卡按本季集数摊，不是每集 40 卡），用来删无转折场。两套都不跑才算漏步骤，只跑五件套不算。
 

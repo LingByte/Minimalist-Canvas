@@ -100,7 +100,7 @@ reference.md／reference-documents.md／reference-samples.md 都是查表用的�
 
 **17. "Big does not have to mean shallow."** 三条加大法（同章）：**换职业**（Sopranos 的起源只改了一处：职业）、**换地点**、**换时代**。反向立场（Miller ch1–2）：**"having great characters trumps high concept every time"**。（三例全文与 Miller 的论据见 reference.md 七）
 
-**18. 记账式单元：每集"解决掉"的事，必须在后面某一集留下一笔要兑付的账。**（本 pack 的推广，把 Succession S1 的季层做法下放到集层——原规则是"季终十条线全部落子，但每条落子都生成下一季的债务：Greg 的复印件、Tom 的邮轮、Roman 的过失致死、Shiv 的双重效忠"，见 `succession-series-writing`。）
+**18. 记账式单元：每集"解决掉"的事，必须在后面某一集留下一笔要兑付的账。**（季终可以把各条线落子，但每条落子都要生成下一阶段的债务，而不是清零。）
 
 一般的案件剧到第 12 集开始重复，原因是每集结案等于清零。把"结案"改成"记账"就不会：本集签成的协议、保下的人、压住的投诉，都在账上留一个条目，由后面指定的某一集兑付。排大纲时给每条账目写成一行 `第 N 集做了什么 → 第 M 集谁付账`，M 必须是具体集号。一季里这样的账 6–10 笔为宜，过少则各集仍是孤岛，过多则观众记不住。
 

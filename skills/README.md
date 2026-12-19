@@ -9,9 +9,6 @@ The app ships vendored screenwriting skills under `skills/bundled/` (loaded as `
 | [shuohao-skills](https://github.com/eternityspring/shuohao-skills) | Novel → outline / characters / art / script / staging / storyboard |
 | [drama-skills](https://github.com/zenstory-ai/drama-skills) | Short-drama pipeline (write / storyboard / prompts / review…) |
 | [screenwriting-skills](https://github.com/jtydhr88/screenwriting-skills) | Craft skills (structure, dialogue, series bible, …) |
-| [shanyin-screenwriting-master](https://github.com/Shanyin-ai/shanyin-screenwriting-master) | Full-format screenwriting master |
-| [story-to-script](https://github.com/oleo17/story-to-script) | Duration-budgeted script writer |
-| [write-screenplay-skill](https://github.com/egguy886/write-screenplay-skill) | Commercial short-drama / overseas screenplay |
 
 Refresh from GitHub:
 
@@ -58,7 +55,7 @@ You can still drop extra folders under `{storageRoot}/skills/<name>/SKILL.md`, o
 
 ```bash
 # Example (macOS Tauri data dir; adjust to your storageRoot)
-cp -R skills/script-generation \
+cp -R skills/bundled/script-writing \
   "$HOME/Library/Application Support/com.lingbyte.minimalist-canvas/skills/"
 ```
 

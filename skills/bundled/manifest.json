@@ -1,6 +1,6 @@
 {
   "generatedAt": "2026-11-30T01:46:06.957Z",
-  "count": 64,
+  "count": 57,
   "skills": [
     {
       "name": "adaptation-writing",
@@ -11,11 +11,6 @@
       "name": "character-refs",
       "source": "shuohao-skills",
       "path": "bundled/character-refs"
-    },
-    {
-      "name": "chekhov-dramaturgy",
-      "source": "screenwriting-skills",
-      "path": "bundled/chekhov-dramaturgy"
     },
     {
       "name": "interactive-film",
@@ -68,24 +63,9 @@
       "path": "bundled/novel-storyboard"
     },
     {
-      "name": "ozu-screenplay-style",
-      "source": "screenwriting-skills",
-      "path": "bundled/ozu-screenplay-style"
-    },
-    {
       "name": "play-world",
       "source": "local",
       "path": "bundled/play-world"
-    },
-    {
-      "name": "screenwriting-master",
-      "source": "_shanyin_extract",
-      "path": "bundled/screenwriting-master"
-    },
-    {
-      "name": "script-generation",
-      "source": "local",
-      "path": "bundled/script-generation"
     },
     {
       "name": "script-writing",
@@ -178,19 +158,9 @@
       "path": "bundled/story-review"
     },
     {
-      "name": "story-to-script",
-      "source": "story-to-script",
-      "path": "bundled/story-to-script"
-    },
-    {
       "name": "storyboard-craft",
       "source": "local",
       "path": "bundled/storyboard-craft"
-    },
-    {
-      "name": "succession-series-writing",
-      "source": "screenwriting-skills",
-      "path": "bundled/succession-series-writing"
     },
     {
       "name": "sw-american-case-studies",
@@ -316,11 +286,6 @@
       "name": "translation-craft",
       "source": "local",
       "path": "bundled/translation-craft"
-    },
-    {
-      "name": "write-screenplay",
-      "source": "write-screenplay-skill",
-      "path": "bundled/write-screenplay"
     }
   ]
 }

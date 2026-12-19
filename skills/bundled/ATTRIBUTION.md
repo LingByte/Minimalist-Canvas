@@ -3,16 +3,12 @@
 These packages are vendored for offline use in Minimalist Canvas. Licenses remain with upstream authors.
 
 - `character-refs` ← `shuohao-skills`
-- `chekhov-dramaturgy` ← `screenwriting-skills`
 - `novel-art` ← `shuohao-skills`
 - `novel-characters` ← `shuohao-skills`
 - `novel-outline` ← `shuohao-skills`
 - `novel-script` ← `shuohao-skills`
 - `novel-staging` ← `shuohao-skills`
 - `novel-storyboard` ← `shuohao-skills`
-- `ozu-screenplay-style` ← `screenwriting-skills`
-- `screenwriting-master` ← `_shanyin_extract`
-- `script-generation` ← `local`
 - `short-drama` ← `drama-skills`
 - `short-drama-assets` ← `drama-skills`
 - `short-drama-breakdown` ← `drama-skills`
@@ -25,8 +21,6 @@ These packages are vendored for offline use in Minimalist Canvas. Licenses remai
 - `short-drama-storyboard` ← `drama-skills`
 - `short-drama-video-prompts` ← `drama-skills`
 - `short-drama-write` ← `drama-skills`
-- `story-to-script` ← `story-to-script`
-- `succession-series-writing` ← `screenwriting-skills`
 - `sw-american-case-studies` ← `screenwriting-skills`
 - `sw-character-bio` ← `screenwriting-skills`
 - `sw-character-conflict` ← `screenwriting-skills`
@@ -51,12 +45,8 @@ These packages are vendored for offline use in Minimalist Canvas. Licenses remai
 - `sw-truby-anatomy` ← `screenwriting-skills`
 - `sw-workflow` ← `screenwriting-skills`
 - `sw-writers-room` ← `screenwriting-skills`
-- `write-screenplay` ← `write-screenplay-skill`
 
 Upstream repos:
 - https://github.com/eternityspring/shuohao-skills
 - https://github.com/zenstory-ai/drama-skills
 - https://github.com/jtydhr88/screenwriting-skills
-- https://github.com/Shanyin-ai/shanyin-screenwriting-master
-- https://github.com/oleo17/story-to-script
-- https://github.com/egguy886/write-screenplay-skill

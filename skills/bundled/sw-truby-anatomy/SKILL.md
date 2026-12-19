@@ -177,7 +177,7 @@ description: Organic story anatomy from John Truby's The Anatomy of Story (有�
 5. **阶段 5 写作中**：卡在第二幕→跑第十节前三问。
 6. **阶段 6**：中段十问＋道德议题链逐环检查（第七节 1–10 环）。
 
-**何时不用本 skill**：短片与独幕剧走七步即可；契诃夫／小津式反高潮与多主人公项目（`chekhov-dramaturgy`、`ozu-screenplay-style`）没有中心对决，19–21 步骤不适用；剧集项目走 `sw-workflow` 剧集阶段表，以 act out 引擎为单位，不硬套 22 步骤（S5 的场级工具优先级见该表）。戏曲项目不进入（媒介边界见 `sw-chinese-opera-banqiang`）。
+**何时不用本 skill**：短片与独幕剧走七步即可；反高潮与多主人公项目没有中心对决，19–21 步骤不适用；剧集项目走 `sw-workflow` 剧集阶段表，以 act out 引擎为单位，不硬套 22 步骤（S5 的场级工具优先级见该表）。戏曲项目不进入（媒介边界见 `sw-chinese-opera-banqiang`）。
 
 ## 十二、反模式
 

@@ -13,7 +13,7 @@ description: Episode and season structure for TV series (剧集单集与季的�
 
 本 pack 用的英文术语、严敏中译本的官方译名与一句话定义的四列对照表见 [reference.md](reference.md) 第十二节（含 log line＝"计程绳"、staff writer＝"试用编剧"两处怪译，以及"晚进早出"与 enter late, leave early 同名反义的警告）。
 
-**不在本 skill 里**：series engine / franchise / bible / pilot 类型与卖法 → `sw-series-engine-bible`；半小时喜剧的笑点与格式 → `sw-sitcom-comedy`；编剧室流程与文档链 → `sw-writers-room`；国产剧集数体量与分集体系 → `sw-chinese-series-practice`；逐集结构表全文 → `sw-series-case-studies` / `succession-series-writing`。媒介无关的工艺不重写：**场景价值转折见 `sw-scene-craft`，对白见 `sw-dialogue`，三幕范式与情节点见 `sw-story-structure`。**
+**不在本 skill 里**：series engine / franchise / bible / pilot 类型与卖法 → `sw-series-engine-bible`；半小时喜剧的笑点与格式 → `sw-sitcom-comedy`；编剧室流程与文档链 → `sw-writers-room`；国产剧集数体量与分集体系 → `sw-chinese-series-practice`；逐集结构表全文 → `sw-series-case-studies`。媒介无关的工艺不重写：**场景价值转折见 `sw-scene-craft`，对白见 `sw-dialogue`，三幕范式与情节点见 `sw-story-structure`。**
 ## 按任务读哪几节（不要通读）
 
 本节 38 KB，逐节读完通常是浪费。按手上的任务只读对应几节：
