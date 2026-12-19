@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { CloudUpload, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { EmptyState } from "@canvas/components/ui/empty-state";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import {
     cancelCloudUpload,
@@ -69,7 +70,7 @@ export function CloudUploadProgress({
     const hasFailed = progress.failedCount > 0;
     const hasJobs = progress.count > 0;
     const positionClass =
-        variant === "page" ? "fixed bottom-6 right-6" : variant === "toolbar" ? "relative" : "absolute bottom-[88px] right-5";
+        variant === "page" ? "fixed bottom-6 right-6" : variant === "toolbar" ? "relative" : "absolute right-4 top-[68px]";
 
     const updatePanelPos = () => {
         const button = buttonRef.current;
@@ -163,14 +164,12 @@ export function CloudUploadProgress({
                         <div className="h-full rounded-full transition-[width] duration-150" style={{ width: `${percent}%`, background: theme.node.activeStroke }} />
                     </div>
                 </div>
-            ) : (
+            ) : hasFailed || hasJobs ? (
                 <div className="mt-2 text-xs" style={{ color: theme.node.muted }}>
-                    {hasFailed
-                        ? t("canvas.cloudUpload.failedHint")
-                        : hasJobs
-                          ? t("canvas.cloudUpload.pendingTitle")
-                          : t("canvas.cloudUpload.empty")}
+                    {hasFailed ? t("canvas.cloudUpload.failedHint") : t("canvas.cloudUpload.pendingTitle")}
                 </div>
+            ) : (
+                <EmptyState compact className="mt-1 py-3" description={t("canvas.cloudUpload.empty")} />
             )}
 
             {jobs.length ? (

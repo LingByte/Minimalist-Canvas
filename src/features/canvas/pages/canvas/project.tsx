@@ -5211,8 +5211,9 @@ function InfiniteCanvasPage() {
 
                 <CanvasZoomControls scale={viewport.k} onScaleChange={setZoomScale} onReset={resetViewport} onFit={() => setViewport(viewportToFitNodes(nodesRef.current, size))} onArrange={arrangeNodes} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
                 </>
-                ) : null}
-                <CloudUploadProgress />
+                ) : (
+                    <CloudUploadProgress />
+                )}
                 <CanvasToolsDrawer
                     open={toolsDrawerOpen}
                     onOpenChange={setToolsDrawerOpen}

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Segmented, Switch } from "antd";
 import { Blocks, BookOpen, CircleDot, Clapperboard, FolderOpen, Grid2x2, Group, Hand, History, Image as ImageIcon, Info, ListVideo, Moon, MousePointer2, Music2, Palette, Puzzle, Redo2, Settings2, Square, Sun, Trash2, Type, Undo2, Video, Wrench } from "lucide-react";
 
+import { CloudUploadProgress } from "@canvas/components/canvas/cloud-upload-progress";
 import { canvasThemes, type CanvasBackgroundMode, type CanvasColorTheme, type CanvasTheme } from "@canvas/lib/canvas-theme";
 import { getNodePluginId, listNodeDefinitions, useNodeRegistryVersion } from "@canvas/lib/canvas/node-registry";
 import { useGenerationLogsBadgeStore } from "@canvas/stores/use-generation-logs-badge-store";
@@ -211,6 +212,17 @@ export function CanvasToolbar({
                         ) : null}
                     </span>
                 ) : null}
+                <CloudUploadProgress
+                    variant="toolbar"
+                    toolbar={{
+                        hovered,
+                        hoverStyle,
+                        activeStyle,
+                        wrapRef,
+                        onTipX: setTipX,
+                        onHover: setHovered,
+                    }}
+                />
                 {onToolsOpenChange ? (
                     <ToolbarButton
                         id="tool-tools"
@@ -455,6 +467,9 @@ function toolLabel(id: string, t: (key: string) => string) {
     if (id === "tool-style") return t("canvas.toolbar.appearance");
     if (id === "tool-delete") return t("canvas.deleteSelected");
     if (id === "tool-skills") return t("canvas.toolbar.skills");
+    if (id === "tool-logs") return t("canvas.toolbar.logs");
+    if (id === "tool-prompts") return t("canvas.toolbar.prompts");
+    if (id === "tool-cloud-upload") return t("canvas.cloudUpload.title");
     return "";
 }
 
