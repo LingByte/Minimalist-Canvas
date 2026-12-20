@@ -1,5 +1,6 @@
 import type { HarnessEnvironment } from "../contracts";
 import { parseJsonObject } from "../json-extract";
+import { LONGFORM } from "../paths";
 import { requireCrewRole, type CrewRoleId } from "./roles";
 import type { CrewTraceStep } from "./events";
 
@@ -14,6 +15,35 @@ const TRAJECTORY_PATH = ".minimalist/harness/trajectories.jsonl";
 
 export function createCrewRun(): CrewRun {
     return { id: `crew_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, trace: [] };
+}
+
+/** Keep unparsable crew output so a long draft is never lost to a parse failure. */
+async function keepFailedOutput(
+    env: HarnessEnvironment,
+    runId: string,
+    role: CrewRoleId,
+    parts: Array<["raw" | "repaired", string]>,
+): Promise<string[]> {
+    const written: string[] = [];
+    const stem = runId.replace(/[^A-Za-z0-9_.-]+/g, "-");
+    for (const [label, text] of parts) {
+        const path = `${LONGFORM.failedOutputDir}/${stem}.${label}.md`;
+        try {
+            await env.files.writeText(
+                path,
+                [
+                    `<!-- crew role: ${role} · ${label} · chars: ${text.length} · at: ${new Date().toISOString()} -->`,
+                    "",
+                    text,
+                    "",
+                ].join("\n"),
+            );
+            written.push(path);
+        } catch {
+            // best effort: diagnostics must not mask the original failure
+        }
+    }
+    return written;
 }
 
 /**
@@ -153,6 +183,13 @@ async function repairCrewJson<T extends Record<string, unknown>>(
             signal: env.signal,
         });
         const repaired = parseJsonObject<T>(repairedText);
+        const failedPaths = repaired ? [] : await keepFailedOutput(env, runId, role.id, [
+            ["raw", raw],
+            ["repaired", repairedText],
+        ]);
+        const failedError = repaired
+            ? undefined
+            : `invalid-json-after-repair${failedPaths.length ? ` (raw output kept: ${failedPaths.join(", ")})` : ""}`;
         env.onSubAgent?.({
             type: "end",
             runId,
@@ -160,7 +197,7 @@ async function repairCrewJson<T extends Record<string, unknown>>(
             titleZh: `${role.titleZh} JSON 修复`,
             model,
             text: repairedText.slice(0, 1600),
-            error: repaired ? undefined : "invalid-json-after-repair",
+            error: failedError,
         });
         await appendTrajectory(env, {
             at: new Date().toISOString(),
@@ -172,6 +209,7 @@ async function repairCrewJson<T extends Record<string, unknown>>(
             userChars: raw.length,
             outputChars: repairedText.length,
             error: repaired ? undefined : "invalid-json-after-repair",
+            failedPaths: failedPaths.length ? failedPaths : undefined,
         });
         return repaired;
     } catch (error) {
