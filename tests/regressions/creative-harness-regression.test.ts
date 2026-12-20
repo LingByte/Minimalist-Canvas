@@ -315,7 +315,8 @@ describe("creative harness parity", () => {
         // Prose stays the draft; observations live beside it
         expect(await files.readText(".minimalist/reviews/chapter-01.md")).toContain("城门咒");
         const crew = (result.meta?.crew as Array<{ role: string }>) || [];
-        expect(crew.map((step) => step.role)).toEqual(["planner", "composer", "writer", "settler", "auditor", "validator"]);
+        // The ledger is validated before anything derives from it (auditor included).
+        expect(crew.map((step) => step.role)).toEqual(["planner", "composer", "writer", "settler", "validator", "auditor"]);
     });
 
     it("keeps sub-agent sessions isolated from parent chat", async () => {
@@ -1415,5 +1416,180 @@ describe("creative harness parity", () => {
         });
         expect(result.ok).toBe(false);
         expect(result.error).toMatch(/held_not_found/);
+    });
+
+    /** Dispatch by prompt text: repair settler (its prompt also mentions 确认的矛盾) → adjudicator → validator → first settler → rest. */
+    function crewStub(overrides: {
+        validator?: (call: number) => string;
+        adjudicate?: () => string;
+        repairSettle?: () => string;
+        settle?: () => string;
+    }) {
+        let validatorCalls = 0;
+        return async ({ system, user }: { system: string; user: string }) => {
+            if (user.includes("重新输出完整结算")) {
+                return (
+                    overrides.repairSettle?.() ??
+                    JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: B\n库存: 精英狼尸×1", hooksMd: "# hooks\n", observations: [] })
+                );
+            }
+            if (user.includes("确认的矛盾")) return overrides.adjudicate ? overrides.adjudicate() : JSON.stringify({ contradictions: [] });
+            if (system.includes("Validator") || system.includes("校验代理")) {
+                validatorCalls += 1;
+                return (
+                    overrides.validator?.(validatorCalls) ??
+                    JSON.stringify({ ok: true, issues: [], contradictions: [], reconciliationRequired: false })
+                );
+            }
+            if (system.includes("Settler") || system.includes("结算代理")) {
+                return (
+                    overrides.settle?.() ??
+                    JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: B\n库存: 三具尸体", hooksMd: "# hooks\n", observations: [] })
+                );
+            }
+            if (system.includes("Planner") || system.includes("规划代理")) {
+                return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+            }
+            if (system.includes("Composer") || system.includes("编排代理")) {
+                return JSON.stringify({ packageMd: "pkg", selected: [], dropped: [] });
+            }
+            if (system.includes("Writer") || system.includes("写作代理")) return "# 开端\n\n他走了。";
+            if (system.includes("Auditor") || system.includes("审稿代理")) return JSON.stringify({ observations: [] });
+            return "{}";
+        };
+    }
+
+    it("write_chapters commits when adjudication finds no confirmed contradiction behind a block", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "adj",
+                files,
+                llm: crewStub({
+                    validator: () => JSON.stringify({ ok: false, issues: ["沈雾是否在观众席正文无法核实"], reconciliationRequired: true }),
+                }),
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(true);
+        const obs = (result.observations || []).join(" ");
+        expect(obs).toContain("没有确认的矛盾");
+        expect(obs).toContain("无法核实");
+    });
+
+    it("write_chapters trusts a validator that lists its contradictions itself", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "selfconf",
+                files,
+                llm: crewStub({
+                    validator: () =>
+                        JSON.stringify({ ok: false, issues: ["精度差异"], contradictions: [], reconciliationRequired: true }),
+                    adjudicate: () => {
+                        throw new Error("adjudication must be skipped when the validator supplies contradictions");
+                    },
+                }),
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(true);
+    });
+
+    it("write_chapters re-settles the ledger from confirmed contradictions before holding", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        let repairCalls = 0;
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "repair",
+                files,
+                llm: crewStub({
+                    validator: (call) =>
+                        call === 1
+                            ? JSON.stringify({ ok: false, issues: ["库存多算两具已消耗的尸体"], reconciliationRequired: true })
+                            : JSON.stringify({ ok: true, issues: [], contradictions: [], reconciliationRequired: false }),
+                    adjudicate: () => JSON.stringify({ contradictions: ["新状态库存仍计三具尸体，正文已消耗两具"] }),
+                    repairSettle: () => {
+                        repairCalls += 1;
+                        return JSON.stringify({
+                            summaryLine: "- 第1章",
+                            currentStateMd: "# state\nloc: B\n库存: 精英狼尸×1",
+                            hooksMd: "# hooks\n",
+                            observations: [],
+                        });
+                    },
+                }),
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(repairCalls).toBe(1);
+        const state = await files.readText(".minimalist/current-state.md");
+        expect(state).toContain("精英狼尸×1");
+        expect(state).not.toContain("三具尸体");
+        expect((result.observations || []).join(" ")).toContain("重算账本");
+    });
+
+    it("write_chapters holds after a repair round that still contradicts", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        let repairCalls = 0;
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "stillbad",
+                files,
+                llm: crewStub({
+                    validator: () => JSON.stringify({ ok: false, issues: ["正文与旧状态冲突"], reconciliationRequired: true }),
+                    adjudicate: () => JSON.stringify({ contradictions: ["正文与旧状态冲突"] }),
+                    repairSettle: () => {
+                        repairCalls += 1;
+                        return JSON.stringify({
+                            summaryLine: "- 第1章",
+                            currentStateMd: "# state\nloc: B\n库存: 三具尸体",
+                            hooksMd: "# hooks\n",
+                            observations: [],
+                        });
+                    },
+                }),
+            },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.meta?.reconciliationRequired).toBe(true);
+        expect(result.meta?.settlementRepaired).toBe(true);
+        expect(repairCalls).toBe(1);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+        const review = await files.readText(".minimalist/reviews/chapter-01.hold.md");
+        expect(review).toContain("正文与旧状态冲突");
+        expect(review).toContain("仍有确认矛盾");
+    });
+
+    it("revalidate_held_chapter commits when adjudication clears an over-cautious block", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: {
+                projectId: "heldadj",
+                files,
+                llm: async ({ system, user }) => {
+                    if (user.includes("确认的矛盾")) return JSON.stringify({ contradictions: [] });
+                    if (system.includes("Validator") || system.includes("校验代理")) {
+                        return JSON.stringify({ ok: false, issues: ["沈雾位置无法核实"], reconciliationRequired: true });
+                    }
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: 城外", hooksMd: "# hooks\n", observations: [] });
+                    }
+                    return "{}";
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(true);
+        expect((result.observations || []).join(" ")).toContain("没有确认的矛盾");
     });
 });

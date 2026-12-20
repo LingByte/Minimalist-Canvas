@@ -148,6 +148,203 @@ async function holdChapter(
     return [holdPath, holdReview];
 }
 
+type ChapterSettlement = {
+    summaryLine?: string;
+    currentStateMd?: string;
+    hooksMd?: string;
+    observations?: string[];
+    characterMatrixMd?: string;
+    hookOps?: HookOps;
+};
+
+type ValidatorRound = {
+    blocked: boolean;
+    issues: string[];
+    /** Confirmed contradictions when the validator listed them itself. */
+    contradictions?: string[];
+    insufficientExcerpt: boolean;
+    /** false when the validator produced no parsable verdict. */
+    answered: boolean;
+};
+
+type SettlementVerdict = {
+    blocked: boolean;
+    confirmed: string[];
+    issues: string[];
+    notes: string[];
+    repaired: boolean;
+};
+
+const VALIDATOR_TASK_WRITE =
+    "核实结算代理刚写的新状态：每一条断言都要能在正文或旧状态里找到依据。只有新账本的断言与正文或旧账本明确冲突时才置 reconciliationRequired=true；无法核实、精度差异、可由结算修正的差异写入 issues 但不要阻断。";
+const VALIDATOR_TASK_REVALIDATE = (chapterNumber: number) =>
+    `复核第 ${chapterNumber} 章扣留稿。下面是正文全文；旧账本是本章提交前的状态，本章尚未结算，结算会在提交后重跑。只有当正文与旧账本明确矛盾、无法靠后续结算修正时才置 reconciliationRequired=true；可由结算修正的差异写入 issues 即可。`;
+
+async function runValidator(
+    env: HarnessEnvironment,
+    crew: CrewRun,
+    input: { task: string; currentState: string; hooks: string; newState: string; body: string },
+): Promise<ValidatorRound> {
+    const validation = await runCrewJson<{
+        ok?: boolean;
+        issues?: string[];
+        contradictions?: string[];
+        reconciliationRequired?: boolean;
+        insufficientExcerpt?: boolean;
+    }>(
+        env,
+        crew,
+        "validator",
+        [
+            "—— 任务 ——",
+            input.task,
+            "—— 旧状态 ——",
+            input.currentState.slice(0, VALIDATOR_STATE_LIMIT),
+            "—— 伏笔 ——",
+            input.hooks.slice(0, VALIDATOR_STATE_LIMIT),
+            input.newState ? "—— 新状态（结算代理刚写）——" : "",
+            input.newState.slice(0, VALIDATOR_STATE_LIMIT),
+            "—— 正文（用于核实）——",
+            input.body.slice(0, VALIDATOR_BODY_LIMIT),
+        ]
+            .filter(Boolean)
+            .join("\n\n"),
+    );
+    if (!validation) return { blocked: false, issues: [], insufficientExcerpt: false, answered: false };
+    return {
+        blocked: Boolean(validation.reconciliationRequired) || validation.ok === false,
+        issues: validation.issues || [],
+        contradictions: Array.isArray(validation.contradictions)
+            ? validation.contradictions.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim())
+            : undefined,
+        insufficientExcerpt: Boolean(validation.insufficientExcerpt),
+        answered: true,
+    };
+}
+
+/**
+ * Validators tend to list "cannot verify" observations and still flip reconciliationRequired.
+ * Ask once more, narrowly, which of their own issues are confirmed contradictions.
+ * Returns null when the answer is unusable; callers then fall back to the full issue list.
+ */
+async function adjudicateContradictions(env: HarnessEnvironment, crew: CrewRun, issues: string[]): Promise<string[] | null> {
+    if (!issues.length) return [];
+    const verdict = await runCrewJson<{ contradictions?: unknown }>(
+        env,
+        crew,
+        "validator",
+        [
+            "—— 任务 ——",
+            "上一轮校验列出了下面的意见。请只挑出其中【确认的矛盾】：新账本的断言与正文或旧账本明确冲突。无法核实、精度差异、表述含糊、可由结算修正的差异，都不算确认矛盾。没有确认矛盾就输出空数组。",
+            "输出 JSON：{contradictions:string[]}，每条写明冲突的两方与正文证据。",
+            "—— 上一轮意见 ——",
+            ...issues.map((o, i) => `${i + 1}. ${o}`),
+        ].join("\n\n"),
+    );
+    if (!verdict || !Array.isArray(verdict.contradictions)) return null;
+    return verdict.contradictions
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim());
+}
+
+/** Confirmed contradictions usually live in the settler's ledger rather than the prose: let it redo the books once. */
+async function resettleWithCorrections(
+    env: HarnessEnvironment,
+    crew: CrewRun,
+    input: { chapterNumber: number; currentState: string; hooks: string; body: string; corrections: string[] },
+): Promise<ChapterSettlement | null> {
+    return runCrewJson<ChapterSettlement>(
+        env,
+        crew,
+        "settler",
+        [
+            `章号：${input.chapterNumber}`,
+            "—— 旧 current-state ——",
+            input.currentState,
+            "—— 旧 hooks ——",
+            input.hooks,
+            "—— 本章正文 ——",
+            input.body.slice(0, 12000),
+            "—— 上一轮结算被校验代理确认的矛盾，请逐条修正后重新输出完整结算 ——",
+            ...input.corrections.map((item, i) => `${i + 1}. ${item}`),
+        ].join("\n\n"),
+    );
+}
+
+function passVerdict(issues: string[], notes: string[], repaired = false): SettlementVerdict {
+    return { blocked: false, confirmed: [], issues, notes, repaired };
+}
+
+/**
+ * validate → adjudicate → (ledger repair → validate → adjudicate) → hold or pass.
+ * A hold is reserved for contradictions that survive one settlement repair.
+ */
+async function validateAndRepairSettlement(
+    env: HarnessEnvironment,
+    crew: CrewRun,
+    input: { chapterNumber: number; currentState: string; hooks: string; body: string; settle: ChapterSettlement },
+): Promise<{ verdict: SettlementVerdict; settle: ChapterSettlement }> {
+    const { currentState, hooks, body, chapterNumber } = input;
+    let settle = input.settle;
+    let round = await runValidator(env, crew, {
+        task: VALIDATOR_TASK_WRITE,
+        currentState,
+        hooks,
+        newState: settle.currentStateMd || "",
+        body,
+    });
+    if (!round.answered) return { settle, verdict: passVerdict([], ["校验代理未返回有效结论，已按无矛盾放行。"]) };
+    if (!round.blocked) return { settle, verdict: passVerdict(round.issues, round.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []) };
+
+    let confirmed = round.contradictions ?? (await adjudicateContradictions(env, crew, round.issues));
+    if (confirmed && confirmed.length === 0) {
+        return {
+            settle,
+            verdict: passVerdict(round.issues, ["校验代理标出需对账，但逐条裁决后没有确认的矛盾（均为无法核实或非冲突项），已放行提交。"]),
+        };
+    }
+
+    const repairedSettle = await resettleWithCorrections(env, crew, {
+        chapterNumber,
+        currentState,
+        hooks,
+        body,
+        corrections: confirmed ?? round.issues,
+    });
+    let repaired = false;
+    if (repairedSettle) {
+        settle = repairedSettle;
+        repaired = true;
+        round = await runValidator(env, crew, {
+            task: VALIDATOR_TASK_WRITE,
+            currentState,
+            hooks,
+            newState: settle.currentStateMd || "",
+            body,
+        });
+        if (round.answered && !round.blocked) {
+            return { settle, verdict: passVerdict(round.issues, ["结算代理已按校验意见重算账本，复核通过。"], true) };
+        }
+        if (round.answered) {
+            confirmed = round.contradictions ?? (await adjudicateContradictions(env, crew, round.issues));
+            if (confirmed && confirmed.length === 0) {
+                return { settle, verdict: passVerdict(round.issues, ["结算代理已重算账本，裁决后无确认矛盾，已放行提交。"], true) };
+            }
+        }
+    }
+
+    return {
+        settle,
+        verdict: {
+            blocked: true,
+            confirmed: confirmed && confirmed.length ? confirmed : round.issues,
+            issues: round.issues,
+            notes: [repaired ? "结算代理已按校验意见重算账本，但仍有确认矛盾，章节扣留。" : "结算代理重算失败，章节扣留。"],
+            repaired,
+        },
+    };
+}
+
 export async function nextChapterNumber(env: HarnessEnvironment): Promise<number> {
     const listing = await env.files.list(LONGFORM.chaptersDir).catch(() => ({ files: [] as string[], directories: [] as string[] }));
     let max = 0;
@@ -497,14 +694,7 @@ async function writeOneChapter(
     const title = planObj.title || `第${chapterNumber}章`;
     const body = draft.trim().startsWith("#") ? draft.trim() : `# ${title}\n\n${draft.trim()}`;
 
-    const settle = await runCrewJson<{
-        summaryLine?: string;
-        currentStateMd?: string;
-        hooksMd?: string;
-        observations?: string[];
-        characterMatrixMd?: string;
-        hookOps?: HookOps;
-    }>(
+    let settle = await runCrewJson<ChapterSettlement>(
         env,
         crew,
         "settler",
@@ -519,6 +709,38 @@ async function writeOneChapter(
         ].join("\n\n"),
     );
     if (!settle) return fail("write_chapters", "invalid_json: settle output was not valid JSON");
+
+    // Validate before anything derives from the ledger: a repair round may replace it.
+    throwIfAborted(env, "write_chapters cancelled before validate");
+    const { verdict, settle: settledLedger } = await validateAndRepairSettlement(env, crew, {
+        chapterNumber,
+        currentState,
+        hooks,
+        body,
+        settle,
+    });
+    settle = settledLedger;
+    if (verdict.blocked) {
+        const heldPaths = await holdChapter(env, {
+            chapterNumber,
+            body,
+            crew,
+            reviewTitle: `# 第${chapterNumber}章 校验未通过（未提交正史）`,
+            issues: [...verdict.confirmed, ...verdict.notes],
+        });
+        return fail("write_chapters", "validator blocked commit: reconciliation required", {
+            observations: verdict.confirmed,
+            meta: {
+                chapterNumber,
+                title,
+                reconciliationRequired: true,
+                critical: true,
+                settlementRepaired: verdict.repaired,
+                heldPaths,
+                crew: crew.trace,
+            },
+        });
+    }
 
     const summaryLine =
         settle.summaryLine?.trim() ||
@@ -581,56 +803,14 @@ async function writeOneChapter(
             body.slice(0, 8000),
         ].join("\n\n"),
     );
-    throwIfAborted(env, "write_chapters cancelled before validate");
-    const validation = await runCrewJson<{
-        ok?: boolean;
-        issues?: string[];
-        reconciliationRequired?: boolean;
-        insufficientExcerpt?: boolean;
-    }>(
-        env,
-        crew,
-        "validator",
-        [
-            "—— 旧状态 ——",
-            currentState.slice(0, VALIDATOR_STATE_LIMIT),
-            "—— 新状态 ——",
-            (settle.currentStateMd || "").slice(0, VALIDATOR_STATE_LIMIT),
-            "—— 正文（用于核实新状态）——",
-            body.slice(0, VALIDATOR_BODY_LIMIT),
-        ].join("\n\n"),
-    );
-
-    const reconciliationRequired = Boolean(validation?.reconciliationRequired) || validation?.ok === false;
-    if (reconciliationRequired) {
-        const heldPaths = await holdChapter(env, {
-            chapterNumber,
-            body,
-            crew,
-            reviewTitle: `# 第${chapterNumber}章 校验未通过（未提交正史）`,
-            issues: validation?.issues || [],
-        });
-        return fail("write_chapters", "validator blocked commit: reconciliation required", {
-            observations: validation?.issues,
-            meta: {
-                chapterNumber,
-                title,
-                reconciliationRequired: true,
-                critical: true,
-                heldPaths,
-                crew: crew.trace,
-            },
-        });
-    }
-
     const metrics = countGlyphs(body);
     const lengthBill = buildLengthBill(metrics.zhChars || metrics.glyphs, targetWords || undefined);
     const obs = [
         ...(settle.observations || []),
         ...hookNotes,
         ...(audit?.observations || []),
-        ...(validation?.issues || []),
-        ...(validation?.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []),
+        ...verdict.issues,
+        ...verdict.notes,
         ...(lengthBill.note ? [lengthBill.note] : []),
     ];
     const reviewMd = [
@@ -1000,37 +1180,40 @@ export const revalidateHeldChapter: ActionHandler = async (env, args) => {
     const [currentState, hooks] = await Promise.all([readOptional(env, LONGFORM.currentState), readOptional(env, LONGFORM.hooks)]);
     const crew = createCrewRun();
     env.onStage?.("validator", `revalidate chapter ${chapterNumber}`);
-    const validation = await runCrewJson<{
-        ok?: boolean;
-        issues?: string[];
-        reconciliationRequired?: boolean;
-        insufficientExcerpt?: boolean;
-    }>(
+    const round = await runValidator(
         env,
         crew,
-        "validator",
-        [
-            "—— 任务 ——",
-            `复核第 ${chapterNumber} 章扣留稿。下面是正文全文；旧账本是本章提交前的状态，本章尚未结算，结算会在提交后重跑。只有当正文与旧账本明确矛盾、无法靠后续结算修正时才置 reconciliationRequired=true；可由结算修正的差异写入 issues 即可。`,
-            "—— 旧状态 ——",
-            currentState.slice(0, VALIDATOR_STATE_LIMIT),
-            "—— 伏笔 ——",
-            hooks.slice(0, VALIDATOR_STATE_LIMIT),
-            "—— 正文（全文）——",
+        {
+            task: VALIDATOR_TASK_REVALIDATE(chapterNumber),
+            currentState,
+            hooks,
+            newState: "",
             body,
-        ].join("\n\n"),
+        },
     );
 
     const at = new Date().toISOString();
     const tracePath = `${LONGFORM.runtimeDir}/chapter-${pad}.trace.json`;
-    if (!validation) {
+    if (!round.answered) {
         return fail("revalidate_held_chapter", `held_revalidation_blocked: validator output was not valid JSON; chapter ${chapterNumber} stays held`, {
             meta: { chapterNumber, critical: true, heldPaths: [holdPath, holdReview], crew: crew.trace },
         });
     }
-    const blocked = Boolean(validation.reconciliationRequired) || validation.ok === false;
+    // An over-cautious block is downgraded when a narrow second pass confirms no contradiction.
+    const notes: string[] = [];
+    let reviewIssues = round.issues;
+    let blocked = round.blocked;
+    if (round.blocked) {
+        const confirmed = round.contradictions ?? (await adjudicateContradictions(env, crew, round.issues));
+        if (confirmed && confirmed.length === 0) {
+            blocked = false;
+            notes.push("校验代理标出需对账，但逐条裁决后没有确认的矛盾（均为无法核实或非冲突项），已放行提交。");
+        } else {
+            reviewIssues = confirmed && confirmed.length ? confirmed : round.issues;
+        }
+    }
     if (blocked) {
-        const issues = validation.issues?.length ? validation.issues : ["reconciliationRequired"];
+        const issues = reviewIssues.length ? reviewIssues : ["reconciliationRequired"];
         await commitAtomicFileSet(env.files, [
             {
                 path: holdReview,
@@ -1059,8 +1242,9 @@ export const revalidateHeldChapter: ActionHandler = async (env, args) => {
     }
 
     const obs = [
-        ...(validation.issues || []),
-        ...(validation.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []),
+        ...round.issues,
+        ...(round.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []),
+        ...notes,
         `第 ${chapterNumber} 章扣留稿复核通过，已提交正史。`,
     ];
     env.onStage?.("persist", `revalidated chapter ${chapterNumber}`);
