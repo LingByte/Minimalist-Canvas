@@ -19,6 +19,8 @@ export const LONGFORM = {
     chaptersDir: "chapters",
     reviewsDir: ".minimalist/reviews",
     workManifest: ".minimalist/harness/work.json",
+    /** Raw crew outputs kept when JSON parsing fails or a foundation comes back hollow. */
+    failedOutputDir: ".minimalist/harness/failed",
 } as const;
 
 export function chapterPath(n: number): string {

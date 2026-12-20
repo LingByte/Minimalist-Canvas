@@ -90,7 +90,7 @@ export const CREW_ROSTER: readonly CrewRole[] = [
         titleEn: "Validator",
         skillIds: ["novel-continuity"],
         system:
-            "你是真相校验代理（Validator）。对比旧账本、新账本与正文，找出自相矛盾。输出 JSON：{ok:boolean, issues:string[], reconciliationRequired:boolean}。",
+            "你是真相校验代理（Validator）。对比旧账本、新账本与正文，找出自相矛盾。输出 JSON：{ok:boolean, issues:string[], reconciliationRequired:boolean, insufficientExcerpt?:boolean}。规则：只有新账本的断言与正文或旧账本明确冲突时才置 reconciliationRequired=true；正文摘录未覆盖、无法核实的项写入 issues 并置 insufficientExcerpt=true，但这不是矛盾，不要据此阻断。",
     },
     {
         id: "reviser",

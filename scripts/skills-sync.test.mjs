@@ -17,6 +17,9 @@ test("skills:sync --check passes against committed bundled skills", () => {
     const out = execFileSync("bun", ["scripts/sync-bundled-skills.mjs", "--check"], {
         cwd: root,
         encoding: "utf8",
+        // On Windows an npm-installed Bun is a bun.cmd shim that spawnSync cannot
+        // resolve without a shell (ENOENT); the official bun.exe resolves either way.
+        shell: process.platform === "win32",
     });
     assert.match(out, /skills:sync --check ok/);
 });

@@ -75,6 +75,8 @@ export type HarnessActionId =
     | "ingest_material"
     | "retrieve_material"
     | "list_works"
+    | "list_crew_models"
+    | "set_crew_models"
     | "inspect_work"
     | "grep_workspace"
     | "get_forecast"
@@ -95,6 +97,7 @@ export type HarnessActionId =
     | "preview_rewrite_workspace"
     | "apply_forecast_to_focus"
     | "recover_chapter"
+    | "revalidate_held_chapter"
     | "book_status"
     | "bind_reference_novel"
     | "list_artifact_revisions"
@@ -102,6 +105,99 @@ export type HarnessActionId =
     | "adopt_work_revision"
     | "propose_author_edit_scope"
     | "apply_author_edit_scopes";
+
+/**
+ * Runtime mirror of HarnessActionId for the creative_execute tool schema. Kept here (no
+ * imports) so the agent tool layer can expose it as an enum without pulling the harness
+ * capability graph into its static bundle; the type below fails to compile if the two
+ * lists drift, and the regression suite checks registry.ts against it.
+ */
+export const CREATIVE_ACTION_IDS = [
+    "adopt_work_revision",
+    "analytics_snapshot",
+    "apply_author_edit_scopes",
+    "apply_forecast_to_focus",
+    "bind_reference_novel",
+    "book_status",
+    "commit_rewrite_workspace",
+    "configure_notify",
+    "configure_research_api",
+    "connect_choice",
+    "continuation_import",
+    "cover_revise",
+    "create_book",
+    "crew_roundtable",
+    "delete_latest_chapter",
+    "detect_aigc",
+    "discard_rewrite_workspace",
+    "draft_structure",
+    "export_manuscript",
+    "fanfic_create",
+    "forecast_branches",
+    "generate_cover",
+    "get_forecast",
+    "grep_workspace",
+    "illustrate_play",
+    "imitation_create",
+    "import_canon",
+    "import_chapters",
+    "import_story",
+    "ingest_material",
+    "inspect_play",
+    "inspect_story_graph",
+    "inspect_work",
+    "interactive_film_create",
+    "list_artifact_revisions",
+    "list_crew_models",
+    "list_works",
+    "market_research",
+    "patch_chapter_text",
+    "play_edit",
+    "play_revise",
+    "play_start",
+    "play_step",
+    "preview_rewrite_workspace",
+    "propose_author_edit_scope",
+    "recover_chapter",
+    "refresh_fanfic_canon",
+    "remove_node",
+    "rename_entity",
+    "replace_chapter_text",
+    "replace_work_artifact",
+    "resync_chapter_state",
+    "retrieve_material",
+    "revalidate_held_chapter",
+    "review_chapter",
+    "revise_chapter",
+    "revise_foundation",
+    "rewrite_chapter",
+    "run_novel_pipeline",
+    "schedule_write",
+    "script_create",
+    "script_revise",
+    "select_forecast_branch",
+    "set_author_intent",
+    "set_crew_models",
+    "set_current_focus",
+    "short_fiction_revise",
+    "short_fiction_run",
+    "spawn_crew_worker",
+    "spinoff_create",
+    "storyboard_create",
+    "storyboard_revise",
+    "style_analyze",
+    "style_import",
+    "translation_create",
+    "translation_export",
+    "translation_revise",
+    "write_chapters",
+    "write_truth_file",
+] as const satisfies readonly HarnessActionId[];
+
+type MissingActionId = Exclude<HarnessActionId, (typeof CREATIVE_ACTION_IDS)[number]>;
+// Compile-time guard: every HarnessActionId must appear in CREATIVE_ACTION_IDS.
+const allActionIdsListed: [MissingActionId] extends [never] ? true : never = true;
+void allActionIdsListed;
 
 export type ReviseMode = "spot-fix" | "polish" | "rewrite" | "rework" | "anti-detect";
 
@@ -145,6 +241,8 @@ export type LlmComplete = (input: {
     system: string;
     user: string;
     signal?: AbortSignal;
+    /** Requested output ceiling; providers that reject it fall back to their default. */
+    maxTokens?: number;
 }) => Promise<string>;
 
 export type HarnessEnvironment = {
@@ -157,6 +255,8 @@ export type HarnessEnvironment = {
     skillsForRole?: (role: import("./crew/roles").CrewRoleId) => string;
     onSubAgent?: (event: import("./crew/events").SubAgentEvent) => void;
     crewModels?: Partial<Record<import("./crew/roles").CrewRoleId, string>>;
+    /** Selectable crew model values (`channelId::model` or bare names) for validating set_crew_models. */
+    modelCatalog?: string[];
     signal?: AbortSignal;
     onStage?: (stage: string, detail?: string) => void;
     /** Optional workbench image channel (cover pipeline). */

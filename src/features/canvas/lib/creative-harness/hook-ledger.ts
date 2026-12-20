@@ -24,6 +24,8 @@ export type HookApplyResult = {
     markdown: string;
     json: string;
     decisions: string[];
+    /** Ops the settler asked for that were skipped (unknown id, duplicate id, empty content). */
+    skipped: string[];
 };
 
 const STATUS_SET = new Set<string>(HOOK_STATUSES);
@@ -77,33 +79,21 @@ export function applyHookOps(
     const working = existing.map((h) => ({ ...h }));
     const byId = new Map(working.map((h) => [h.id, h]));
     const decisions: string[] = [];
+    const skipped: string[] = [];
 
-    for (const id of unique(ops?.mention)) {
-        const hook = byId.get(id);
-        if (!hook) throw new Error(`hook mention unknown id: ${id}`);
-        if (hook.status === "open") hook.status = "progressing";
-        hook.lastAdvanced = chapter;
-        decisions.push(`mention ${id}`);
-    }
-    for (const id of unique(ops?.defer)) {
-        const hook = byId.get(id);
-        if (!hook) throw new Error(`hook defer unknown id: ${id}`);
-        if (hook.status !== "resolved") hook.status = "deferred";
-        hook.lastAdvanced = chapter;
-        decisions.push(`defer ${id}`);
-    }
-    for (const id of unique(ops?.resolve)) {
-        const hook = byId.get(id);
-        if (!hook) throw new Error(`hook resolve unknown id: ${id}`);
-        hook.status = "resolved";
-        hook.lastAdvanced = chapter;
-        decisions.push(`resolve ${id}`);
-    }
+    // Adds settle first so a chapter that plants a hook and touches it in the same pass
+    // validates against the post-add ledger instead of being rejected.
     for (const candidate of ops?.add || []) {
         const content = (candidate.content || "").trim();
-        if (!content) throw new Error("new hook requires content");
         const id = (candidate.id || slugHookId(content, byId.size + 1)).trim();
-        if (byId.has(id)) throw new Error(`duplicate hook id: ${id}`);
+        if (!content) {
+            skipped.push(`add ${id}: new hook requires content`);
+            continue;
+        }
+        if (byId.has(id)) {
+            skipped.push(`add ${id}: duplicate id`);
+            continue;
+        }
         const created: HookRecord = {
             id,
             content,
@@ -117,6 +107,30 @@ export function applyHookOps(
         decisions.push(`add ${id}`);
     }
 
+    // Unknown ids are model hallucinations (e.g. "H001" against an empty pool). Skip and
+    // record them rather than discarding a finished chapter; the harness surfaces them.
+    const touch = (op: "mention" | "defer" | "resolve", ids: string[] | undefined, apply: (hook: HookRecord) => void) => {
+        for (const id of unique(ids)) {
+            const hook = byId.get(id);
+            if (!hook) {
+                skipped.push(`${op} ${id}: unknown id`);
+                continue;
+            }
+            apply(hook);
+            hook.lastAdvanced = chapter;
+            decisions.push(`${op} ${id}`);
+        }
+    };
+    touch("mention", ops?.mention, (hook) => {
+        if (hook.status === "open") hook.status = "progressing";
+    });
+    touch("defer", ops?.defer, (hook) => {
+        if (hook.status !== "resolved") hook.status = "deferred";
+    });
+    touch("resolve", ops?.resolve, (hook) => {
+        hook.status = "resolved";
+    });
+
     const invalid = working.find((h) => !STATUS_SET.has(h.status) || !h.id || h.plantedAt < 0);
     if (invalid) throw new Error(`invalid hook record: ${invalid.id}`);
 
@@ -125,11 +139,14 @@ export function applyHookOps(
         markdown: renderHooksMarkdown(working),
         json: JSON.stringify({ version: 1, hooks: working }, null, 2),
         decisions,
+        skipped,
     };
 }
 
 export function validateHooksMarkdown(md: string): string[] {
-    const issues: string[] = [];
+    // parseHooksMarkdown silently dedups ids, maps unknown statuses to "open" and bad
+    // plantedAt to 0, so the parsed records alone can never fail; inspect the raw rows too.
+    const issues = inspectHooksMarkdownRows(md);
     const hooks = parseHooksMarkdown(md);
     const seen = new Set<string>();
     for (const hook of hooks) {
@@ -137,6 +154,42 @@ export function validateHooksMarkdown(md: string): string[] {
         seen.add(hook.id);
         if (!STATUS_SET.has(hook.status)) issues.push(`bad status on ${hook.id}: ${hook.status}`);
         if (!Number.isInteger(hook.plantedAt) || hook.plantedAt < 0) issues.push(`bad plantedAt on ${hook.id}`);
+    }
+    return issues;
+}
+
+const STATUS_ALIASES = new Set([
+    ...HOOK_STATUSES,
+    "未回收",
+    "开放",
+    "推进",
+    "进行",
+    "暂缓",
+    "已回收",
+    "关闭",
+]);
+
+/** Raw table checks for what the parser normalizes away. */
+export function inspectHooksMarkdownRows(md: string): string[] {
+    const issues: string[] = [];
+    const seen = new Set<string>();
+    for (const line of md.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("|")) continue;
+        const parts = trimmed.split("|").slice(1, -1).map((c) => c.trim());
+        if (parts.length < 3) continue;
+        if (/^-{2,}$/.test(parts[0]) || /^id$/i.test(parts[0]) || parts[0] === "---") continue;
+        const id = parts[0];
+        if (!id || id === "内容") continue;
+        if (seen.has(id)) issues.push(`duplicate hook id: ${id}`);
+        seen.add(id);
+        const status = parts[3] || "open";
+        if (!STATUS_ALIASES.has(status.toLowerCase())) issues.push(`bad status on ${id}: ${status}`);
+        const plantedRaw = parts[2];
+        if (plantedRaw != null && plantedRaw !== "") {
+            const planted = Number(plantedRaw);
+            if (!Number.isInteger(planted) || planted < 0) issues.push(`bad plantedAt on ${id}: ${plantedRaw}`);
+        }
     }
     return issues;
 }
@@ -158,4 +211,3 @@ function slugHookId(content: string, n: number): string {
     const slug = content.replace(/[^\w\u4e00-\u9fff]+/g, "").slice(0, 8) || "hook";
     return `h${n}-${slug}`;
 }
-

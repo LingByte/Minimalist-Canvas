@@ -1,4 +1,4 @@
-import type { AiConfig } from "@canvas/stores/use-config-store";
+import { encodeChannelModel, type AiConfig } from "@canvas/stores/use-config-store";
 
 import type { HarnessEnvironment, HarnessFileStore, HarnessImageResult, LlmComplete } from "./contracts";
 import type { SubAgentEvent } from "./crew/events";
@@ -26,6 +26,9 @@ export function buildHarnessEnvironment(input: {
     onStage?: HarnessEnvironment["onStage"];
 }): HarnessEnvironment {
     const fallbackModel = input.config.textModel || input.config.model;
+    const modelCatalog = (input.config.channels || []).flatMap((channel) =>
+        channel.models.map((model) => encodeChannelModel(channel.id, model.name)),
+    );
     const llmForRole = (role: CrewRoleId, onDelta?: (text: string) => void): LlmComplete => {
         const model = resolveCrewModel(input.crewModels, role, fallbackModel);
         return createHarnessLlm({ ...input.config, model, textModel: model }, { onDelta });
@@ -58,6 +61,7 @@ export function buildHarnessEnvironment(input: {
         onStage: input.onStage,
         signal: input.signal,
         crewModels: input.crewModels,
+        modelCatalog,
         generateImage,
     };
 }
