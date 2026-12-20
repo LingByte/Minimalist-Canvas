@@ -927,6 +927,12 @@ describe("creative harness parity", () => {
         const { formatHarnessError } = await import("../../src/features/canvas/lib/creative-harness/harness-errors");
         expect(formatHarnessError("action_cancelled", "zh")).toMatch(/中断/);
         expect(formatHarnessError("confirmation_required:rewrite_chapter", "zh")).toMatch(/确认/);
+        expect(formatHarnessError("output_truncated: stopped at the ceiling", "zh")).toMatch(/截断/);
+        expect(formatHarnessError("unknown_action: 'list_crew_models' is not a creative action", "zh")).toMatch(/不存在的创作动作/);
+        expect(formatHarnessError("foundation_incomplete: outlineMd, hooksMd", "zh")).toMatch(/地基内容不完整.*outlineMd/);
+        expect(formatHarnessError("invalid_json: settle output was not valid JSON", "en")).toMatch(/not valid JSON/);
+        expect(formatHarnessError("held_not_found: no held chapter", "zh")).toMatch(/扣留/);
+        expect(formatHarnessError("held_revalidation_blocked: still contradicts", "zh")).toMatch(/复核仍未通过/);
     });
 
     it("builds safe FTS MATCH queries for CJK without operator injection", async () => {
