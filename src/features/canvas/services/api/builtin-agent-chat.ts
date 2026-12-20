@@ -18,6 +18,18 @@ import {
 
 const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
 
+/** Machine-readable prefix; harness-errors maps it to user copy. */
+export const OUTPUT_TRUNCATED = "output_truncated";
+
+/** Error text providers return when max_tokens exceeds the model's output ceiling. */
+const REJECTED_MAX_TOKENS = /max_(completion_)?tokens|max output tokens|maximum output|output token limit|context length/i;
+
+function outputTruncatedError(chars: number): Error {
+    return new Error(
+        `${OUTPUT_TRUNCATED}: model stopped at the output token ceiling after ${chars} characters; use a larger output limit or split the task`,
+    );
+}
+
 export type BuiltinAgentContentPart =
     | { type: "text"; text: string }
     | { type: "image_url"; image_url: { url: string } };
@@ -39,6 +51,7 @@ type StreamState = {
     toolCalls: Map<number, { id: string; name: string; arguments: string }>;
     usage?: TokenUsage | null;
     error?: string;
+    finishReason?: string;
 };
 
 export type BuiltinAgentToolChoice = "auto" | "required";
@@ -48,7 +61,7 @@ export async function requestBuiltinAgentChatTurn(
     messages: BuiltinAgentChatMessage[],
     tools: BuiltinAgentToolDefinition[],
     onDelta: (text: string) => void,
-    options?: { signal?: AbortSignal; toolChoice?: BuiltinAgentToolChoice },
+    options?: { signal?: AbortSignal; toolChoice?: BuiltinAgentToolChoice; maxTokens?: number },
 ): Promise<BuiltinAgentChatTurn> {
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
     const toolChoice = options?.toolChoice === "required" ? "required" : "auto";
@@ -62,7 +75,7 @@ export async function requestBuiltinAgentChatTurn(
                 messages as AnthropicChatMessage[],
                 toAnthropicTools(tools),
                 onDelta,
-                { signal: options?.signal, toolChoice },
+                { signal: options?.signal, toolChoice, maxTokens: options?.maxTokens },
             );
             turn = {
                 content: anthropicTurn.content,
@@ -74,23 +87,34 @@ export async function requestBuiltinAgentChatTurn(
                 usage: anthropicTurn.usage,
             };
         } else {
-            const response = await fetch(buildApiUrl(requestConfig.baseUrl, "/chat/completions"), {
+            const url = buildApiUrl(requestConfig.baseUrl, "/chat/completions");
+            const headers = {
+                "Content-Type": "application/json",
+                Accept: "text/event-stream",
+                Authorization: `Bearer ${requestConfig.apiKey}`,
+            };
+            const baseBody = {
+                model: requestConfig.model,
+                messages: toWireMessages(messages),
+                tools: tools.length ? tools : undefined,
+                tool_choice: tools.length ? toolChoice : undefined,
+                stream: true,
+                stream_options: { include_usage: true },
+            };
+            const maxTokens = options?.maxTokens && options.maxTokens > 0 ? options.maxTokens : undefined;
+            let response = await fetch(url, {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    Accept: "text/event-stream",
-                    Authorization: `Bearer ${requestConfig.apiKey}`,
-                },
-                body: JSON.stringify({
-                    model: requestConfig.model,
-                    messages: toWireMessages(messages),
-                    tools: tools.length ? tools : undefined,
-                    tool_choice: tools.length ? toolChoice : undefined,
-                    stream: true,
-                    stream_options: { include_usage: true },
-                }),
+                headers,
+                body: JSON.stringify(maxTokens ? { ...baseBody, max_tokens: maxTokens } : baseBody),
                 signal: options?.signal,
             });
+            if (response.status === 400 && maxTokens) {
+                const detail = await readFetchError(response, apiText("requestFailed"));
+                // A provider that caps output below our ceiling rejects max_tokens outright; take
+                // its default instead of failing the turn. Truncation is still caught by finish_reason.
+                if (!REJECTED_MAX_TOKENS.test(detail)) throw new Error(detail);
+                response = await fetch(url, { method: "POST", headers, body: JSON.stringify(baseBody), signal: options?.signal });
+            }
             if (!response.ok) throw new Error(await readFetchError(response, apiText("requestFailed")));
             if (!response.body) {
                 const payload = (await response.json()) as Record<string, unknown>;
@@ -107,6 +131,7 @@ export async function requestBuiltinAgentChatTurn(
                 }
                 consumeStreamText(state, decoder.decode(), onDelta, true);
                 if (state.error) throw new Error(state.error);
+                if (state.finishReason === "length") throw outputTruncatedError(state.text.length);
                 turn = {
                     content: state.text,
                     toolCalls: [...state.toolCalls.entries()]
@@ -200,6 +225,7 @@ function parseNonStreamPayload(payload: Record<string, unknown>): BuiltinAgentCh
     const first = isRecord(choices[0]) ? choices[0] : undefined;
     const message = first && isRecord(first.message) ? first.message : undefined;
     const content = message && typeof message.content === "string" ? message.content : "";
+    if (first?.finish_reason === "length") throw outputTruncatedError(content.length);
     const rawCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls : [];
     const toolCalls = rawCalls.flatMap((item): BuiltinAgentToolCall[] => {
         if (!isRecord(item)) return [];
@@ -272,6 +298,7 @@ function consumeBlock(block: string, state: StreamState, onDelta: (text: string)
     const choices = Array.isArray(event.choices) ? event.choices : [];
     for (const choice of choices) {
         if (!isRecord(choice)) continue;
+        if (typeof choice.finish_reason === "string" && choice.finish_reason) state.finishReason = choice.finish_reason;
         const delta = isRecord(choice.delta) ? choice.delta : undefined;
         const message = isRecord(choice.message) ? choice.message : undefined;
         const piece =

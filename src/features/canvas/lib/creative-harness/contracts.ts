@@ -145,6 +145,8 @@ export type LlmComplete = (input: {
     system: string;
     user: string;
     signal?: AbortSignal;
+    /** Requested output ceiling; providers that reject it fall back to their default. */
+    maxTokens?: number;
 }) => Promise<string>;
 
 export type HarnessEnvironment = {

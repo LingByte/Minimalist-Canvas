@@ -13,6 +13,14 @@ export type CrewRun = {
 
 const TRAJECTORY_PATH = ".minimalist/harness/trajectories.jsonl";
 
+/**
+ * Requested output ceiling for every crew turn. create_book asks the architect for the
+ * whole foundation in one JSON (12K+ characters observed), which overruns the ~8K-token
+ * default many providers apply and arrives truncated. requestBuiltinAgentChatTurn drops
+ * the parameter and retries once if a provider rejects the ceiling.
+ */
+export const CREW_MAX_OUTPUT_TOKENS = 16384;
+
 export function createCrewRun(): CrewRun {
     return { id: `crew_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, trace: [] };
 }
@@ -68,7 +76,7 @@ export async function runCrewWorker(
         const llm = env.llmForRole?.(role.id, (delta) => {
             env.onSubAgent?.({ type: "delta", runId, role: role.id, titleZh: role.titleZh, model, text: delta });
         }) || env.llm;
-        const text = await llm({ system, user, signal: env.signal });
+        const text = await llm({ system, user, signal: env.signal, maxTokens: CREW_MAX_OUTPUT_TOKENS });
         run.trace.push({ role: role.id, titleZh: role.titleZh, ok: true, model: model || undefined });
         env.onSubAgent?.({ type: "end", runId, role: role.id, titleZh: role.titleZh, model, text: text.slice(0, 1600) });
         await appendTrajectory(env, {
@@ -181,6 +189,7 @@ async function repairCrewJson<T extends Record<string, unknown>>(
                 raw,
             ].join("\n"),
             signal: env.signal,
+            maxTokens: CREW_MAX_OUTPUT_TOKENS,
         });
         const repaired = parseJsonObject<T>(repairedText);
         const failedPaths = repaired ? [] : await keepFailedOutput(env, runId, role.id, [

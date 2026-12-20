@@ -25,6 +25,11 @@ export function formatHarnessError(error: string | undefined | null, locale?: st
             ? `需要确认后再执行：${action}（请在创作菜单点对应按钮，或在参数里加 confirmed: true）`
             : `Confirmation required for ${action}. Run it from the production menu, or pass confirmed: true.`;
     }
+    if (raw.startsWith("output_truncated")) {
+        return locale?.startsWith("zh")
+            ? "模型输出达到上限被截断，内容不完整。请换用输出上限更大的模型或渠道，或把任务拆小后重试。"
+            : "Model output hit its token ceiling and was truncated. Use a model or channel with a larger output limit, or split the task, then retry.";
+    }
 
     const known = KNOWN[raw];
     if (known) return locale?.startsWith("zh") ? known.zh : known.en;
