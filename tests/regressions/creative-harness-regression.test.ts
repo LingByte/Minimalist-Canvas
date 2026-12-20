@@ -587,7 +587,7 @@ describe("creative harness parity", () => {
         expect(allowed.ok).toBe(true);
     });
 
-    it("fail-closes write_chapters when validator requires reconciliation", async () => {
+    it("fail-closes write_chapters when the prose itself contradicts canon", async () => {
         const files = createMemoryHarnessFileStore({
             ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
             ".minimalist/outline.md": "# o",
@@ -622,7 +622,14 @@ describe("creative harness parity", () => {
                     if (system.includes("Auditor") || system.includes("审稿代理")) {
                         return JSON.stringify({ observations: [] });
                     }
-                    return JSON.stringify({ ok: false, issues: ["状态与正文冲突"], reconciliationRequired: true });
+                    // Settlement cannot fix the prose, so this is the one case that still holds.
+                    return JSON.stringify({
+                        ok: false,
+                        issues: ["第3章已确认死亡的角色在正文复活"],
+                        contradictions: [],
+                        proseContradictions: ["第3章已确认死亡的角色在正文复活"],
+                        reconciliationRequired: true,
+                    });
                 },
             },
         });
@@ -630,6 +637,35 @@ describe("creative harness parity", () => {
         expect(result.meta?.reconciliationRequired).toBe(true);
         expect(await files.exists("chapters/chapter-01.md")).toBe(false);
         expect(await files.exists(".minimalist/runtime/chapter-01.hold.md")).toBe(true);
+        expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("正文与正史冲突");
+    });
+
+    it("flags the ledger for review when unclassified blocks survive the repair rounds", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        let settlerCalls = 0;
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "unclassified",
+                files,
+                llm: crewStub({
+                    validator: () => JSON.stringify({ ok: false, issues: ["状态与正文冲突"], reconciliationRequired: true }),
+                    adjudicate: () => JSON.stringify({ nonsense: true }),
+                    repairSettle: () => {
+                        settlerCalls += 1;
+                        return JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: B", hooksMd: "# hooks\n", observations: [] });
+                    },
+                }),
+            },
+        });
+        // Nobody separated prose from ledger: two repair rounds, then commit and flag instead of holding.
+        expect(result.ok).toBe(true);
+        expect(settlerCalls).toBe(2);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(true);
+        expect(result.meta?.ledgerNeedsReview).toBe(true);
+        expect(JSON.stringify(result.meta?.ledgerIssues)).toContain("状态与正文冲突");
+        expect((result.observations || []).join(" ")).toContain("待人工核对");
     });
 
     const WRITE_FIXTURE = {
@@ -1433,7 +1469,9 @@ describe("creative harness parity", () => {
                     JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: B\n库存: 精英狼尸×1", hooksMd: "# hooks\n", observations: [] })
                 );
             }
-            if (user.includes("确认的矛盾")) return overrides.adjudicate ? overrides.adjudicate() : JSON.stringify({ contradictions: [] });
+            if (user.includes("上一轮校验列出了下面的意见")) {
+                return overrides.adjudicate ? overrides.adjudicate() : JSON.stringify({ contradictions: [] });
+            }
             if (system.includes("Validator") || system.includes("校验代理")) {
                 validatorCalls += 1;
                 return (
@@ -1532,10 +1570,10 @@ describe("creative harness parity", () => {
         const state = await files.readText(".minimalist/current-state.md");
         expect(state).toContain("精英狼尸×1");
         expect(state).not.toContain("三具尸体");
-        expect((result.observations || []).join(" ")).toContain("重算账本");
+        expect((result.observations || []).join(" ")).toContain("重算");
     });
 
-    it("write_chapters holds after a repair round that still contradicts", async () => {
+    it("write_chapters commits with a ledger-review flag after two repair rounds still contradict", async () => {
         const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
         let repairCalls = 0;
         const result = await executeHarnessAction({
@@ -1545,8 +1583,14 @@ describe("creative harness parity", () => {
                 projectId: "stillbad",
                 files,
                 llm: crewStub({
-                    validator: () => JSON.stringify({ ok: false, issues: ["正文与旧状态冲突"], reconciliationRequired: true }),
-                    adjudicate: () => JSON.stringify({ contradictions: ["正文与旧状态冲突"] }),
+                    validator: () =>
+                        JSON.stringify({
+                            ok: false,
+                            issues: ["库存多算两具尸体"],
+                            contradictions: ["库存多算两具尸体"],
+                            proseContradictions: [],
+                            reconciliationRequired: true,
+                        }),
                     repairSettle: () => {
                         repairCalls += 1;
                         return JSON.stringify({
@@ -1559,14 +1603,45 @@ describe("creative harness parity", () => {
                 }),
             },
         });
+        // Ledger-only contradictions never hold the prose: two rounds, then commit with the last ledger and flag it.
+        expect(result.ok).toBe(true);
+        expect(repairCalls).toBe(2);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(true);
+        expect(await files.exists(".minimalist/runtime/chapter-01.hold.md")).toBe(false);
+        expect(result.meta?.ledgerNeedsReview).toBe(true);
+        expect(JSON.stringify(result.meta?.ledgerIssues)).toContain("库存多算两具尸体");
+        expect((result.observations || []).join(" ")).toContain("待人工核对");
+    });
+
+    it("write_chapters holds immediately when the prose contradicts canon, without a repair round", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "prose",
+                files,
+                llm: crewStub({
+                    validator: () =>
+                        JSON.stringify({
+                            ok: false,
+                            issues: ["第3章已确认死亡的角色在正文复活"],
+                            contradictions: [],
+                            proseContradictions: ["第3章已确认死亡的角色在正文复活"],
+                            reconciliationRequired: true,
+                        }),
+                    repairSettle: () => {
+                        throw new Error("settlement repair must not run for prose contradictions");
+                    },
+                }),
+            },
+        });
         expect(result.ok).toBe(false);
         expect(result.meta?.reconciliationRequired).toBe(true);
-        expect(result.meta?.settlementRepaired).toBe(true);
-        expect(repairCalls).toBe(1);
         expect(await files.exists("chapters/chapter-01.md")).toBe(false);
         const review = await files.readText(".minimalist/reviews/chapter-01.hold.md");
-        expect(review).toContain("正文与旧状态冲突");
-        expect(review).toContain("仍有确认矛盾");
+        expect(review).toContain("正文与正史冲突");
+        expect(review).toContain("复活");
     });
 
     it("revalidate_held_chapter commits when adjudication clears an over-cautious block", async () => {
