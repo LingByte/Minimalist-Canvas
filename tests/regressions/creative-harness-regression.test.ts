@@ -65,6 +65,7 @@ describe("creative harness parity", () => {
                 "inspect_work",
                 "interactive_film_create",
                 "list_artifact_revisions",
+                "list_crew_models",
                 "list_works",
                 "market_research",
                 "patch_chapter_text",
@@ -81,6 +82,7 @@ describe("creative harness parity", () => {
                 "replace_chapter_text",
                 "replace_work_artifact",
                 "retrieve_material",
+                "revalidate_held_chapter",
                 "resync_chapter_state",
                 "review_chapter",
                 "revise_chapter",
@@ -92,6 +94,7 @@ describe("creative harness parity", () => {
                 "script_revise",
                 "select_forecast_branch",
                 "set_author_intent",
+                "set_crew_models",
                 "set_current_focus",
                 "short_fiction_revise",
                 "short_fiction_run",
@@ -1250,5 +1253,161 @@ describe("creative harness parity", () => {
         expect(failed.files.some((f) => f.endsWith(".raw.md"))).toBe(true);
         expect(failed.files.some((f) => f.endsWith(".repaired.md"))).toBe(true);
         expect(await files.readText(".minimalist/harness/trajectories.jsonl")).toContain("failedPaths");
+    });
+
+    it("creative_execute exposes exactly the registered actions as its enum", async () => {
+        const { builtinAgentTools } = await import("../../src/features/canvas/lib/agent/builtin-agent-tools");
+        const { CREATIVE_ACTION_IDS } = await import("../../src/features/canvas/lib/creative-harness/contracts");
+        const tools = builtinAgentTools({ hasCanvas: true, creative: true }) as Array<{
+            function: { name: string; parameters: { properties: { action: { enum?: string[] } } } };
+        }>;
+        const tool = tools.find((item) => item.function.name === "creative_execute");
+        const enumIds = [...(tool?.function.parameters.properties.action.enum || [])].sort();
+        expect(enumIds).toEqual(listRegisteredActions().map((a) => a.actionId).sort());
+        expect(enumIds).toEqual([...CREATIVE_ACTION_IDS].sort());
+        expect(enumIds).toEqual(expect.arrayContaining(["list_crew_models", "set_crew_models", "revalidate_held_chapter"]));
+    });
+
+    it("lists and sets crew models with role and catalog validation", async () => {
+        const files = createMemoryHarnessFileStore({});
+        const env = {
+            projectId: "crew",
+            files,
+            llm: async () => "",
+            modelCatalog: ["default::MiniMax-M3", "backup::deepseek-chat"],
+        };
+        const empty = await executeHarnessAction({ actionId: "list_crew_models", env });
+        expect(empty.ok).toBe(true);
+        expect(((empty.meta?.models ?? {}) as Record<string, string>).writer).toBe("");
+        expect(empty.meta?.catalog).toEqual(env.modelCatalog);
+
+        const badRole = await executeHarnessAction({
+            actionId: "set_crew_models",
+            args: { models: { novelist: "backup::deepseek-chat" } },
+            env,
+        });
+        expect(badRole.ok).toBe(false);
+        expect(badRole.error).toMatch(/unknown crew role: novelist/);
+
+        const badValue = await executeHarnessAction({
+            actionId: "set_crew_models",
+            args: { models: { writer: "ghost::nope" } },
+            env,
+        });
+        expect(badValue.ok).toBe(false);
+        expect(badValue.error).toMatch(/unknown model value: writer=ghost::nope/);
+        expect(await files.exists(".minimalist/harness/crew-models.json")).toBe(false);
+
+        const set = await executeHarnessAction({
+            actionId: "set_crew_models",
+            args: { models: { writer: "backup::deepseek-chat", architect: "default::MiniMax-M3" } },
+            env,
+        });
+        expect(set.ok).toBe(true);
+        expect(set.persistedPaths).toContain(".minimalist/harness/crew-models.json");
+        const saved = JSON.parse(await files.readText(".minimalist/harness/crew-models.json")) as {
+            roles: Record<string, string>;
+        };
+        expect(saved.roles).toEqual({ writer: "backup::deepseek-chat", architect: "default::MiniMax-M3" });
+
+        const listed = await executeHarnessAction({ actionId: "list_crew_models", env });
+        expect(((listed.meta?.models ?? {}) as Record<string, string>).writer).toBe("backup::deepseek-chat");
+
+        const reset = await executeHarnessAction({ actionId: "set_crew_models", args: { models: { writer: "" } }, env });
+        expect(reset.ok).toBe(true);
+        const after = JSON.parse(await files.readText(".minimalist/harness/crew-models.json")) as {
+            roles: Record<string, string>;
+        };
+        expect(after.roles.writer).toBeUndefined();
+        expect(after.roles.architect).toBe("default::MiniMax-M3");
+    });
+
+    const HELD_FIXTURE = {
+        ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+        ".minimalist/outline.md": "# o",
+        ".minimalist/writing-rules.md": "# r",
+        ".minimalist/current-state.md": "# state\nloc: A",
+        ".minimalist/hooks.md": "# hooks\n",
+        ".minimalist/chapter-summaries.md": "",
+        ".minimalist/volumes/volume-01.md": "# v1",
+        ".minimalist/runtime/chapter-01.hold.md": "# 开端\n\n他走出了城门。\n",
+        ".minimalist/reviews/chapter-01.hold.md": "# 第1章 校验未通过（未提交正史）\n\n1. 旧原因\n",
+    };
+
+    it("revalidate_held_chapter commits a held chapter once the full text clears validation", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        let validatorSawFullBody = false;
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: {
+                projectId: "held",
+                files,
+                llm: async ({ system, user }) => {
+                    if (system.includes("Validator") || system.includes("校验代理")) {
+                        // The original hold came from an excerpt that never reached the ending.
+                        validatorSawFullBody = user.includes("他走出了城门");
+                        return JSON.stringify({ ok: true, issues: ["结尾略仓促"], reconciliationRequired: false });
+                    }
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章 开端：走出城门",
+                            currentStateMd: "# state\nloc: 城外",
+                            hooksMd: "# hooks\n",
+                            observations: [],
+                        });
+                    }
+                    return "{}";
+                },
+            },
+        });
+        expect(validatorSawFullBody).toBe(true);
+        expect(result.ok).toBe(true);
+        expect(result.persistedPaths).toContain("chapters/chapter-01.md");
+        expect(await files.readText("chapters/chapter-01.md")).toContain("他走出了城门");
+        expect((await files.readText(".minimalist/runtime/chapter-01.hold.md")).startsWith("<!-- released")).toBe(true);
+        expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("复核通过");
+        expect(result.meta?.ledgerResynced).toBe(true);
+        // resync_chapter_state rebuilt the ledger from the committed body.
+        expect(await files.readText(".minimalist/current-state.md")).toContain("城外");
+        expect((result.observations || []).join(" ")).toContain("结尾略仓促");
+    });
+
+    it("revalidate_held_chapter keeps holding when the validator still blocks", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: {
+                projectId: "held2",
+                files,
+                llm: async () => JSON.stringify({ ok: false, issues: ["与旧状态冲突"], reconciliationRequired: true }),
+            },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/held_revalidation_blocked/);
+        expect(result.meta?.reconciliationRequired).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+        expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("复核仍未通过");
+        expect((await files.readText(".minimalist/runtime/chapter-01.hold.md")).startsWith("<!-- released")).toBe(false);
+    });
+
+    it("revalidate_held_chapter never commits without a validator verdict", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: { projectId: "held3", files, llm: async () => "这不是 JSON" },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/held_revalidation_blocked/);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+    });
+
+    it("revalidate_held_chapter reports when nothing is held", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: { projectId: "held4", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/held_not_found/);
     });
 });

@@ -3,6 +3,7 @@ import {
     bookStatus,
     createBook,
     forecastBranches,
+    revalidateHeldChapter,
     recoverChapter,
     resyncChapterState,
     reviewChapter,
@@ -10,6 +11,7 @@ import {
     writeChapters,
 } from "./capabilities/longform";
 import { runNovelPipeline } from "./capabilities/novel-pipeline";
+import { listCrewModels, setCrewModels } from "./capabilities/crew-models";
 import {
     exportManuscript,
     illustratePlay,
@@ -142,6 +144,7 @@ const ACTIONS: RegisteredAction[] = [
     { capabilityId: "longform", actionId: "preview_rewrite_workspace", profileId: "longform-novel", risk: "read", handler: previewRewriteWorkspace },
     { capabilityId: "longform", actionId: "apply_forecast_to_focus", profileId: "longform-novel", risk: "recoverable-write", handler: applyForecastToFocus },
     { capabilityId: "longform", actionId: "recover_chapter", profileId: "longform-novel", risk: "recoverable-write", handler: recoverChapter },
+    { capabilityId: "longform", actionId: "revalidate_held_chapter", profileId: "longform-novel", risk: "recoverable-write", handler: revalidateHeldChapter },
     { capabilityId: "longform", actionId: "book_status", profileId: "longform-novel", risk: "read", handler: bookStatus },
     { capabilityId: "longform", actionId: "get_forecast", profileId: "longform-novel", risk: "read", handler: getForecast },
     {
@@ -154,6 +157,8 @@ const ACTIONS: RegisteredAction[] = [
     { capabilityId: "workspace", actionId: "ingest_material", profileId: "workspace-default", risk: "recoverable-write", handler: ingestMaterial },
     { capabilityId: "workspace", actionId: "retrieve_material", profileId: "workspace-default", risk: "read", handler: retrieveMaterial },
     { capabilityId: "workspace", actionId: "list_works", profileId: "workspace-default", risk: "read", handler: listWorks },
+    { capabilityId: "workspace", actionId: "list_crew_models", profileId: "workspace-default", risk: "read", handler: listCrewModels },
+    { capabilityId: "workspace", actionId: "set_crew_models", profileId: "workspace-default", risk: "recoverable-write", handler: setCrewModels },
     { capabilityId: "workspace", actionId: "inspect_work", profileId: "workspace-default", risk: "read", handler: inspectWork },
     { capabilityId: "workspace", actionId: "grep_workspace", profileId: "workspace-default", risk: "read", handler: grepWorkspace },
     { capabilityId: "workspace", actionId: "configure_notify", profileId: "workspace-default", risk: "recoverable-write", handler: configureNotify },
