@@ -9,7 +9,9 @@ export function parseChangelog(content: string): ReleaseInfo[] {
         .split(/^## /m)
         .slice(1)
         .map((block) => {
-            const [title = "", ...lines] = block.trim().split("\n");
+            // Windows checkouts (core.autocrlf=true) hand us CRLF; a stray \r before "$"
+            // would make the title regex below miss and fold the date into the version.
+            const [title = "", ...lines] = block.trim().split(/\r?\n/);
             const [, version = title.trim(), date = ""] = title.match(/^(.+?)(?:\s+-\s+(.+))?$/) || [];
             return {
                 version: version.trim(),
