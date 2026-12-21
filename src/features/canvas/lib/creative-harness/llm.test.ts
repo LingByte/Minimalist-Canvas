@@ -64,6 +64,8 @@ describe("createHarnessLlm", () => {
 describe("isTransientLlmError", () => {
     it("separates transport and capacity faults from everything else", () => {
         expect(isTransientLlmError("error decoding response body")).toBe(true);
+        // reqwest via plugin-http (Anthropic path on desktop) words transport failures this way.
+        expect(isTransientLlmError("error sending request for url (https://api.minimaxi.com/anthropic/v1/messages)")).toBe(true);
         expect(isTransientLlmError("Internal server error. Please retry your request. (500)")).toBe(true);
         expect(isTransientLlmError("Rate limit reached for requests")).toBe(true);
         expect(isTransientLlmError("output_truncated: stopped at the ceiling")).toBe(false);
