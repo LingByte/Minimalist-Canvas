@@ -326,19 +326,87 @@ function classifyRound(round: ValidatorRound, adjudicated: ContradictionClassifi
     return { confirmed: round.issues, prose: [], classified: false };
 }
 
+/** The settler's standing prompt for one chapter body; reused after a prose spot-fix. */
+async function settleChapter(
+    env: HarnessEnvironment,
+    crew: CrewRun,
+    input: { chapterNumber: number; currentState: string; hooks: string; body: string },
+): Promise<ChapterSettlement | null> {
+    return runCrewJson<ChapterSettlement>(
+        env,
+        crew,
+        "settler",
+        [
+            `章号：${input.chapterNumber}`,
+            "—— 旧 current-state ——",
+            input.currentState,
+            "—— 旧 hooks ——",
+            input.hooks,
+            "—— 本章正文 ——",
+            input.body.slice(0, 12000),
+        ].join("\n\n"),
+    );
+}
+
 /**
- * validate → adjudicate → (ledger repair → validate → adjudicate)×N → hold or pass.
- * Only prose that contradicts canon holds the chapter. Ledger contradictions get up to
- * MAX_SETTLEMENT_REPAIR_ROUNDS repair rounds; if they survive, the chapter is still
- * committed with the repaired ledger and flagged for review — the prose is the product,
- * the books can be fixed afterwards.
+ * Minimal prose repair for contradictions the prose itself carries (an unexplained deadline
+ * change, muddled payment accounting). Returns null when the reviser produced nothing usable.
+ */
+async function spotFixProse(
+    env: HarnessEnvironment,
+    crew: CrewRun,
+    input: { body: string; rules: string; contradictions: string[] },
+): Promise<string | null> {
+    const revised = await runCrewWorker(
+        env,
+        crew,
+        "reviser",
+        [
+            "模式：spot-fix",
+            "只做局部精确修补，尽量小改；不改变其他事件、信息与文风。",
+            "校验代理确认了以下正文矛盾，请逐条用最小的改动修正（补足依据、理顺交代），除此之外不要动：",
+            ...input.contradictions.map((item, i) => `${i + 1}. ${item}`),
+            "",
+            input.rules.trim() ? `—— 写作规则（遵守）——\n${input.rules.slice(0, 2000)}\n` : "",
+            input.body.slice(0, 16000),
+        ]
+            .filter(Boolean)
+            .join("\n"),
+    );
+    const trimmed = revised.trim();
+    // Guard against a reviser that answered with JSON, shredded the chapter, or changed nothing.
+    if (
+        !trimmed ||
+        trimmed === input.body.trim() ||
+        trimmed.startsWith("{") ||
+        trimmed.length < Math.min(80, input.body.length * 0.5)
+    ) {
+        return null;
+    }
+    return trimmed;
+}
+
+/**
+ * validate → adjudicate → prose spot-fix → re-settle → validate → (ledger repair → validate)×N → hold or pass.
+ * Only prose that contradicts canon holds the chapter, and only after one minimal spot-fix.
+ * Ledger contradictions get up to MAX_SETTLEMENT_REPAIR_ROUNDS repair rounds; if they survive,
+ * the chapter is still committed with the repaired ledger and flagged for review — the prose
+ * is the product, the books can be fixed afterwards.
  */
 async function validateAndRepairSettlement(
     env: HarnessEnvironment,
     crew: CrewRun,
-    input: { chapterNumber: number; currentState: string; hooks: string; body: string; settle: ChapterSettlement },
-): Promise<{ verdict: SettlementVerdict; settle: ChapterSettlement }> {
-    const { currentState, hooks, body, chapterNumber } = input;
+    input: {
+        chapterNumber: number;
+        currentState: string;
+        hooks: string;
+        rules: string;
+        body: string;
+        settle: ChapterSettlement;
+    },
+): Promise<{ verdict: SettlementVerdict; settle: ChapterSettlement; body: string }> {
+    const { currentState, hooks, chapterNumber } = input;
+    let body = input.body;
     let settle = input.settle;
     const validate = () =>
         runValidator(env, crew, {
@@ -352,20 +420,52 @@ async function validateAndRepairSettlement(
         classifyRound(r, r.contradictions ? null : await adjudicateContradictions(env, crew, r.issues));
 
     let round = await validate();
-    if (!round.answered) return { settle, verdict: passVerdict([], ["校验代理未返回有效结论，已按无矛盾放行。"]) };
-    if (!round.blocked) return { settle, verdict: passVerdict(round.issues, round.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []) };
+    if (!round.answered) return { body, settle, verdict: passVerdict([], ["校验代理未返回有效结论，已按无矛盾放行。"]) };
+    if (!round.blocked) {
+        return { body, settle, verdict: passVerdict(round.issues, round.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []) };
+    }
 
     let classes = await classify(round);
     const notes: string[] = [];
     if (!classes.classified) notes.push("校验代理未区分矛盾范围，按账本问题处理。");
     if (classes.confirmed.length === 0) {
         return {
+            body,
             settle,
             verdict: passVerdict(round.issues, [
                 ...notes,
                 "校验代理标出需对账，但逐条裁决后没有确认的矛盾（均为无法核实或非冲突项），已放行提交。",
             ]),
         };
+    }
+
+    let proseFixed = false;
+    if (classes.prose.length > 0) {
+        const revisedBody = await spotFixProse(env, crew, { body, rules: input.rules, contradictions: classes.prose });
+        if (!revisedBody) {
+            notes.push("正文最小修补：改稿代理未作出可用改动，保留原稿。");
+        } else {
+            body = revisedBody;
+            proseFixed = true;
+            const resettled = await settleChapter(env, crew, { chapterNumber, currentState, hooks, body });
+            if (resettled) settle = resettled;
+            else notes.push("正文最小修补后结算失败，沿用原结算。");
+            round = await validate();
+            if (!round.answered) {
+                notes.push("正文最小修补后校验代理未返回有效结论，按原矛盾处理。");
+            } else if (!round.blocked) {
+                return { body, settle, verdict: passVerdict(round.issues, ["正文已按校验意见最小修补，复核通过。"], true) };
+            } else {
+                classes = await classify(round);
+                if (classes.confirmed.length === 0) {
+                    return {
+                        body,
+                        settle,
+                        verdict: passVerdict(round.issues, ["正文已按校验意见最小修补，裁决后无确认矛盾，已放行提交。", ...notes], true),
+                    };
+                }
+            }
+        }
     }
 
     for (let attempt = 1; attempt <= MAX_SETTLEMENT_REPAIR_ROUNDS; attempt += 1) {
@@ -388,11 +488,12 @@ async function validateAndRepairSettlement(
             break;
         }
         if (!round.blocked) {
-            return { settle, verdict: passVerdict(round.issues, [`结算代理按校验意见重算 ${attempt} 轮后复核通过。`], true) };
+            return { body, settle, verdict: passVerdict(round.issues, [`结算代理按校验意见重算 ${attempt} 轮后复核通过。`], true) };
         }
         classes = await classify(round);
         if (classes.confirmed.length === 0) {
             return {
+                body,
                 settle,
                 verdict: passVerdict(round.issues, [`结算代理重算 ${attempt} 轮后裁决无确认矛盾，已放行提交。`, ...notes], true),
             };
@@ -402,12 +503,18 @@ async function validateAndRepairSettlement(
     const repaired = settle !== input.settle;
     if (classes.prose.length > 0) {
         return {
+            body,
             settle,
             verdict: {
                 blocked: true,
                 confirmed: classes.prose,
                 issues: round.issues,
-                notes: [...notes, "正文与旧账本（正史）存在确认矛盾，结算无法修正，章节扣留。"],
+                notes: [
+                    ...notes,
+                    proseFixed
+                        ? "正文已做一次最小修补，但仍与旧账本（正史）存在确认矛盾，章节扣留。"
+                        : "正文与旧账本（正史）存在确认矛盾，结算无法修正，章节扣留。",
+                ],
                 repaired,
                 ledgerNeedsReview: false,
             },
@@ -415,6 +522,7 @@ async function validateAndRepairSettlement(
     }
 
     return {
+        body,
         settle,
         verdict: {
             blocked: false,
@@ -783,34 +891,23 @@ async function writeOneChapter(
 
     const draft = await runCrewWorker(env, crew, "writer", contextPackage);
     const title = planObj.title || `第${chapterNumber}章`;
-    const body = draft.trim().startsWith("#") ? draft.trim() : `# ${title}\n\n${draft.trim()}`;
+    let body = draft.trim().startsWith("#") ? draft.trim() : `# ${title}\n\n${draft.trim()}`;
 
-    let settle = await runCrewJson<ChapterSettlement>(
-        env,
-        crew,
-        "settler",
-        [
-            `章号：${chapterNumber}`,
-            "—— 旧 current-state ——",
-            currentState,
-            "—— 旧 hooks ——",
-            hooks,
-            "—— 本章正文 ——",
-            body.slice(0, 12000),
-        ].join("\n\n"),
-    );
+    let settle = await settleChapter(env, crew, { chapterNumber, currentState, hooks, body });
     if (!settle) return fail("write_chapters", "invalid_json: settle output was not valid JSON");
 
     // Validate before anything derives from the ledger: a repair round may replace it.
     throwIfAborted(env, "write_chapters cancelled before validate");
-    const { verdict, settle: settledLedger } = await validateAndRepairSettlement(env, crew, {
+    const { verdict, settle: settledLedger, body: settledBody } = await validateAndRepairSettlement(env, crew, {
         chapterNumber,
         currentState,
         hooks,
+        rules,
         body,
         settle,
     });
     settle = settledLedger;
+    body = settledBody;
     if (verdict.blocked) {
         const heldPaths = await holdChapter(env, {
             chapterNumber,
@@ -1268,23 +1365,25 @@ export const revalidateHeldChapter: ActionHandler = async (env, args) => {
     if (await env.files.exists(path)) {
         return fail("revalidate_held_chapter", `chapter ${chapterNumber} is already committed at ${path}`);
     }
-    const body = (await env.files.readText(holdPath)).trim();
+    let body = (await env.files.readText(holdPath)).trim();
     if (!body) return fail("revalidate_held_chapter", `held_not_found: ${holdPath} is empty`);
 
-    const [currentState, hooks] = await Promise.all([readOptional(env, LONGFORM.currentState), readOptional(env, LONGFORM.hooks)]);
+    const [currentState, hooks, rules] = await Promise.all([
+        readOptional(env, LONGFORM.currentState),
+        readOptional(env, LONGFORM.hooks),
+        readOptional(env, LONGFORM.writingRules),
+    ]);
     const crew = createCrewRun();
     env.onStage?.("validator", `revalidate chapter ${chapterNumber}`);
-    const round = await runValidator(
-        env,
-        crew,
-        {
+    const validate = () =>
+        runValidator(env, crew, {
             task: VALIDATOR_TASK_REVALIDATE(chapterNumber),
             currentState,
             hooks,
             newState: "",
             body,
-        },
-    );
+        });
+    let round = await validate();
 
     const at = new Date().toISOString();
     const tracePath = `${LONGFORM.runtimeDir}/chapter-${pad}.trace.json`;
@@ -1297,15 +1396,44 @@ export const revalidateHeldChapter: ActionHandler = async (env, args) => {
     const notes: string[] = [];
     let reviewIssues = round.issues;
     let blocked = round.blocked;
+    let confirmed: string[] | null = null;
     if (round.blocked) {
         // No new ledger here, so any confirmed contradiction is the prose against canon.
-        const adjudicated = await adjudicateContradictions(env, crew, round.issues);
-        const confirmed = round.contradictions ?? adjudicated?.confirmed ?? null;
+        const adjudicated = round.contradictions ? null : await adjudicateContradictions(env, crew, round.issues);
+        confirmed = round.contradictions ?? adjudicated?.confirmed ?? null;
         if (confirmed && confirmed.length === 0) {
             blocked = false;
             notes.push("校验代理标出需对账，但逐条裁决后没有确认的矛盾（均为无法核实或非冲突项），已放行提交。");
         } else {
             reviewIssues = confirmed && confirmed.length ? confirmed : round.issues;
+        }
+    }
+    // One minimal spot-fix before the chapter stays held; pass spotFix=false to skip it.
+    if (blocked && args.spotFix !== false && confirmed && confirmed.length) {
+        const revisedBody = await spotFixProse(env, crew, { body, rules, contradictions: confirmed });
+        if (!revisedBody) {
+            notes.push("正文最小修补：改稿代理未作出可用改动，保留原稿。");
+        } else {
+            body = revisedBody;
+            round = await validate();
+            if (!round.answered) {
+                notes.push("正文最小修补后校验代理未返回有效结论，按原矛盾处理。");
+            } else if (!round.blocked) {
+                blocked = false;
+                reviewIssues = round.issues;
+                notes.push("正文已按校验意见最小修补，复核通过。");
+            } else {
+                const again = round.contradictions ? null : await adjudicateContradictions(env, crew, round.issues);
+                confirmed = round.contradictions ?? again?.confirmed ?? null;
+                if (confirmed && confirmed.length === 0) {
+                    blocked = false;
+                    reviewIssues = round.issues;
+                    notes.push("正文已按校验意见最小修补，裁决后无确认矛盾，已放行提交。");
+                } else {
+                    reviewIssues = confirmed && confirmed.length ? confirmed : round.issues;
+                    notes.push("正文已做一次最小修补，但仍与旧账本（正史）存在确认矛盾，继续扣留。");
+                }
+            }
         }
     }
     if (blocked) {
@@ -1319,6 +1447,7 @@ export const revalidateHeldChapter: ActionHandler = async (env, args) => {
                     `复核于 ${at}`,
                     "",
                     ...issues.map((o, i) => `${i + 1}. ${o}`),
+                    ...(notes.length ? ["", ...notes.map((o) => `- ${o}`)] : []),
                     "",
                 ].join("\n"),
             },
