@@ -47,7 +47,10 @@ function findBalancedJsonSpan(text: string): string | null {
 }
 
 export function extractJson(text: string): string {
-    const trimmed = text.trim();
+    // Reasoning models may inline <think>…</think> before the payload. Strip closed
+    // blocks first: a brace or fence inside the reasoning would otherwise win the
+    // match below and the real payload would never be parsed.
+    const trimmed = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
     const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fence) return fence[1].trim();
     return findBalancedJsonSpan(trimmed) || trimmed;

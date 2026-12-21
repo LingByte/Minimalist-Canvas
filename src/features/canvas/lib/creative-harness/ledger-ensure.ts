@@ -1,6 +1,7 @@
 import { MINIMALIST_DIR, minimalistScaffoldFiles, workspaceScaffoldDirs } from "@canvas/lib/project-scaffold";
 
 import type { HarnessFileStore } from "./contracts";
+import { FOUNDATION_MIN_SUBSTANCE, substanceLength } from "./length-metrics";
 import { LONGFORM } from "./paths";
 
 const REQUIRED_NOVEL_FILES = [
@@ -132,7 +133,15 @@ export async function isCreateBookArchitectComplete(files: HarnessFileStore): Pr
             volumes?: unknown;
             genre?: unknown;
         };
-        if (typeof project.foundationBuiltAt === "string" && project.foundationBuiltAt.trim()) return true;
+        if (typeof project.foundationBuiltAt === "string" && project.foundationBuiltAt.trim()) {
+            // create_book stamps this unconditionally; trust the stamp only when the outline
+            // carries real content rather than a placeholder template.
+            try {
+                return substanceLength(await files.readText(LONGFORM.outline)) >= FOUNDATION_MIN_SUBSTANCE;
+            } catch {
+                return false;
+            }
+        }
         const volumes = Number(project.volumes);
         const genre = typeof project.genre === "string" ? project.genre.trim() : "";
         return Number.isFinite(volumes) && volumes >= 1 && genre.length > 0;

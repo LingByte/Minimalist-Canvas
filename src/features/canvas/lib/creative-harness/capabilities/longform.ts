@@ -2,13 +2,19 @@ import { throwIfAborted } from "../abort";
 import { syncPathsIntoArtifacts } from "../artifact-revisions";
 import { artifactRevisionFromPaths, commitAtomicFileSet, type FileMutation } from "../atomic-commit";
 import type { ActionHandler, ActionResult, HarnessEnvironment, ReviseMode } from "../contracts";
-import { createCrewRun, runCrewJson, runCrewWorker } from "../crew/run-worker";
+import { createCrewRun, runCrewJson, runCrewWorker, type CrewRun } from "../crew/run-worker";
 import {
     ensureNovelContinuityLedger,
     isCreateBookArchitectComplete,
     isLongformFoundationReady,
 } from "../ledger-ensure";
-import { applyHookOps, parseHooksMarkdown, type HookOps } from "../hook-ledger";
+import {
+    applyHookOps,
+    parseHooksMarkdown,
+    renderHooksMarkdown,
+    validateHooksMarkdown,
+    type HookOps,
+} from "../hook-ledger";
 import {
     buildLengthBill,
     type ChapterContextBill,
@@ -17,7 +23,7 @@ import {
     type RetrievalHitBill,
     runtimeChapterPad,
 } from "../chapter-runtime";
-import { countGlyphs } from "../length-metrics";
+import { countGlyphs, FOUNDATION_MIN_SUBSTANCE, HOOKS_MIN_SUBSTANCE, substanceLength } from "../length-metrics";
 import { chapterPath, LONGFORM } from "../paths";
 import { stageRewriteWorkspace } from "../rewrite-workspace";
 import {
@@ -77,6 +83,69 @@ async function okSynced(
 async function readOptional(env: HarnessEnvironment, path: string): Promise<string> {
     if (!(await env.files.exists(path))) return "";
     return env.files.readText(path);
+}
+
+/**
+ * The validator must see at least the excerpt the settler settled against (body.slice(0, 12000)
+ * in writeOneChapter). Anything narrower turns "not in my excerpt" into a false
+ * reconciliation block and holds a perfectly consistent chapter.
+ */
+const VALIDATOR_BODY_LIMIT = 12000;
+const VALIDATOR_STATE_LIMIT = 6000;
+const VALIDATOR_EXCERPT_NOTE =
+    "校验代理未能读完全文，以上校验意见仅为局部核实结果；未发现明确矛盾，已放行提交。";
+
+/** Foundation documents that must carry real content; hooks are only warned about. */
+const FOUNDATION_REQUIRED_FIELDS: ReadonlyArray<"outlineMd" | "worldViewMd" | "writingRulesMd" | "currentStateMd"> = [
+    "outlineMd",
+    "worldViewMd",
+    "writingRulesMd",
+    "currentStateMd",
+];
+
+/** Keep a hollow (but valid) architect payload so the author can salvage it by hand. */
+async function keepHollowFoundation(env: HarnessEnvironment, parsed: Record<string, unknown>): Promise<string | undefined> {
+    const path = `${LONGFORM.failedOutputDir}/create_book-${Date.now().toString(36)}.hollow.json`;
+    try {
+        await env.files.writeText(path, `${JSON.stringify(parsed, null, 2)}\n`);
+        return path;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Park a finished chapter that failed settlement or validation instead of dropping it:
+ * body under runtime/, reasons under reviews/, trace updated. Nothing enters the canon.
+ */
+async function holdChapter(
+    env: HarnessEnvironment,
+    input: { chapterNumber: number; body: string; crew: CrewRun; reviewTitle: string; issues: string[] },
+): Promise<string[]> {
+    const pad = runtimeChapterPad(input.chapterNumber);
+    const holdPath = `${LONGFORM.runtimeDir}/chapter-${pad}.hold.md`;
+    const holdReview = `${LONGFORM.reviewsDir}/chapter-${pad}.hold.md`;
+    const issues = input.issues.length ? input.issues : ["reconciliationRequired"];
+    const holdTrace: ChapterTraceBill = {
+        version: 1,
+        chapterNumber: input.chapterNumber,
+        at: new Date().toISOString(),
+        crew: input.crew.trace,
+        reconciliationRequired: true,
+        observations: issues,
+    };
+    await commitAtomicFileSet(env.files, [
+        { path: holdPath, content: `${input.body.trim()}\n` },
+        {
+            path: holdReview,
+            content: [input.reviewTitle, "", ...issues.map((o, i) => `${i + 1}. ${o}`), ""].join("\n"),
+        },
+        {
+            path: `${LONGFORM.runtimeDir}/chapter-${pad}.trace.json`,
+            content: JSON.stringify(holdTrace, null, 2),
+        },
+    ]);
+    return [holdPath, holdReview];
 }
 
 export async function nextChapterNumber(env: HarnessEnvironment): Promise<number> {
@@ -161,7 +230,29 @@ export const createBook: ActionHandler = async (env, args) => {
             `简报：\n${brief || "（用户未提供详细简报，请给出可扩展的通用开局设定）"}`,
         ].join("\n"),
     );
-    if (!parsed) return fail("create_book", "Foundation model output was not valid JSON");
+    if (!parsed) {
+        return fail(
+            "create_book",
+            "invalid_json: foundation output was not valid JSON; raw output kept under .minimalist/harness/failed/",
+        );
+    }
+    // A degraded model can return valid JSON whose fields are empty. Every field below
+    // would fall back to a one-line template and create_book would still report success,
+    // stamping foundationBuiltAt so run_novel_pipeline never rebuilds it.
+    const hollowFields = FOUNDATION_REQUIRED_FIELDS.filter(
+        (key) => substanceLength(String(parsed[key] ?? "")) < FOUNDATION_MIN_SUBSTANCE,
+    );
+    if (hollowFields.length) {
+        const kept = await keepHollowFoundation(env, parsed as Record<string, unknown>);
+        return fail("create_book", `foundation_incomplete: ${hollowFields.join(", ")}`, {
+            observations: [
+                `架构代理返回的内容过短（${hollowFields.join("、")}），疑似模型空输出；本次未写入地基，建议重试或更换架构工种模型。`,
+                ...(kept ? [`原始输出已保留在 ${kept}。`] : []),
+            ],
+            meta: { hollowFields, rawKeptAt: kept },
+        });
+    }
+    const hooksHollow = substanceLength(String(parsed.hooksMd ?? "")) < HOOKS_MIN_SUBSTANCE;
 
     const volumeSpecs =
         parsed.volumes?.length
@@ -236,6 +327,9 @@ export const createBook: ActionHandler = async (env, args) => {
 
     return ok("create_book", [...created, ...commit.written], {
         workId: "default",
+        observations: hooksHollow
+            ? ["伏笔池为空：建议写作前用 revise_foundation 补充伏笔，否则结算代理可能自行编造伏笔编号。"]
+            : [],
         meta: { title, genre, crew: crew.trace },
     });
 };
@@ -424,7 +518,7 @@ async function writeOneChapter(
             body.slice(0, 12000),
         ].join("\n\n"),
     );
-    if (!settle) return fail("write_chapters", "Settle output was not valid JSON");
+    if (!settle) return fail("write_chapters", "invalid_json: settle output was not valid JSON");
 
     const summaryLine =
         settle.summaryLine?.trim() ||
@@ -434,14 +528,43 @@ async function writeOneChapter(
 
     let nextHooksMd = settle.hooksMd || hooks;
     let nextHooksJson = "";
+    const hookNotes: string[] = [];
     try {
         if (settle.hookOps) {
             const applied = applyHookOps(parseHooksMarkdown(hooks), settle.hookOps, chapterNumber);
             nextHooksMd = applied.markdown;
             nextHooksJson = applied.json;
+            hookNotes.push(...applied.skipped.map((item) => `伏笔结算已跳过：${item}`));
         }
     } catch (error) {
-        return fail("write_chapters", error instanceof Error ? error.message : String(error));
+        // Only reachable on an internal ledger invariant; keep the chapter like the validator path does.
+        const detail = error instanceof Error ? error.message : String(error);
+        const heldPaths = await holdChapter(env, {
+            chapterNumber,
+            body,
+            crew,
+            reviewTitle: `# 第${chapterNumber}章 伏笔结算未通过（未提交正史）`,
+            issues: [detail],
+        });
+        return fail("write_chapters", detail, {
+            observations: [detail],
+            meta: { chapterNumber, title, reconciliationRequired: true, critical: true, heldPaths, crew: crew.trace },
+        });
+    }
+    if (!settle.hookOps && settle.hooksMd) {
+        const issues = validateHooksMarkdown(settle.hooksMd);
+        if (issues.length) {
+            // Keep this chapter's hook updates but strip the defects by re-rendering the parsed
+            // records; only fall back to the previous ledger when nothing at all parses.
+            const parsedNext = parseHooksMarkdown(settle.hooksMd);
+            if (parsedNext.length === 0 && parseHooksMarkdown(hooks).length > 0) {
+                nextHooksMd = hooks;
+                hookNotes.push(`结算代理的伏笔表无法解析，沿用旧账本：${issues.join("；")}`);
+            } else {
+                nextHooksMd = renderHooksMarkdown(parsedNext);
+                hookNotes.push(`结算代理的伏笔表有格式问题，已按规范重建：${issues.join("；")}`);
+            }
+        }
     }
 
     const reviewPath = `${LONGFORM.reviewsDir}/chapter-${String(chapterNumber).padStart(2, "0")}.md`;
@@ -459,49 +582,34 @@ async function writeOneChapter(
         ].join("\n\n"),
     );
     throwIfAborted(env, "write_chapters cancelled before validate");
-    const validation = await runCrewJson<{ ok?: boolean; issues?: string[]; reconciliationRequired?: boolean }>(
+    const validation = await runCrewJson<{
+        ok?: boolean;
+        issues?: string[];
+        reconciliationRequired?: boolean;
+        insufficientExcerpt?: boolean;
+    }>(
         env,
         crew,
         "validator",
         [
             "—— 旧状态 ——",
-            currentState.slice(0, 2500),
+            currentState.slice(0, VALIDATOR_STATE_LIMIT),
             "—— 新状态 ——",
-            (settle.currentStateMd || "").slice(0, 2500),
-            "—— 正文摘要 ——",
-            body.slice(0, 2500),
+            (settle.currentStateMd || "").slice(0, VALIDATOR_STATE_LIMIT),
+            "—— 正文（用于核实新状态）——",
+            body.slice(0, VALIDATOR_BODY_LIMIT),
         ].join("\n\n"),
     );
 
     const reconciliationRequired = Boolean(validation?.reconciliationRequired) || validation?.ok === false;
     if (reconciliationRequired) {
-        const padHold = runtimeChapterPad(chapterNumber);
-        const holdPath = `${LONGFORM.runtimeDir}/chapter-${padHold}.hold.md`;
-        const holdReview = `${LONGFORM.reviewsDir}/chapter-${padHold}.hold.md`;
-        const holdTrace: ChapterTraceBill = {
-            version: 1,
+        const heldPaths = await holdChapter(env, {
             chapterNumber,
-            at: new Date().toISOString(),
-            crew: crew.trace,
-            reconciliationRequired: true,
-            observations: validation?.issues || ["reconciliationRequired"],
-        };
-        await commitAtomicFileSet(env.files, [
-            { path: holdPath, content: `${body.trim()}\n` },
-            {
-                path: holdReview,
-                content: [
-                    `# 第${chapterNumber}章 校验未通过（未提交正史）`,
-                    "",
-                    ...(validation?.issues || ["reconciliationRequired"]).map((o, i) => `${i + 1}. ${o}`),
-                    "",
-                ].join("\n"),
-            },
-            {
-                path: `${LONGFORM.runtimeDir}/chapter-${padHold}.trace.json`,
-                content: JSON.stringify(holdTrace, null, 2),
-            },
-        ]);
+            body,
+            crew,
+            reviewTitle: `# 第${chapterNumber}章 校验未通过（未提交正史）`,
+            issues: validation?.issues || [],
+        });
         return fail("write_chapters", "validator blocked commit: reconciliation required", {
             observations: validation?.issues,
             meta: {
@@ -509,7 +617,7 @@ async function writeOneChapter(
                 title,
                 reconciliationRequired: true,
                 critical: true,
-                heldPaths: [holdPath, holdReview],
+                heldPaths,
                 crew: crew.trace,
             },
         });
@@ -519,8 +627,10 @@ async function writeOneChapter(
     const lengthBill = buildLengthBill(metrics.zhChars || metrics.glyphs, targetWords || undefined);
     const obs = [
         ...(settle.observations || []),
+        ...hookNotes,
         ...(audit?.observations || []),
         ...(validation?.issues || []),
+        ...(validation?.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []),
         ...(lengthBill.note ? [lengthBill.note] : []),
     ];
     const reviewMd = [
@@ -845,6 +955,159 @@ export const resyncChapterState: ActionHandler = async (env, args) => {
         workId: "default",
         observations: settle.observations || [],
         meta: { chapterNumber, crew: crew.trace },
+    });
+};
+
+/** Written over a hold file once revalidation committed it; the store has no delete. */
+const HELD_RELEASED_MARKER = "<!-- released: committed after revalidation -->";
+
+/** Newest chapter still held under runtime/, ignoring holds that were released. */
+async function latestHeldChapter(env: HarnessEnvironment): Promise<number> {
+    const listing = await env.files.list(LONGFORM.runtimeDir).catch(() => ({ files: [] as string[], directories: [] as string[] }));
+    let latest = 0;
+    for (const file of listing.files) {
+        const match = file.match(/chapter-(\d+)\.hold\.md$/);
+        if (!match) continue;
+        const text = await env.files.readText(file).catch(() => "");
+        if (text.startsWith(HELD_RELEASED_MARKER)) continue;
+        latest = Math.max(latest, Number(match[1]));
+    }
+    return latest;
+}
+
+/**
+ * Exit path for a chapter the validator held. The original run may have been blocked on
+ * an excerpt that never reached the ending, so re-check the held body with the full text:
+ * commit and resync the ledgers when nothing contradicts, otherwise refresh the review
+ * and keep it held. Never commits without a verdict.
+ */
+export const revalidateHeldChapter: ActionHandler = async (env, args) => {
+    const chapterNumber = Number(args.chapterNumber) || (await latestHeldChapter(env));
+    if (!chapterNumber || chapterNumber < 1) {
+        return fail("revalidate_held_chapter", `held_not_found: no held chapter under ${LONGFORM.runtimeDir}`);
+    }
+    const pad = runtimeChapterPad(chapterNumber);
+    const holdPath = `${LONGFORM.runtimeDir}/chapter-${pad}.hold.md`;
+    const holdReview = `${LONGFORM.reviewsDir}/chapter-${pad}.hold.md`;
+    if (!(await env.files.exists(holdPath))) return fail("revalidate_held_chapter", `held_not_found: ${holdPath} does not exist`);
+    const path = chapterPath(chapterNumber);
+    if (await env.files.exists(path)) {
+        return fail("revalidate_held_chapter", `chapter ${chapterNumber} is already committed at ${path}`);
+    }
+    const body = (await env.files.readText(holdPath)).trim();
+    if (!body) return fail("revalidate_held_chapter", `held_not_found: ${holdPath} is empty`);
+
+    const [currentState, hooks] = await Promise.all([readOptional(env, LONGFORM.currentState), readOptional(env, LONGFORM.hooks)]);
+    const crew = createCrewRun();
+    env.onStage?.("validator", `revalidate chapter ${chapterNumber}`);
+    const validation = await runCrewJson<{
+        ok?: boolean;
+        issues?: string[];
+        reconciliationRequired?: boolean;
+        insufficientExcerpt?: boolean;
+    }>(
+        env,
+        crew,
+        "validator",
+        [
+            "—— 任务 ——",
+            `复核第 ${chapterNumber} 章扣留稿。下面是正文全文；旧账本是本章提交前的状态，本章尚未结算，结算会在提交后重跑。只有当正文与旧账本明确矛盾、无法靠后续结算修正时才置 reconciliationRequired=true；可由结算修正的差异写入 issues 即可。`,
+            "—— 旧状态 ——",
+            currentState.slice(0, VALIDATOR_STATE_LIMIT),
+            "—— 伏笔 ——",
+            hooks.slice(0, VALIDATOR_STATE_LIMIT),
+            "—— 正文（全文）——",
+            body,
+        ].join("\n\n"),
+    );
+
+    const at = new Date().toISOString();
+    const tracePath = `${LONGFORM.runtimeDir}/chapter-${pad}.trace.json`;
+    if (!validation) {
+        return fail("revalidate_held_chapter", `held_revalidation_blocked: validator output was not valid JSON; chapter ${chapterNumber} stays held`, {
+            meta: { chapterNumber, critical: true, heldPaths: [holdPath, holdReview], crew: crew.trace },
+        });
+    }
+    const blocked = Boolean(validation.reconciliationRequired) || validation.ok === false;
+    if (blocked) {
+        const issues = validation.issues?.length ? validation.issues : ["reconciliationRequired"];
+        await commitAtomicFileSet(env.files, [
+            {
+                path: holdReview,
+                content: [
+                    `# 第${chapterNumber}章 复核仍未通过（未提交正史）`,
+                    "",
+                    `复核于 ${at}`,
+                    "",
+                    ...issues.map((o, i) => `${i + 1}. ${o}`),
+                    "",
+                ].join("\n"),
+            },
+            {
+                path: tracePath,
+                content: JSON.stringify(
+                    { version: 1, chapterNumber, at, crew: crew.trace, reconciliationRequired: true, revalidatedAt: at, observations: issues },
+                    null,
+                    2,
+                ),
+            },
+        ]);
+        return fail("revalidate_held_chapter", `held_revalidation_blocked: validator still requires reconciliation for chapter ${chapterNumber}`, {
+            observations: issues,
+            meta: { chapterNumber, reconciliationRequired: true, critical: true, heldPaths: [holdPath, holdReview], crew: crew.trace },
+        });
+    }
+
+    const obs = [
+        ...(validation.issues || []),
+        ...(validation.insufficientExcerpt ? [VALIDATOR_EXCERPT_NOTE] : []),
+        `第 ${chapterNumber} 章扣留稿复核通过，已提交正史。`,
+    ];
+    env.onStage?.("persist", `revalidated chapter ${chapterNumber}`);
+    throwIfAborted(env, "revalidate_held_chapter cancelled before persist");
+    const commit = await commitAtomicFileSet(env.files, [
+        { path: `${LONGFORM.runtimeDir}/chapter-${pad}.prev.md`, content: `${body}\n` },
+        { path, content: `${body}\n` },
+        {
+            path: `${LONGFORM.reviewsDir}/chapter-${pad}.md`,
+            content: [`# 第${chapterNumber}章 复核观察`, "", `生成于 ${at}`, "", ...obs.map((o, i) => `${i + 1}. ${o}`), ""].join("\n"),
+        },
+        {
+            path: tracePath,
+            content: JSON.stringify(
+                {
+                    version: 1,
+                    chapterNumber,
+                    at,
+                    crew: crew.trace,
+                    metrics: countGlyphs(body),
+                    reconciliationRequired: false,
+                    revalidatedAt: at,
+                    observations: obs,
+                },
+                null,
+                2,
+            ),
+        },
+        // Release the hold in place (no delete in the file store) so it stops reading as pending.
+        { path: holdPath, content: `${HELD_RELEASED_MARKER}\n已复核通过并提交到 ${path}（${at}）。\n` },
+        { path: holdReview, content: `# 第${chapterNumber}章 复核通过\n\n已提交到 ${path}（${at}）。\n` },
+    ]);
+    if (!commit.ok) return fail("revalidate_held_chapter", commit.error || "atomic commit failed");
+
+    const resync = await resyncChapterState(env, { chapterNumber, source: args.source });
+    const persisted = [...commit.written, ...(resync.ok ? resync.persistedPaths : [])];
+    const observations = [...obs, ...(resync.observations || [])];
+    if (!resync.ok) observations.push(`账本重算失败（${resync.error}）；正文已提交，请手动跑 resync_chapter_state。`);
+    return okSynced(env, "revalidate_held_chapter", persisted, {
+        observations,
+        meta: {
+            chapterNumber,
+            committedPath: path,
+            ledgerResynced: resync.ok,
+            reconciliationRequired: false,
+            crew: [...crew.trace, ...(Array.isArray(resync.meta?.crew) ? (resync.meta.crew as unknown[]) : [])],
+        },
     });
 };
 

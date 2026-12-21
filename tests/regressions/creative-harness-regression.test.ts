@@ -21,6 +21,10 @@ import type { AgentChatItem } from "../../src/features/canvas/stores/use-agent-s
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+/** ≥120 substantive chars so create_book's hollow-output guard sees a real foundation. */
+const FOUNDATION_FILLER = "主角离家出走，进入边城，结识伙伴，发现遗迹的秘密，局势逐步升级。".repeat(6);
+const HOOKS_TABLE = "# 伏笔池\n\n| h1 | 城门咒 | 1 | open |\n| h2 | 遗迹钥匙 | 1 | open |\n";
+
 describe("creative harness parity", () => {
     it("registers the full creative harness action surface", () => {
         const ids = listRegisteredActions().map((a) => a.actionId).sort();
@@ -61,6 +65,7 @@ describe("creative harness parity", () => {
                 "inspect_work",
                 "interactive_film_create",
                 "list_artifact_revisions",
+                "list_crew_models",
                 "list_works",
                 "market_research",
                 "patch_chapter_text",
@@ -77,6 +82,7 @@ describe("creative harness parity", () => {
                 "replace_chapter_text",
                 "replace_work_artifact",
                 "retrieve_material",
+                "revalidate_held_chapter",
                 "resync_chapter_state",
                 "review_chapter",
                 "revise_chapter",
@@ -88,6 +94,7 @@ describe("creative harness parity", () => {
                 "script_revise",
                 "select_forecast_branch",
                 "set_author_intent",
+                "set_crew_models",
                 "set_current_focus",
                 "short_fiction_revise",
                 "short_fiction_run",
@@ -143,6 +150,12 @@ describe("creative harness parity", () => {
             ),
         ).toEqual({ outlineMd: "# 大纲", worldViewMd: "# 世界观" });
         expect(parseJsonObject<{ ok?: boolean }>("说明：{\"ok\":true}\n已完成。")).toEqual({ ok: true });
+        // Reasoning models may inline <think> blocks; the payload after them must win.
+        expect(
+            parseJsonObject<{ ok?: boolean }>("<think>{\"ok\":false} 先想想</think>\n```json\n{\"ok\":true}\n```"),
+        ).toEqual({ ok: true });
+        // A truncated payload is never "repaired" into something it is not.
+        expect(parseJsonObject<{ ok?: boolean }>("{\"ok\":true")).toBe(null);
     });
 
     it("repairs invalid foundation output with a second JSON pass", async () => {
@@ -158,11 +171,11 @@ describe("creative harness parity", () => {
                     calls += 1;
                     if (calls === 1) return "下面是地基草案：主角先离家，再入城，最后见到遗迹。";
                     return JSON.stringify({
-                        outlineMd: "# 大纲\n\n- 离家\n- 入城\n- 遗迹",
-                        worldViewMd: "# 世界观\n",
-                        writingRulesMd: "# 写作规则\n",
-                        currentStateMd: "# 当前状态\n",
-                        hooksMd: "# 伏笔池\n",
+                        outlineMd: `# 大纲\n\n- 离家\n- 入城\n- 遗迹\n\n${FOUNDATION_FILLER}`,
+                        worldViewMd: `# 世界观\n\n${FOUNDATION_FILLER}`,
+                        writingRulesMd: `# 写作规则\n\n${FOUNDATION_FILLER}`,
+                        currentStateMd: `# 当前状态\n\n${FOUNDATION_FILLER}`,
+                        hooksMd: HOOKS_TABLE,
                         volume01Md: "# 第1卷\n",
                         authorIntentMd: "# 作者意图\n",
                         currentFocusMd: "# 当前焦点\n",
@@ -194,11 +207,11 @@ describe("creative harness parity", () => {
                 llm: async ({ system }) => {
                     if (system.includes("Architect") || system.includes("架构")) {
                         return JSON.stringify({
-                            outlineMd: "# 大纲\n\n- 离家",
-                            worldViewMd: "# 世界观\n",
-                            writingRulesMd: "# 写作规则\n",
-                            currentStateMd: "# 当前状态\n",
-                            hooksMd: "# 伏笔池\n",
+                            outlineMd: `# 大纲\n\n- 离家\n\n${FOUNDATION_FILLER}`,
+                            worldViewMd: `# 世界观\n\n${FOUNDATION_FILLER}`,
+                            writingRulesMd: `# 写作规则\n\n${FOUNDATION_FILLER}`,
+                            currentStateMd: `# 当前状态\n\n${FOUNDATION_FILLER}`,
+                            hooksMd: HOOKS_TABLE,
                             volume01Md: "# 第1卷\n",
                             authorIntentMd: "# 作者意图\n",
                             currentFocusMd: "# 当前焦点\n",
@@ -420,9 +433,15 @@ describe("creative harness parity", () => {
         expect(await files.readText(".minimalist/runtime/chapter-01.prev.md")).toContain("城门");
     });
 
-    it("rejects unknown hook ids in settlement ops", async () => {
+    it("skips unknown hook ids in settlement ops and settles adds before touches", async () => {
         const { applyHookOps } = await import("../../src/features/canvas/lib/creative-harness/hook-ledger");
-        expect(() => applyHookOps([], { mention: ["ghost"] }, 1)).toThrow(/unknown id/);
+        const ghost = applyHookOps([], { mention: ["ghost"], resolve: ["H001"] }, 1);
+        expect(ghost.hooks).toEqual([]);
+        expect(ghost.skipped).toEqual(["mention ghost: unknown id", "resolve H001: unknown id"]);
+        // A chapter that plants a hook and touches it in the same pass must settle, not be rejected.
+        const sameChapter = applyHookOps([], { add: [{ id: "h9", content: "城门咒", payoff: "兑现" }], mention: ["h9"] }, 2);
+        expect(sameChapter.skipped).toEqual([]);
+        expect(sameChapter.hooks[0].status).toBe("progressing");
         const applied = applyHookOps([], { add: [{ content: "城门咒", payoff: "兑现" }] }, 2);
         expect(applied.hooks[0].status).toBe("open");
         expect(applied.markdown).toContain("城门咒");
@@ -612,6 +631,164 @@ describe("creative harness parity", () => {
         expect(await files.exists(".minimalist/runtime/chapter-01.hold.md")).toBe(true);
     });
 
+    const WRITE_FIXTURE = {
+        ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+        ".minimalist/outline.md": "# o",
+        ".minimalist/writing-rules.md": "# r",
+        ".minimalist/current-state.md": "# state\nloc: A",
+        ".minimalist/hooks.md": "# hooks\n",
+        ".minimalist/chapter-summaries.md": "",
+        ".minimalist/volumes/volume-01.md": "# v1",
+    };
+
+    it("write_chapters gives the validator the excerpt the settler settled against", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        let validatorInputChars = 0;
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "vlimit",
+                files,
+                llm: async ({ system, user }) => {
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "pkg", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) {
+                        return `# 开端\n\n${"他走过城门，风从荒原吹来。".repeat(400)}`;
+                    }
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: B", hooksMd: "# hooks\n", observations: [] });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: [] });
+                    }
+                    if (system.includes("Validator") || system.includes("校验代理")) validatorInputChars = user.length;
+                    return JSON.stringify({ ok: true, issues: [], reconciliationRequired: false });
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        // The chapter body alone is >5000 chars; the old 2500-char excerpt could not reach its end.
+        expect(validatorInputChars).toBeGreaterThan(4000);
+    });
+
+    it("write_chapters commits when the validator cannot cover the excerpt but finds no contradiction", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "val2",
+                files,
+                llm: async ({ system }) => {
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "pkg", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) return "# 开端\n\n他走了。";
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({ summaryLine: "- 第1章", currentStateMd: "# state\nloc: B", hooksMd: "# hooks\n", observations: [] });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: [] });
+                    }
+                    return JSON.stringify({
+                        ok: true,
+                        issues: ["正文摘录未覆盖结尾，无法核实第二波兽潮"],
+                        reconciliationRequired: false,
+                        insufficientExcerpt: true,
+                    });
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(true);
+        expect((result.observations || []).join(" ")).toContain("局部核实");
+    });
+
+    it("write_chapters keeps the chapter when the settler invents a hook id", async () => {
+        const emptyPool = "# 伏笔池\n\n| id | 内容 | 埋设章 | 状态 |\n| --- | --- | --- | --- |\n";
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE, ".minimalist/hooks.md": emptyPool });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "ghost",
+                files,
+                llm: async ({ system }) => {
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "pkg", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) return "# 开端\n\n他走了。";
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章",
+                            currentStateMd: "# state\nloc: B",
+                            hooksMd: emptyPool,
+                            observations: [],
+                            hookOps: { mention: ["H001"], resolve: [], defer: [], add: [] },
+                        });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: [] });
+                    }
+                    return JSON.stringify({ ok: true, issues: [], reconciliationRequired: false });
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(await files.readText("chapters/chapter-01.md")).toContain("他走了");
+        expect(await files.readText(".minimalist/hooks.md")).not.toContain("H001");
+        expect((result.observations || []).join(" ")).toContain("mention H001: unknown id");
+    });
+
+    it("write_chapters rebuilds a malformed settler hooks table instead of adopting it verbatim", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE, ".minimalist/hooks.md": "| h1 | 旧咒 | 1 | open |\n" });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "badhooks",
+                files,
+                llm: async ({ system }) => {
+                    if (system.includes("Planner") || system.includes("规划代理")) {
+                        return JSON.stringify({ title: "开端", intent: "出发", beats: ["上路"], pov: "主角" });
+                    }
+                    if (system.includes("Composer") || system.includes("编排代理")) {
+                        return JSON.stringify({ packageMd: "pkg", selected: [], dropped: [] });
+                    }
+                    if (system.includes("Writer") || system.includes("写作代理")) return "# 开端\n\n他走了。";
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章",
+                            currentStateMd: "# state\nloc: B",
+                            hooksMd: "| h1 | 旧咒 | 1 | open |\n| h1 | 重复 | 2 | open |\n",
+                            observations: [],
+                        });
+                    }
+                    if (system.includes("Auditor") || system.includes("审稿代理")) {
+                        return JSON.stringify({ observations: [] });
+                    }
+                    return JSON.stringify({ ok: true, issues: [], reconciliationRequired: false });
+                },
+            },
+        });
+        expect(result.ok).toBe(true);
+        const rebuilt = await files.readText(".minimalist/hooks.md");
+        expect(rebuilt).toContain("旧咒");
+        expect(rebuilt).not.toContain("重复");
+        expect((result.observations || []).join(" ")).toContain("格式问题");
+    });
+
     it("normalizes and validates interactive story graphs", async () => {
         const { normalizeStoryGraph, validateStoryGraph } = await import(
             "../../src/features/canvas/lib/creative-harness/story-graph"
@@ -750,6 +927,12 @@ describe("creative harness parity", () => {
         const { formatHarnessError } = await import("../../src/features/canvas/lib/creative-harness/harness-errors");
         expect(formatHarnessError("action_cancelled", "zh")).toMatch(/中断/);
         expect(formatHarnessError("confirmation_required:rewrite_chapter", "zh")).toMatch(/确认/);
+        expect(formatHarnessError("output_truncated: stopped at the ceiling", "zh")).toMatch(/截断/);
+        expect(formatHarnessError("unknown_action: 'list_crew_models' is not a creative action", "zh")).toMatch(/不存在的创作动作/);
+        expect(formatHarnessError("foundation_incomplete: outlineMd, hooksMd", "zh")).toMatch(/地基内容不完整.*outlineMd/);
+        expect(formatHarnessError("invalid_json: settle output was not valid JSON", "en")).toMatch(/not valid JSON/);
+        expect(formatHarnessError("held_not_found: no held chapter", "zh")).toMatch(/扣留/);
+        expect(formatHarnessError("held_revalidation_blocked: still contradicts", "zh")).toMatch(/复核仍未通过/);
     });
 
     it("builds safe FTS MATCH queries for CJK without operator injection", async () => {
@@ -995,7 +1178,7 @@ describe("creative harness parity", () => {
                 volumes: 1,
                 foundationBuiltAt: "2026-01-01T00:00:00.000Z",
             }),
-            ".minimalist/outline.md": "# 末日丧尸文\n\n## 总览\n\n主角在丧尸潮中求生。\n",
+            ".minimalist/outline.md": `# 末日丧尸文\n\n## 总览\n\n主角在丧尸潮中求生。\n\n${FOUNDATION_FILLER}`,
             ".minimalist/writing-rules.md": "# 规则\n短句。\n",
             ".minimalist/current-state.md": "# 状态\n",
             ".minimalist/hooks.md": "# 伏笔\n",
@@ -1021,5 +1204,216 @@ describe("creative harness parity", () => {
         expect(skipped.meta?.skipped).toBe(true);
         expect((skipped.observations || []).join(" ")).toMatch(/skipped create_book/i);
         expect(await readyFiles.readText(".minimalist/outline.md")).toContain("丧尸潮");
+    });
+
+    it("isCreateBookArchitectComplete rejects a stamped but hollow foundation", async () => {
+        const files = createMemoryHarnessFileStore({
+            ".minimalist/project.json": JSON.stringify({
+                kind: "novel",
+                genre: "末日",
+                volumes: 1,
+                foundationBuiltAt: "2026-01-01T00:00:00.000Z",
+            }),
+            ".minimalist/outline.md": "# 末日丧尸文\n\n## 总览\n",
+        });
+        expect(await isCreateBookArchitectComplete(files)).toBe(false);
+    });
+
+    it("create_book fails closed on hollow architect output and keeps the raw payload", async () => {
+        const files = createMemoryHarnessFileStore({});
+        const result = await executeHarnessAction({
+            actionId: "create_book",
+            args: { title: "空壳书", brief: "少年冒险" },
+            env: {
+                projectId: "hollow",
+                files,
+                llm: async () =>
+                    JSON.stringify({
+                        outlineMd: "# 空壳书\n\n## 总览\n",
+                        worldViewMd: "# 世界观\n",
+                        writingRulesMd: "# 写作规则\n",
+                        currentStateMd: "# 当前状态\n",
+                        hooksMd: "# 伏笔池\n",
+                    }),
+            },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/incomplete: outlineMd, worldViewMd, writingRulesMd, currentStateMd/);
+        const project = JSON.parse(await files.readText(".minimalist/project.json")) as Record<string, unknown>;
+        expect(project.foundationBuiltAt).toBeUndefined();
+        expect(await isCreateBookArchitectComplete(files)).toBe(false);
+        const failed = await files.list(".minimalist/harness/failed");
+        expect(failed.files.some((f) => f.endsWith(".hollow.json"))).toBe(true);
+    });
+
+    it("keeps raw crew output when JSON repair also fails", async () => {
+        const files = createMemoryHarnessFileStore({});
+        const result = await executeHarnessAction({
+            actionId: "create_book",
+            args: { title: "坏 JSON" },
+            env: { projectId: "badjson", files, llm: async () => "这不是 JSON，只是一段话。" },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/not valid JSON/);
+        const failed = await files.list(".minimalist/harness/failed");
+        expect(failed.files.some((f) => f.endsWith(".raw.md"))).toBe(true);
+        expect(failed.files.some((f) => f.endsWith(".repaired.md"))).toBe(true);
+        expect(await files.readText(".minimalist/harness/trajectories.jsonl")).toContain("failedPaths");
+    });
+
+    it("creative_execute exposes exactly the registered actions as its enum", async () => {
+        const { builtinAgentTools } = await import("../../src/features/canvas/lib/agent/builtin-agent-tools");
+        const { CREATIVE_ACTION_IDS } = await import("../../src/features/canvas/lib/creative-harness/contracts");
+        const tools = builtinAgentTools({ hasCanvas: true, creative: true }) as Array<{
+            function: { name: string; parameters: { properties: { action: { enum?: string[] } } } };
+        }>;
+        const tool = tools.find((item) => item.function.name === "creative_execute");
+        const enumIds = [...(tool?.function.parameters.properties.action.enum || [])].sort();
+        expect(enumIds).toEqual(listRegisteredActions().map((a) => a.actionId).sort());
+        expect(enumIds).toEqual([...CREATIVE_ACTION_IDS].sort());
+        expect(enumIds).toEqual(expect.arrayContaining(["list_crew_models", "set_crew_models", "revalidate_held_chapter"]));
+    });
+
+    it("lists and sets crew models with role and catalog validation", async () => {
+        const files = createMemoryHarnessFileStore({});
+        const env = {
+            projectId: "crew",
+            files,
+            llm: async () => "",
+            modelCatalog: ["default::MiniMax-M3", "backup::deepseek-chat"],
+        };
+        const empty = await executeHarnessAction({ actionId: "list_crew_models", env });
+        expect(empty.ok).toBe(true);
+        expect(((empty.meta?.models ?? {}) as Record<string, string>).writer).toBe("");
+        expect(empty.meta?.catalog).toEqual(env.modelCatalog);
+
+        const badRole = await executeHarnessAction({
+            actionId: "set_crew_models",
+            args: { models: { novelist: "backup::deepseek-chat" } },
+            env,
+        });
+        expect(badRole.ok).toBe(false);
+        expect(badRole.error).toMatch(/unknown crew role: novelist/);
+
+        const badValue = await executeHarnessAction({
+            actionId: "set_crew_models",
+            args: { models: { writer: "ghost::nope" } },
+            env,
+        });
+        expect(badValue.ok).toBe(false);
+        expect(badValue.error).toMatch(/unknown model value: writer=ghost::nope/);
+        expect(await files.exists(".minimalist/harness/crew-models.json")).toBe(false);
+
+        const set = await executeHarnessAction({
+            actionId: "set_crew_models",
+            args: { models: { writer: "backup::deepseek-chat", architect: "default::MiniMax-M3" } },
+            env,
+        });
+        expect(set.ok).toBe(true);
+        expect(set.persistedPaths).toContain(".minimalist/harness/crew-models.json");
+        const saved = JSON.parse(await files.readText(".minimalist/harness/crew-models.json")) as {
+            roles: Record<string, string>;
+        };
+        expect(saved.roles).toEqual({ writer: "backup::deepseek-chat", architect: "default::MiniMax-M3" });
+
+        const listed = await executeHarnessAction({ actionId: "list_crew_models", env });
+        expect(((listed.meta?.models ?? {}) as Record<string, string>).writer).toBe("backup::deepseek-chat");
+
+        const reset = await executeHarnessAction({ actionId: "set_crew_models", args: { models: { writer: "" } }, env });
+        expect(reset.ok).toBe(true);
+        const after = JSON.parse(await files.readText(".minimalist/harness/crew-models.json")) as {
+            roles: Record<string, string>;
+        };
+        expect(after.roles.writer).toBeUndefined();
+        expect(after.roles.architect).toBe("default::MiniMax-M3");
+    });
+
+    const HELD_FIXTURE = {
+        ".minimalist/project.json": JSON.stringify({ kind: "novel", title: "T" }),
+        ".minimalist/outline.md": "# o",
+        ".minimalist/writing-rules.md": "# r",
+        ".minimalist/current-state.md": "# state\nloc: A",
+        ".minimalist/hooks.md": "# hooks\n",
+        ".minimalist/chapter-summaries.md": "",
+        ".minimalist/volumes/volume-01.md": "# v1",
+        ".minimalist/runtime/chapter-01.hold.md": "# 开端\n\n他走出了城门。\n",
+        ".minimalist/reviews/chapter-01.hold.md": "# 第1章 校验未通过（未提交正史）\n\n1. 旧原因\n",
+    };
+
+    it("revalidate_held_chapter commits a held chapter once the full text clears validation", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        let validatorSawFullBody = false;
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: {
+                projectId: "held",
+                files,
+                llm: async ({ system, user }) => {
+                    if (system.includes("Validator") || system.includes("校验代理")) {
+                        // The original hold came from an excerpt that never reached the ending.
+                        validatorSawFullBody = user.includes("他走出了城门");
+                        return JSON.stringify({ ok: true, issues: ["结尾略仓促"], reconciliationRequired: false });
+                    }
+                    if (system.includes("Settler") || system.includes("结算代理")) {
+                        return JSON.stringify({
+                            summaryLine: "- 第1章 开端：走出城门",
+                            currentStateMd: "# state\nloc: 城外",
+                            hooksMd: "# hooks\n",
+                            observations: [],
+                        });
+                    }
+                    return "{}";
+                },
+            },
+        });
+        expect(validatorSawFullBody).toBe(true);
+        expect(result.ok).toBe(true);
+        expect(result.persistedPaths).toContain("chapters/chapter-01.md");
+        expect(await files.readText("chapters/chapter-01.md")).toContain("他走出了城门");
+        expect((await files.readText(".minimalist/runtime/chapter-01.hold.md")).startsWith("<!-- released")).toBe(true);
+        expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("复核通过");
+        expect(result.meta?.ledgerResynced).toBe(true);
+        // resync_chapter_state rebuilt the ledger from the committed body.
+        expect(await files.readText(".minimalist/current-state.md")).toContain("城外");
+        expect((result.observations || []).join(" ")).toContain("结尾略仓促");
+    });
+
+    it("revalidate_held_chapter keeps holding when the validator still blocks", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: {
+                projectId: "held2",
+                files,
+                llm: async () => JSON.stringify({ ok: false, issues: ["与旧状态冲突"], reconciliationRequired: true }),
+            },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/held_revalidation_blocked/);
+        expect(result.meta?.reconciliationRequired).toBe(true);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+        expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("复核仍未通过");
+        expect((await files.readText(".minimalist/runtime/chapter-01.hold.md")).startsWith("<!-- released")).toBe(false);
+    });
+
+    it("revalidate_held_chapter never commits without a validator verdict", async () => {
+        const files = createMemoryHarnessFileStore({ ...HELD_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: { projectId: "held3", files, llm: async () => "这不是 JSON" },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/held_revalidation_blocked/);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+    });
+
+    it("revalidate_held_chapter reports when nothing is held", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "revalidate_held_chapter",
+            env: { projectId: "held4", files, llm: async () => "" },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/held_not_found/);
     });
 });

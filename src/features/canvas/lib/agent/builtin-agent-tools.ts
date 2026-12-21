@@ -4,6 +4,8 @@ import i18n from "@canvas/i18n";
 import { isSiteTool, runSiteTool, type SiteToolName } from "@canvas/lib/agent/agent-site-tools";
 import { compactCanvasSnapshot } from "@canvas/lib/agent/builtin-agent-context";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@canvas/lib/canvas/canvas-agent-ops";
+import { CREATIVE_ACTION_IDS } from "@canvas/lib/creative-harness/contracts";
+import { loadCrewModelMapLocal } from "@canvas/lib/creative-harness/crew/model-routing";
 import { isMcpToolName } from "@canvas/lib/mcp/mcp-client";
 import { callMcpTool, mcpAgentTools } from "@canvas/stores/use-mcp-client-store";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
@@ -259,15 +261,19 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
               },
               {
                   type: "function",
-                  function: {
-                      name: "creative_execute",
-                      description:
-                          "Run a Creative Harness production action. Discussion is not enough—mutations must use this. For novel multi-step goals prefer action=run_novel_pipeline with args {count(1-5), brief|instruction, title?, genre?, review?, polish?}: auto create_book if needed → write_chapters → optional review/polish. Single-step: create_book, write_chapters, review_chapter, revise_chapter, schedule_write (count>5). Isolated sub-agents never inherit parent chat. spawn_crew_worker / crew_roundtable for parallel workers. Reference: bind_reference_novel. Success = ActionResult.persistedPaths + artifactRevision.",
-                      parameters: {
-                          type: "object",
-                          properties: {
-                              action: { type: "string" },
-                              args: { type: "object" },
+                function: {
+                    name: "creative_execute",
+                    description:
+                        "Run a Creative Harness production action. action MUST be one of the enum values — never invent names. Discussion is not enough—mutations must use this. For novel multi-step goals prefer action=run_novel_pipeline with args {count(1-5), brief|instruction, title?, genre?, review?, polish?}: auto create_book if needed → write_chapters → optional review/polish. Single-step: create_book, write_chapters, review_chapter, revise_chapter, schedule_write (count>5). A chapter held by the validator lives in .minimalist/runtime/chapter-NN.hold.md: revalidate_held_chapter {chapterNumber?} re-checks it with the full text and commits or keeps it held. Per-role crew models: list_crew_models, then set_crew_models with args {models:{role: value}} using the listed values. Isolated sub-agents never inherit parent chat. spawn_crew_worker / crew_roundtable for parallel workers. Reference: bind_reference_novel. Success = ActionResult.persistedPaths + artifactRevision.",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            action: {
+                                type: "string",
+                                enum: [...CREATIVE_ACTION_IDS],
+                                description: "Creative Harness action id (see listRegisteredActions).",
+                            },
+                            args: { type: "object" },
                               profileId: { type: "string" },
                           },
                           required: ["action"],
@@ -538,9 +544,11 @@ export async function runBuiltinAgentTool(
             const action = String(args.action || "").trim();
             if (!action) throw new Error("action required");
             if (!listRegisteredActions().some((item) => item.actionId === action)) {
-                throw new Error(`Unknown creative action: ${action}`);
+                throw new Error(`unknown_action: '${action}' is not a creative action; use one of the action enum values`);
             }
             const aiConfig = runtime?.aiConfig || useConfigStore.getState().config;
+            // The panel snapshots crew models on mount; pick up set_crew_models changes immediately.
+            const persistedCrewModels = loadCrewModelMapLocal(projectId);
             const rawArgs =
                 args.args && typeof args.args === "object" && !Array.isArray(args.args)
                     ? (args.args as Record<string, unknown>)
@@ -560,7 +568,7 @@ export async function runBuiltinAgentTool(
                     files: createTauriHarnessFileStore(projectId),
                     config: aiConfig,
                     signal: runtime?.signal,
-                    crewModels: runtime?.crewModels,
+                    crewModels: Object.keys(persistedCrewModels).length ? persistedCrewModels : runtime?.crewModels,
                     skillsForRole: runtime?.skillsForRole,
                     onSubAgent: runtime?.onSubAgent,
                     onStage: runtime?.onStage,
