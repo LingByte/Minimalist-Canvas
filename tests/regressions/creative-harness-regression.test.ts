@@ -1811,4 +1811,30 @@ describe("creative harness parity", () => {
         expect(await files.exists("chapters/chapter-01.md")).toBe(false);
         expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("城门已封");
     });
+
+    it("write_chapters parks the drafted chapter when settlement transport-fails", async () => {
+        const files = createMemoryHarnessFileStore({ ...WRITE_FIXTURE });
+        const result = await executeHarnessAction({
+            actionId: "write_chapters",
+            args: { count: 1, source: "explicit" },
+            env: {
+                projectId: "transport",
+                files,
+                // A reqwest transport failure from the Anthropic path on desktop.
+                llm: crewStub({
+                    settle: () => {
+                        throw new Error("error sending request for url (https://api.minimaxi.com/anthropic/v1/messages)");
+                    },
+                }),
+            },
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/error sending request/);
+        expect(await files.exists("chapters/chapter-01.md")).toBe(false);
+        // The writer's draft survives as a hold instead of vanishing with the failed action.
+        const hold = await files.readText(".minimalist/runtime/chapter-01.hold.md");
+        expect(hold).toContain("他走了");
+        expect(await files.readText(".minimalist/reviews/chapter-01.hold.md")).toContain("结算或校验中断");
+        expect(JSON.stringify(result.meta?.heldPaths)).toContain("chapter-01.hold.md");
+    });
 });

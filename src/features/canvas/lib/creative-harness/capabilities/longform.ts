@@ -30,6 +30,7 @@ import {
     planFromPlannerJson,
     resolveGovernedPlan,
     type PersistedGovernedPlan,
+    type PlanChapterOutput,
 } from "../persisted-governed-plan";
 import { formatVolumesForPlanner, listVolumeDocuments, resolveVolumeForChapter } from "../volumes";
 
@@ -892,6 +893,108 @@ async function writeOneChapter(
     const draft = await runCrewWorker(env, crew, "writer", contextPackage);
     const title = planObj.title || `第${chapterNumber}章`;
     let body = draft.trim().startsWith("#") ? draft.trim() : `# ${title}\n\n${draft.trim()}`;
+
+    // The draft exists from here on: a transport or parsing failure in settlement or
+    // validation must park it as a hold, not throw a finished chapter away.
+    try {
+        return await settleAndCommitChapter(env, crew, {
+            chapterNumber,
+            instruction,
+            targetWords,
+            path,
+            title,
+            body,
+            currentState,
+            hooks,
+            summaries,
+            rules,
+            style,
+            matrix,
+            canon,
+            activeVolume,
+            materialsPack,
+            materials,
+            retrievalQuery,
+            governed,
+            planObj,
+            contextPackage,
+        });
+    } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const heldPaths = await holdChapter(env, {
+            chapterNumber,
+            body,
+            crew,
+            reviewTitle: `# 第${chapterNumber}章 结算或校验中断（未提交正史）`,
+            issues: [detail, "正文已保留；恢复后可用 revalidate_held_chapter 复核提交。"],
+        });
+        return fail("write_chapters", detail, {
+            observations: [detail],
+            meta: { chapterNumber, title, critical: true, heldPaths, crew: crew.trace },
+        });
+    }
+}
+
+type ChapterDraftContext = {
+    chapterNumber: number;
+    instruction: string;
+    targetWords: number;
+    path: string;
+    title: string;
+    body: string;
+    currentState: string;
+    hooks: string;
+    summaries: string;
+    rules: string;
+    style: string;
+    matrix: string;
+    canon: string;
+    activeVolume: ReturnType<typeof resolveVolumeForChapter>;
+    materialsPack: Awaited<ReturnType<typeof retrieveRelevantMaterials>>;
+    materials: string;
+    retrievalQuery: string;
+    governed: PlanChapterOutput;
+    planObj: {
+        title: string;
+        intent: string;
+        beats: string[];
+        hooksToTouch: string[];
+        mustKeep: string[];
+        mustAvoid: string[];
+        pov?: string;
+    };
+    contextPackage: string;
+};
+
+/** Everything after the draft exists: settle, validate (with prose and ledger repair), audit, commit. */
+async function settleAndCommitChapter(
+    env: HarnessEnvironment,
+    crew: CrewRun,
+    ctx: ChapterDraftContext,
+): Promise<ActionResult> {
+    const {
+        chapterNumber,
+        instruction,
+        targetWords,
+        path,
+        title,
+        body: draftBody,
+        currentState,
+        hooks,
+        summaries,
+        rules,
+        style,
+        matrix,
+        canon,
+        activeVolume,
+        materialsPack,
+        materials,
+        retrievalQuery,
+        governed,
+        planObj,
+        contextPackage,
+    } = ctx;
+    let body = draftBody;
 
     let settle = await settleChapter(env, crew, { chapterNumber, currentState, hooks, body });
     if (!settle) return fail("write_chapters", "invalid_json: settle output was not valid JSON");

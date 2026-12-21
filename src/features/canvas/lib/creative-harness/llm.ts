@@ -9,7 +9,7 @@ import { isHarnessCancelError } from "./harness-errors";
  * input, cancellation, or a truncated (but complete) response — those need a different fix.
  */
 const TRANSIENT_LLM_ERROR =
-    /\b5\d\d\b|\b429\b|internal server error|service unavailable|overloaded|rate limit|decoding response body|fetch failed|network(?: error)?|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up|timeout|timed out|connection (?:reset|closed|refused|aborted)|temporarily unavailable/i;
+    /\b5\d\d\b|\b429\b|internal server error|service unavailable|overloaded|rate limit|decoding response body|error sending request|fetch failed|network(?: error)?|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up|timeout|timed out|connection (?:reset|closed|refused|aborted)|temporarily unavailable/i;
 
 export function isTransientLlmError(detail: string): boolean {
     if (detail.startsWith("output_truncated")) return false;
