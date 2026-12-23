@@ -1867,6 +1867,8 @@ export default {
             models: "渠道模型",
             modelDescription: "已选 {{count}} 个；为每个模型指定能力并可自定义调用脚本。",
             selectModels: "选择模型",
+            searchModels: "搜索当前模型",
+            noSearchResult: "没有匹配的模型",
             scriptReady: "脚本已设",
             script: "调用脚本",
             empty: "点击「选择模型」拉取或手动增加模型。",

@@ -1865,6 +1865,8 @@ export default {
             models: "Provider models",
             modelDescription: "{{count}} selected; assign a capability to each model and optionally customize its request script.",
             selectModels: "Select models",
+            searchModels: "Search current models",
+            noSearchResult: "No matching models",
             scriptReady: "Script set",
             script: "Request script",
             empty: "Select models to fetch or manually add models.",

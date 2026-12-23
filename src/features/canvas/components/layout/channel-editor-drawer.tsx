@@ -1,6 +1,6 @@
 import { Button, Drawer, Input, Select, Space } from "antd";
-import { ListPlus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ListPlus, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -33,6 +33,7 @@ export function ChannelEditorDrawer({
     const [draft, setDraft] = useState<ModelChannel | null>(channel);
     const [selectOpen, setSelectOpen] = useState(false);
     const [scriptTarget, setScriptTarget] = useState<ScriptTarget | null>(null);
+    const [modelSearch, setModelSearch] = useState("");
     const capabilityOptions: Array<{ label: string; value: ModelCapability }> = ["image", "video", "text", "audio"].map(
         (value) => ({
             label: t(`config.channelEditor.capabilities.${value}`),
@@ -46,8 +47,21 @@ export function ChannelEditorDrawer({
     ];
 
     useEffect(() => {
-        if (open && channel) setDraft(channel);
+        if (open && channel) {
+            setDraft(channel);
+            setModelSearch("");
+        }
     }, [open, channel]);
+
+    const visibleModels = useMemo(() => {
+        const models = draft?.models || [];
+        const keyword = modelSearch.trim().toLowerCase();
+        if (!keyword) return models;
+        return models.filter((model) => {
+            const description = model.description || "";
+            return model.name.toLowerCase().includes(keyword) || description.toLowerCase().includes(keyword);
+        });
+    }, [draft?.models, modelSearch]);
 
     if (!draft) return null;
 
@@ -171,9 +185,20 @@ export function ChannelEditorDrawer({
                 </Button>
             </div>
 
+            {draft.models.length ? (
+                <Input
+                    className="mb-3"
+                    value={modelSearch}
+                    onChange={(event) => setModelSearch(event.target.value)}
+                    placeholder={t("config.channelEditor.searchModels")}
+                    prefix={<Search className="size-4 text-stone-400" />}
+                    allowClear
+                />
+            ) : null}
+
             <div className="thin-scrollbar max-h-[min(52vh,520px)] space-y-2 overflow-y-auto rounded-lg border border-stone-200 p-2 dark:border-stone-800">
-                {draft.models.length ? (
-                    draft.models.map((model) => (
+                {visibleModels.length ? (
+                    visibleModels.map((model) => (
                         <div
                             key={model.name}
                             className="rounded-md border border-stone-100 bg-white px-3 py-2.5 dark:border-stone-800 dark:bg-stone-950/40"
@@ -223,7 +248,9 @@ export function ChannelEditorDrawer({
                         </div>
                     ))
                 ) : (
-                    <div className="px-2 py-8 text-center text-sm text-stone-500">{t("config.channelEditor.empty")}</div>
+                    <div className="px-2 py-8 text-center text-sm text-stone-500">
+                        {draft.models.length ? t("config.channelEditor.noSearchResult") : t("config.channelEditor.empty")}
+                    </div>
                 )}
             </div>
 
