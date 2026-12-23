@@ -79,6 +79,7 @@ describe("script harness prompt/snapshot", () => {
         expect(prompt).toContain("script");
         expect(prompt.toLowerCase()).toContain("storyboard");
         expect(prompt).toContain("至简画布");
+        expect(prompt).toContain("Do not show internal node ids");
         expect(prompt).not.toContain("search_meme_wiki");
         expect(prompt).not.toContain("meme-storyboard");
     });

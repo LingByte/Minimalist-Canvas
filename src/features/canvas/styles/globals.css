@@ -646,7 +646,7 @@
 }
 
 .agent-streamdown {
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 .agent-streamdown > :first-child {
@@ -655,6 +655,29 @@
 
 .agent-streamdown > :last-child {
     margin-bottom: 0;
+}
+
+.agent-streamdown p {
+    margin: 0.4rem 0;
+}
+
+.agent-streamdown ul,
+.agent-streamdown ol {
+    margin: 0.45rem 0 0.55rem;
+    padding-left: 1.15rem;
+}
+
+.agent-streamdown li {
+    margin: 0.22rem 0;
+    padding-left: 0.1rem;
+}
+
+.agent-streamdown li > p {
+    margin: 0;
+}
+
+.agent-streamdown strong {
+    font-weight: 650;
 }
 
 .agent-streamdown [data-streamdown="code-block"] {
@@ -727,11 +750,12 @@
 }
 
 .agent-streamdown [data-streamdown="inline-code"] {
-    padding: 0.12rem 0.35rem;
+    padding: 0.08rem 0.32rem;
     border: 0;
-    border-radius: 0.3rem;
-    background: color-mix(in srgb, currentColor 7%, transparent);
-    font-size: 0.88em;
+    border-radius: 0.28rem;
+    background: color-mix(in srgb, currentColor 6%, transparent);
+    font-size: 0.86em;
+    white-space: nowrap;
 }
 
 .agent-streamdown [data-streamdown="link"] {

@@ -11,6 +11,7 @@ import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { useAgentStore, type AgentCanvasReference, type AgentPendingApproval, type AgentSkillReference } from "@canvas/stores/use-agent-store";
 import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
 import { resolveAgentMessageAssetUrl, revealAgentLocalFile } from "@canvas/services/api/canvas-agent";
+import { sanitizeAssistantChatText } from "@canvas/lib/agent/sanitize-agent-message";
 import { AgentCanvasReferencePreview, canvasReferenceIcon, canvasReferenceKindLabel } from "./agent-canvas-reference-preview";
 import { agentInlineTokenClass, agentInlineTokenIconClass, agentInlineTokenMediaClass, agentReferenceMarker, parseAgentInlineTokens } from "./agent-chat-inline-tokens";
 import { SmartImage } from "@/components/smart-image";
@@ -163,7 +164,7 @@ export function AgentChatMessage({ item, theme, onRejectTool, onApproveTool }: {
     // Empty assistant shells are filtered in the timeline; keep a hard hide as a safety net.
     if (!isUser && !(item.text || "").replace(/[\u200B-\u200D\uFEFF\u2060]/g, "").trim()) return null;
     return (
-        <div className={`flex items-end gap-2.5 ${isUser ? "flex-row-reverse" : "flex-row"}`}>
+        <div className={`flex gap-2.5 ${isUser ? "flex-row-reverse items-end" : "flex-row items-start"}`}>
             <AgentAvatar role={isUser ? "user" : "assistant"} theme={theme} />
             <div className={`min-w-0 ${isUser ? "max-w-[min(82%,28rem)]" : "max-w-[min(100%,36rem)] flex-1"}`}>
                 <div
@@ -179,7 +180,7 @@ export function AgentChatMessage({ item, theme, onRejectTool, onApproveTool }: {
                     ) : (
                         <>
                             <Streamdown {...streamdownProps()} animated={streamdownAnimation} isAnimating={!!item.streamId}>
-                                {stripEmbeddedWorkspacePaths(item.text)}
+                                {sanitizeAssistantChatText(item.text)}
                             </Streamdown>
                             <WorkspacePathChips
                                 paths={
@@ -361,14 +362,6 @@ function persistedPathsFromDetail(detail?: unknown): string[] {
 function extractWorkspacePaths(text: string): string[] {
     const matches = text.match(/(?:\.minimalist|chapters|works)\/[A-Za-z0-9_./\-]+/g) || [];
     return [...new Set(matches)];
-}
-
-/** Drop inline path dumps like `已落盘：a, b, c` — chips below carry the same links. */
-function stripEmbeddedWorkspacePaths(text: string): string {
-    return text
-        .replace(/^(已落盘|Persisted)[：:]\s*(?:\.minimalist|chapters|works)\/[^\n]*/i, "")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
 }
 
 function shortWorkspacePath(path: string): string {
