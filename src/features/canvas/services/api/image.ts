@@ -1400,7 +1400,22 @@ function buildContractImageBody(requestConfig: AiConfig, config: AiConfig, promp
     return body;
 }
 
-export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: RequestOptions) {
+export function pluginTextAnswer(result: unknown) {
+    if (typeof result === "string") return result;
+    if (result && typeof result === "object") {
+        const row = result as Record<string, unknown>;
+        if (typeof row.text === "string") return row.text;
+        if (typeof row.content === "string") return row.content;
+    }
+    return String(result ?? "");
+}
+
+export async function requestImageQuestionTurn(
+    config: AiConfig,
+    messages: AiTextMessage[],
+    onDelta: (text: string) => void,
+    options?: RequestOptions,
+): Promise<{ content: string; usage: TokenUsage | null }> {
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
     const script = resolveModelScript(config, config.model || config.textModel);
     const startedAt = Date.now();
@@ -1411,15 +1426,20 @@ export async function requestImageQuestion(config: AiConfig, messages: AiTextMes
         let answer = "";
         let usage: TokenUsage | null | undefined;
         if (runnableScript) {
-            const pluginAnswer = await runModelPlugin<string>({
+            const pluginAnswer = await runModelPlugin<unknown>({
                 capability: "text",
                 script: runnableScript,
                 config: requestConfig,
                 messages: withSystemMessage(requestConfig, messages),
                 signal: options?.signal,
                 onDelta,
+                onHttpPayload: (payload) => {
+                    const next = parseProviderUsage(payload);
+                    if (next) usage = usage ? { ...usage, ...next } : next;
+                },
             });
-            answer = String(pluginAnswer ?? "").trim() || apiText("noContent");
+            answer = pluginTextAnswer(pluginAnswer).trim() || apiText("noContent");
+            usage = parseProviderUsage(pluginAnswer) || usage;
             if (answer === apiText("noContent")) onDelta(answer);
         } else if (requestConfig.apiFormat === "gemini") {
             const turn = await requestGeminiStreamingResponse(requestConfig, toGeminiBody(requestConfig, messages), onDelta, options);
@@ -1452,7 +1472,7 @@ export async function requestImageQuestion(config: AiConfig, messages: AiTextMes
             tokens: usage || estimateTextTokens(promptChars, answer.length),
             request: textUsageRequest(config, requestConfig, messages, answer),
         });
-        return answer;
+        return { content: answer, usage: usage || estimateTextTokens(promptChars, answer.length) };
     } catch (error) {
         const message = enrichApiErrorMessage(readAxiosError(error, apiText("requestFailed")));
         trackUsageWithTokens({
@@ -1467,6 +1487,11 @@ export async function requestImageQuestion(config: AiConfig, messages: AiTextMes
         });
         throw new Error(message);
     }
+}
+
+export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: RequestOptions) {
+    const turn = await requestImageQuestionTurn(config, messages, onDelta, options);
+    return turn.content;
 }
 
 /**

@@ -642,16 +642,22 @@ export function parseProviderUsage(payload: unknown): TokenUsage | null {
         positiveInt(usage.completionTokens) ??
         positiveInt(usage.outputTokens) ??
         positiveInt(usage.candidatesTokenCount);
+    const promptDetails = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : null;
+    const inputDetails = isRecord(usage.input_tokens_details) ? usage.input_tokens_details : null;
     const cacheReadTokens =
         positiveInt(usage.cache_read_input_tokens) ??
         positiveInt(usage.cache_read_tokens) ??
         positiveInt(usage.cached_tokens) ??
         positiveInt(usage.cached_input_tokens) ??
-        positiveInt(usage.cacheReadTokens);
+        positiveInt(usage.cacheReadTokens) ??
+        positiveInt(promptDetails?.cached_tokens) ??
+        positiveInt(inputDetails?.cached_tokens);
     const cacheWriteTokens =
         positiveInt(usage.cache_creation_input_tokens) ??
         positiveInt(usage.cache_write_tokens) ??
-        positiveInt(usage.cacheWriteTokens);
+        positiveInt(usage.cacheWriteTokens) ??
+        positiveInt(promptDetails?.cache_write_tokens) ??
+        positiveInt(inputDetails?.cache_write_tokens);
     const totalTokens =
         positiveInt(usage.total_tokens) ??
         positiveInt(usage.totalTokens) ??

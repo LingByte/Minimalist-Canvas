@@ -240,6 +240,13 @@ export function ChannelEditorDrawer({
                 capability={scriptTarget?.capability || "text"}
                 modelName={scriptTarget?.name || ""}
                 value={scriptTarget?.value || ""}
+                channel={{
+                    id: draft.id,
+                    name: draft.name,
+                    baseUrl: draft.baseUrl,
+                    apiKey: draft.apiKey,
+                    apiFormat: draft.apiFormat,
+                }}
                 onSave={(script) => scriptTarget && setScript(scriptTarget.name, script)}
                 onClose={() => setScriptTarget(null)}
             />

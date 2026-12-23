@@ -1,10 +1,12 @@
-import axios, { type AxiosRequestConfig } from "axios";
+import type { AxiosRequestConfig } from "axios";
 
 import { VIDEO_POLL_INTERVAL_MS, VIDEO_POLL_TIMEOUT_MS } from "@canvas/constant/video-generation";
 import i18n from "@canvas/i18n";
 import { buildApiUrl, type AiConfig, type ModelCapability } from "@canvas/stores/use-config-store";
 
-type RequestOptions = { signal?: AbortSignal };
+export type PluginRequestStart = { method: string; url: string };
+
+type RequestOptions = { signal?: AbortSignal; onRequestStart?: (info: PluginRequestStart) => void };
 
 export type PluginHttpOptions = {
     headers?: Record<string, string>;
@@ -32,6 +34,10 @@ export type RunPluginArgs = {
     params?: Record<string, unknown>;
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
+    /** Raw upstream JSON from http/request, used to pick up token usage during tests. */
+    onHttpPayload?: (payload: unknown) => void;
+    /** Fired as soon as the script issues an HTTP call. */
+    onRequestStart?: (info: PluginRequestStart) => void;
 };
 
 function pluginHeaders(extra?: Record<string, string>, hasJsonBody = false): Record<string, string> {
@@ -45,19 +51,165 @@ function pluginUrl(config: AiConfig, path: string) {
     return buildApiUrl(config.baseUrl, path.startsWith("/") ? path : `/${path}`);
 }
 
+function stripRequestIds(message: string) {
+    return message
+        .replace(/\s*\((?:request id|request_id):\s*[^)]+\)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+/** Turn raw provider / script failures into a short user-facing explanation. */
+export function formatModelCallError(message: string) {
+    const cleaned = stripRequestIds(message.replace(/^模型调用脚本执行失败：/, "").replace(/^Model request script failed:\s*/i, ""));
+    if (!cleaned) return i18n.t("apiErrors.requestFailed");
+    if (
+        cleaned.startsWith("上游没有实现") ||
+        cleaned.startsWith("API Key 无效") ||
+        cleaned.startsWith("当前账号无权") ||
+        cleaned.startsWith("The provider does not implement") ||
+        cleaned.startsWith("The API key was rejected") ||
+        cleaned.startsWith("This account cannot use")
+    ) {
+        return cleaned;
+    }
+    if (/not\s*implemented/i.test(cleaned)) return i18n.t("modelPlugin.endpointNotImplemented", { detail: cleaned });
+    if (/无效的令牌|invalid\s*(api[_\s-]?key|token)|incorrect api key|authentication/i.test(cleaned)) {
+        return i18n.t("modelPlugin.invalidToken", { detail: cleaned });
+    }
+    if (/无权访问|permission|not allowed|access denied|forbidden/i.test(cleaned)) {
+        return i18n.t("modelPlugin.noModelAccess", { detail: cleaned });
+    }
+    return cleaned;
+}
+
+function flattenHeaders(headers: AxiosRequestConfig["headers"]): Record<string, string> {
+    const next: Record<string, string> = {};
+    if (!headers) return next;
+    const raw =
+        typeof (headers as { toJSON?: () => Record<string, unknown> }).toJSON === "function"
+            ? (headers as { toJSON: () => Record<string, unknown> }).toJSON()
+            : (headers as Record<string, unknown>);
+    for (const [key, value] of Object.entries(raw)) {
+        if (value == null || typeof value === "object") continue;
+        next[key] = String(value);
+    }
+    return next;
+}
+
+function appendParams(url: string, params: unknown) {
+    if (!params) return url;
+    const search = new URLSearchParams();
+    if (params instanceof URLSearchParams) {
+        params.forEach((value, key) => search.append(key, value));
+    } else if (typeof params === "object") {
+        for (const [key, value] of Object.entries(params as Record<string, unknown>)) {
+            if (value == null) continue;
+            if (Array.isArray(value)) value.forEach((item) => search.append(key, String(item)));
+            else search.append(key, String(value));
+        }
+    }
+    const query = search.toString();
+    if (!query) return url;
+    return `${url}${url.includes("?") ? "&" : "?"}${query}`;
+}
+
+function requestBody(data: unknown, headers: Record<string, string>): BodyInit | undefined {
+    if (data == null) return undefined;
+    if (typeof data === "string" || data instanceof FormData || data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data) || data instanceof URLSearchParams) {
+        return data as BodyInit;
+    }
+    if (!headers["Content-Type"] && !headers["content-type"]) headers["Content-Type"] = "application/json";
+    return JSON.stringify(data);
+}
+
+function readPluginError(status: number, payload: unknown) {
+    if (typeof payload === "string" && payload.trim()) return payload.trim().slice(0, 300);
+    if (payload && typeof payload === "object") {
+        const record = payload as { error?: unknown; message?: unknown; msg?: unknown };
+        const nested = record.error && typeof record.error === "object" ? (record.error as { message?: unknown }).message : record.error;
+        const message = [record.message, record.msg, nested].find((item) => typeof item === "string" && item.trim());
+        if (typeof message === "string") return message;
+    }
+    return i18n.t("apiErrors.httpFailed", { status });
+}
+
+async function readPluginPayload(response: Response, responseType?: string) {
+    const buffer = await response.arrayBuffer();
+    if (responseType === "arraybuffer") return buffer;
+    if (responseType === "blob") {
+        return new Blob([buffer], { type: response.headers.get("content-type") || undefined });
+    }
+    const text = new TextDecoder().decode(buffer);
+    if (responseType === "text") return text;
+    if (!text) return null;
+    try {
+        return JSON.parse(text) as unknown;
+    } catch {
+        return text;
+    }
+}
+
+/** Desktop uses plugin-http so model scripts are not blocked by webview CORS. */
+async function pluginHttpRequest(requestConfig: AxiosRequestConfig & { url: string }, options?: RequestOptions) {
+    const method = (requestConfig.method || "get").toUpperCase();
+    const url = appendParams(requestConfig.url, requestConfig.params);
+    const headers = flattenHeaders(requestConfig.headers);
+    options?.onRequestStart?.({ method, url });
+    const { ttsFetch } = await import("./tts/http");
+    const init: RequestInit = { method, headers, signal: options?.signal };
+    if (method !== "GET" && method !== "HEAD") {
+        const body = requestBody(requestConfig.data, headers);
+        if (body !== undefined) init.body = body;
+    }
+    const response = await ttsFetch(url, init);
+    const data = await readPluginPayload(response, requestConfig.responseType);
+    if (!response.ok) throw new Error(readPluginError(response.status, data));
+    return data;
+}
+
+function wrapPluginHttp(http: PluginHttp, onHttpPayload?: (payload: unknown) => void): PluginHttp {
+    if (!onHttpPayload) return http;
+    return {
+        url: http.url,
+        post: async (path, body, opts) => {
+            const data = await http.post(path, body, opts);
+            onHttpPayload(data);
+            return data;
+        },
+        get: async (path, opts) => {
+            const data = await http.get(path, opts);
+            onHttpPayload(data);
+            return data;
+        },
+    };
+}
+
+function wrapPluginRequest(
+    request: ReturnType<typeof createPluginRequest>,
+    onHttpPayload?: (payload: unknown) => void,
+) {
+    if (!onHttpPayload) return request;
+    return async (requestConfig: Parameters<typeof request>[0]) => {
+        const data = await request(requestConfig);
+        onHttpPayload(data);
+        return data;
+    };
+}
+
 function createPluginHttp(config: AiConfig, options?: RequestOptions): PluginHttp {
     const run = async (method: "get" | "post", path: string, body: unknown, opts?: PluginHttpOptions) => {
         const isForm = typeof FormData !== "undefined" && body instanceof FormData;
-        const response = await axios.request({
-            method,
-            url: pluginUrl(config, path),
-            data: method === "post" ? body : undefined,
-            params: opts?.params,
-            headers: pluginHeaders({ Authorization: `Bearer ${config.apiKey}`, ...opts?.headers }, method === "post" && !isForm && body !== undefined),
-            responseType: opts?.responseType || "json",
-            signal: options?.signal,
-        });
-        return response.data;
+        return pluginHttpRequest(
+            {
+                method,
+                url: pluginUrl(config, path),
+                data: method === "post" ? body : undefined,
+                params: opts?.params,
+                headers: pluginHeaders({ Authorization: `Bearer ${config.apiKey}`, ...opts?.headers }, method === "post" && !isForm && body !== undefined),
+                responseType: opts?.responseType || "json",
+            },
+            options,
+        );
     };
     return {
         url: (path) => pluginUrl(config, path),
@@ -69,8 +221,7 @@ function createPluginHttp(config: AiConfig, options?: RequestOptions): PluginHtt
 /** Raw request with no automatic auth header — the script controls method, url, headers, body entirely. */
 function createPluginRequest(config: AiConfig, options?: RequestOptions) {
     return async (requestConfig: AxiosRequestConfig & { url: string }) => {
-        const response = await axios.request({ ...requestConfig, url: pluginUrl(config, requestConfig.url), signal: options?.signal });
-        return response.data;
+        return pluginHttpRequest({ ...requestConfig, url: pluginUrl(config, requestConfig.url) }, options);
     };
 }
 
@@ -116,8 +267,8 @@ function createPoll(signal?: AbortSignal) {
  */
 export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<T> {
     const { config } = args;
-    const http = createPluginHttp(config, { signal: args.signal });
-    const request = createPluginRequest(config, { signal: args.signal });
+    const http = wrapPluginHttp(createPluginHttp(config, { signal: args.signal, onRequestStart: args.onRequestStart }), args.onHttpPayload);
+    const request = wrapPluginRequest(createPluginRequest(config, { signal: args.signal, onRequestStart: args.onRequestStart }), args.onHttpPayload);
     const poll = createPoll(args.signal);
     const runner = new Function(
         "prompt",
@@ -161,9 +312,9 @@ export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<
         );
     } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") throw error;
-        if (axios.isCancel(error)) throw error;
+        if (error instanceof Error && error.name === "CanceledError") throw error;
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(i18n.t("modelPlugin.executionFailed", { message }));
+        throw new Error(formatModelCallError(message));
     }
 }
 
