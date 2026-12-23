@@ -19,7 +19,7 @@ export const DEFAULT_CONNECTION_PROMPTS: Record<ModelCapability, string> = {
     video: "一只橘猫慢慢转头看向镜头，固定机位，自然光",
     audio: "你好，这是一段语音测试。",
 };
-export const CONNECTION_TEST_TIMEOUT_MS = 60_000;
+export const CONNECTION_TEST_TIMEOUT_MS = 10 * 60_000;
 
 export type ModelConnectionChannel = {
     id?: string;
@@ -40,12 +40,20 @@ export type ModelConnectionTestInput = {
     onRequestStart?: (info: PluginRequestStart) => void;
 };
 
+export type ModelConnectionMedia = {
+    kind: "image" | "video";
+    src?: string;
+    blob?: Blob;
+    filename: string;
+};
+
 export type ModelConnectionTestResult = {
     ok: true;
     durationMs: number;
     usedScript: boolean;
     preview: string;
     usage: TokenUsage | null;
+    media?: ModelConnectionMedia[];
 };
 
 export function defaultConnectionPrompt(capability: ModelCapability = "text") {
@@ -91,6 +99,63 @@ function pluginTextAnswer(result: unknown) {
         if (typeof row.content === "string") return row.content;
     }
     return String(result ?? "");
+}
+
+function extensionFromMime(mime: string) {
+    if (mime.includes("jpeg") || mime.includes("jpg")) return "jpg";
+    if (mime.includes("webp")) return "webp";
+    if (mime.includes("gif")) return "gif";
+    if (mime.includes("png")) return "png";
+    if (mime.includes("webm")) return "webm";
+    if (mime.includes("quicktime")) return "mov";
+    if (mime.includes("mp4")) return "mp4";
+    return "";
+}
+
+function extensionFromSource(source: string | undefined, fallback: string) {
+    if (!source) return fallback;
+    const dataMime = source.match(/^data:([^;,]+)/i)?.[1]?.toLowerCase();
+    const fromData = dataMime ? extensionFromMime(dataMime) : "";
+    if (fromData) return fromData;
+    const fromMime = source.includes("/") && !source.includes("://") ? extensionFromMime(source.toLowerCase()) : "";
+    if (fromMime) return fromMime;
+    try {
+        const path = new URL(source, "https://local.invalid").pathname;
+        const match = path.match(/\.([a-z0-9]{2,5})$/i);
+        if (match?.[1]) return match[1].toLowerCase();
+    } catch {
+        // Keep the fallback when the source is not a URL.
+    }
+    return fallback;
+}
+
+export function connectionMediaFilename(kind: "image" | "video", source?: string, mimeType?: string, index = 0) {
+    const fallback = kind === "image" ? "png" : "mp4";
+    const ext = extensionFromSource(mimeType || source, fallback);
+    return kind === "image" ? `connection-test-${index + 1}.${ext}` : `connection-test.${ext}`;
+}
+
+export function imageConnectionMedia(images: Array<{ dataUrl?: string }>): ModelConnectionMedia[] {
+    return images
+        .map((image, index) => image.dataUrl?.trim())
+        .filter((src): src is string => Boolean(src))
+        .map((src, index) => ({
+            kind: "image" as const,
+            src,
+            filename: connectionMediaFilename("image", src, undefined, index),
+        }));
+}
+
+export function videoConnectionMedia(video: { url?: string; blob?: Blob; mimeType?: string }): ModelConnectionMedia[] {
+    if (!video.blob && !video.url?.trim()) return [];
+    return [
+        {
+            kind: "video",
+            src: video.blob ? undefined : video.url?.trim() || undefined,
+            blob: video.blob,
+            filename: connectionMediaFilename("video", video.url, video.mimeType || video.blob?.type),
+        },
+    ];
 }
 
 function previewText(value: string, max = 240) {
@@ -279,24 +344,28 @@ export async function testModelConnection(input: ModelConnectionTestInput): Prom
         if (input.capability === "image") {
             const { requestGeneration } = await import("@canvas/services/api/image");
             const images = await requestGeneration(config, prompt, options);
+            const media = imageConnectionMedia(images);
             return {
                 ok: true,
                 durationMs: Date.now() - startedAt,
                 usedScript,
-                preview: i18n.t("config.scriptEditor.imagePreview", { count: images.length }),
+                preview: i18n.t("config.scriptEditor.imagePreview", { count: media.length || images.length }),
                 usage: null,
+                media,
             };
         }
 
         if (input.capability === "video") {
             const { requestVideoGeneration } = await import("@canvas/services/api/video");
             const video = await requestVideoGeneration(config, prompt, [], options);
+            const media = videoConnectionMedia(video);
             return {
                 ok: true,
                 durationMs: Date.now() - startedAt,
                 usedScript,
-                preview: video.url || i18n.t("config.scriptEditor.videoPreview"),
+                preview: i18n.t("config.scriptEditor.videoPreview"),
                 usage: null,
+                media,
             };
         }
 
@@ -335,7 +404,7 @@ export async function testModelConnection(input: ModelConnectionTestInput): Prom
         };
     } catch (error) {
         if (timeout.timedOut()) {
-            throw new Error(i18n.t("config.scriptEditor.testTimeout", { seconds: Math.round(CONNECTION_TEST_TIMEOUT_MS / 1000) }));
+            throw new Error(i18n.t("config.scriptEditor.testTimeout", { minutes: Math.round(CONNECTION_TEST_TIMEOUT_MS / 60_000) }));
         }
         throw error;
     } finally {

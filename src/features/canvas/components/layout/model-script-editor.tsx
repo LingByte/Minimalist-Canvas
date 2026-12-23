@@ -1,11 +1,14 @@
 import { javascript } from "@codemirror/lang-javascript";
 import CodeMirror from "@uiw/react-codemirror";
-import { Button, Input, Modal } from "antd";
+import { App, Button, Image, Input, Modal } from "antd";
+import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CONNECTION_TEST_TIMEOUT_MS, defaultConnectionPrompt, testModelConnection, type ModelConnectionTestResult } from "@canvas/services/api/test-model-connection";
-import { formatModelCallError, getPluginReturn, getPluginTemplates, getPluginVariables, type PluginRequestStart } from "@canvas/services/api/model-plugin";
+import { saveBlobAs } from "@canvas/lib/save-file";
+import { isTauri } from "@canvas/services/fs-store";
+import { CONNECTION_TEST_TIMEOUT_MS, defaultConnectionPrompt, testModelConnection, type ModelConnectionMedia, type ModelConnectionTestResult } from "@canvas/services/api/test-model-connection";
+import { formatModelCallError, getPluginTemplates, type PluginRequestStart } from "@canvas/services/api/model-plugin";
 import type { ApiCallFormat, ModelCapability } from "@canvas/stores/use-config-store";
 
 function isDarkMode() {
@@ -14,6 +17,50 @@ function isDarkMode() {
 
 function tokenValue(value?: number) {
     return typeof value === "number" ? String(value) : "—";
+}
+
+function useMediaSrc(item: ModelConnectionMedia) {
+    const [src, setSrc] = useState(item.src || "");
+    useEffect(() => {
+        if (item.src) {
+            setSrc(item.src);
+            return;
+        }
+        if (!item.blob) {
+            setSrc("");
+            return;
+        }
+        const next = URL.createObjectURL(item.blob);
+        setSrc(next);
+        return () => URL.revokeObjectURL(next);
+    }, [item.blob, item.src]);
+    return src;
+}
+
+function ConnectionMediaPreview({
+    item,
+    onDownload,
+}: {
+    item: ModelConnectionMedia;
+    onDownload: (item: ModelConnectionMedia) => void;
+}) {
+    const { t } = useTranslation();
+    const src = useMediaSrc(item);
+    if (!src) return null;
+    return (
+        <div className="overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-950">
+            {item.kind === "image" ? (
+                <Image src={src} alt={item.filename} className="max-h-56 w-full object-contain" />
+            ) : (
+                <video src={src} controls playsInline className="max-h-56 w-full bg-black" />
+            )}
+            <div className="flex items-center justify-end border-t border-stone-100 px-2 py-1.5 dark:border-stone-800">
+                <Button size="small" icon={<Download className="size-3.5" />} onClick={() => onDownload(item)}>
+                    {t("common.download")}
+                </Button>
+            </div>
+        </div>
+    );
 }
 
 export function ModelScriptEditor({
@@ -34,6 +81,7 @@ export function ModelScriptEditor({
     onClose: () => void;
 }) {
     const { t } = useTranslation();
+    const { message } = App.useApp();
     const [draft, setDraft] = useState(value);
     const [prompt, setPrompt] = useState(defaultConnectionPrompt(capability));
     const [testing, setTesting] = useState(false);
@@ -68,8 +116,22 @@ export function ModelScriptEditor({
         return () => window.clearInterval(timer);
     }, [testing]);
 
-    const variables = getPluginVariables().filter((variable) => !variable.capabilities || variable.capabilities.includes(capability));
     const templates = getPluginTemplates()[capability];
+
+    const downloadMedia = async (item: ModelConnectionMedia) => {
+        const payload = item.blob || item.src;
+        if (!payload) return;
+        try {
+            const path = await saveBlobAs(payload, item.filename);
+            if (isTauri() && !path) {
+                message.info(t("common.downloadCanceled"));
+                return;
+            }
+            message.success(t("common.downloaded"));
+        } catch (caught) {
+            message.error(caught instanceof Error ? caught.message : t("config.scriptEditor.downloadFailed"));
+        }
+    };
 
     const runTest = async () => {
         abortRef.current?.abort();
@@ -117,7 +179,7 @@ export function ModelScriptEditor({
                     <div className="mt-1 text-xs font-normal text-stone-500">{t("config.scriptEditor.description")}</div>
                 </div>
             }
-            width={1080}
+            width={860}
             centered
             onCancel={() => {
                 abortRef.current?.abort();
@@ -151,51 +213,19 @@ export function ModelScriptEditor({
                 </div>
             }
         >
-            <div className="flex h-[52vh] min-h-[360px] border-t border-stone-200 dark:border-stone-800">
-                <aside className="flex w-[320px] shrink-0 flex-col overflow-y-auto border-r border-stone-200 bg-stone-50/80 dark:border-stone-800 dark:bg-stone-900/40">
-                    <div className="border-b border-stone-200/70 px-4 py-3 dark:border-stone-800/70">
-                        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-400">{t("config.scriptEditor.returnRequirements")}</div>
-                        <div className="text-xs leading-6 text-stone-600 dark:text-stone-300">{getPluginReturn(capability)}</div>
-                    </div>
-                    <div className="px-4 py-3">
-                        <div className="mb-2.5 flex items-center justify-between">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">{t("config.scriptEditor.variables")}</span>
-                            <span className="text-[10px] text-stone-400">{t("config.scriptEditor.insert")}</span>
-                        </div>
-                        <div className="space-y-1.5">
-                            {variables.map((variable) => (
-                                <button
-                                    key={variable.name}
-                                    type="button"
-                                    onClick={() => setDraft((current) => (current ? `${current}\n${variable.name}` : variable.name))}
-                                    className="group block w-full rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors hover:border-stone-200 hover:bg-white dark:hover:border-stone-700 dark:hover:bg-stone-800/60"
-                                >
-                                    <div className="flex flex-wrap items-baseline gap-1.5">
-                                        <code className="rounded bg-stone-200/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-stone-800 group-hover:bg-blue-100 group-hover:text-blue-700 dark:bg-stone-800 dark:text-stone-100 dark:group-hover:bg-blue-950 dark:group-hover:text-blue-300">
-                                            {variable.name}
-                                        </code>
-                                        <span className="font-mono text-[10px] text-stone-400">{variable.type}</span>
-                                    </div>
-                                    <div className="mt-1 text-xs leading-5 text-stone-500 dark:text-stone-400">{variable.desc}</div>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </aside>
-                <div className="min-w-0 flex-1 overflow-hidden bg-white dark:bg-stone-950">
-                    <CodeMirror
-                        value={draft}
-                        onChange={setDraft}
-                        height="100%"
-                        theme={isDarkMode() ? "dark" : "light"}
-                        extensions={[javascript()]}
-                        placeholder={t("config.scriptEditor.placeholder")}
-                        style={{ height: "100%", fontSize: 13 }}
-                        className="h-full [&_.cm-editor]:h-full [&_.cm-gutters]:border-none [&_.cm-scroller]:overflow-auto"
-                    />
-                </div>
+            <div className="h-[52vh] min-h-[360px] overflow-hidden border-t border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-950">
+                <CodeMirror
+                    value={draft}
+                    onChange={setDraft}
+                    height="100%"
+                    theme={isDarkMode() ? "dark" : "light"}
+                    extensions={[javascript()]}
+                    placeholder={t("config.scriptEditor.placeholder")}
+                    style={{ height: "100%", fontSize: 13 }}
+                    className="h-full [&_.cm-editor]:h-full [&_.cm-gutters]:border-none [&_.cm-scroller]:overflow-auto"
+                />
             </div>
-            <div className="space-y-3 border-t border-stone-200 px-4 py-3 dark:border-stone-800">
+            <div className="max-h-[42vh] space-y-3 overflow-y-auto border-t border-stone-200 px-4 py-3 dark:border-stone-800">
                 <div className="flex flex-wrap items-end gap-2">
                     <label className="min-w-0 flex-1">
                         <span className="mb-1 block text-xs font-medium text-stone-500">{t("config.scriptEditor.testPrompt")}</span>
@@ -225,7 +255,7 @@ export function ModelScriptEditor({
                 </div>
                 {testing ? (
                     <div className="space-y-1 text-xs text-stone-500 dark:text-stone-400">
-                        <p>{t("config.scriptEditor.testRunning", { seconds: elapsedSec, timeout: Math.round(CONNECTION_TEST_TIMEOUT_MS / 1000) })}</p>
+                        <p>{t("config.scriptEditor.testRunning", { seconds: elapsedSec, minutes: Math.round(CONNECTION_TEST_TIMEOUT_MS / 60_000) })}</p>
                         <p>{requestInfo ? t("config.scriptEditor.testSent", { method: requestInfo.method, url: requestInfo.url }) : t("config.scriptEditor.testPreparing")}</p>
                     </div>
                 ) : null}
@@ -240,27 +270,37 @@ export function ModelScriptEditor({
                         <div className="font-medium text-emerald-700 dark:text-emerald-400">
                             {t("config.scriptEditor.testOk", { ms: result.durationMs })}
                         </div>
-                        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-stone-600 sm:grid-cols-5 dark:text-stone-300">
-                            <span>
-                                {t("config.scriptEditor.inputTokens")} {tokenValue(result.usage?.inputTokens)}
-                            </span>
-                            <span>
-                                {t("config.scriptEditor.outputTokens")} {tokenValue(result.usage?.outputTokens)}
-                            </span>
-                            <span>
-                                {t("config.scriptEditor.cacheReadTokens")} {tokenValue(result.usage?.cacheReadTokens)}
-                            </span>
-                            <span>
-                                {t("config.scriptEditor.cacheWriteTokens")} {tokenValue(result.usage?.cacheWriteTokens)}
-                            </span>
-                            <span>
-                                {t("config.scriptEditor.totalTokens")} {tokenValue(result.usage?.totalTokens)}
-                            </span>
-                        </div>
+                        {result.usage ? (
+                            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-stone-600 sm:grid-cols-5 dark:text-stone-300">
+                                <span>
+                                    {t("config.scriptEditor.inputTokens")} {tokenValue(result.usage.inputTokens)}
+                                </span>
+                                <span>
+                                    {t("config.scriptEditor.outputTokens")} {tokenValue(result.usage.outputTokens)}
+                                </span>
+                                <span>
+                                    {t("config.scriptEditor.cacheReadTokens")} {tokenValue(result.usage.cacheReadTokens)}
+                                </span>
+                                <span>
+                                    {t("config.scriptEditor.cacheWriteTokens")} {tokenValue(result.usage.cacheWriteTokens)}
+                                </span>
+                                <span>
+                                    {t("config.scriptEditor.totalTokens")} {tokenValue(result.usage.totalTokens)}
+                                </span>
+                            </div>
+                        ) : null}
                         {result.usage?.estimated ? (
                             <p className="mt-1 text-stone-400">{t("config.scriptEditor.tokensEstimated")}</p>
                         ) : null}
-                        {result.preview ? <p className="mt-2 whitespace-pre-wrap text-stone-600 dark:text-stone-300">{result.preview}</p> : null}
+                        {result.media?.length ? (
+                            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                {result.media.map((item) => (
+                                    <ConnectionMediaPreview key={`${item.kind}-${item.filename}`} item={item} onDownload={(next) => void downloadMedia(next)} />
+                                ))}
+                            </div>
+                        ) : result.preview ? (
+                            <p className="mt-2 whitespace-pre-wrap text-stone-600 dark:text-stone-300">{result.preview}</p>
+                        ) : null}
                     </div>
                 ) : null}
             </div>

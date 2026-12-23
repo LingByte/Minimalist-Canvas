@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { formatModelCallError, runModelPlugin } from "./model-plugin";
-import { buildConnectionTestConfig, DEFAULT_CONNECTION_PROMPT, DEFAULT_CONNECTION_PROMPTS, defaultConnectionPrompt, testModelConnection } from "./test-model-connection";
+import { buildConnectionTestConfig, CONNECTION_TEST_TIMEOUT_MS, DEFAULT_CONNECTION_PROMPT, DEFAULT_CONNECTION_PROMPTS, connectionMediaFilename, defaultConnectionPrompt, imageConnectionMedia, testModelConnection, videoConnectionMedia } from "./test-model-connection";
 import { parseProviderUsage } from "@canvas/services/usage-meter";
 
 describe("test-model-connection", () => {
@@ -19,6 +19,7 @@ describe("test-model-connection", () => {
             script: "return messages[0].content;",
         });
         expect(config.textModel).toBe("ch1::claude-opus-5.5");
+        expect(CONNECTION_TEST_TIMEOUT_MS).toBe(10 * 60_000);
         expect(DEFAULT_CONNECTION_PROMPT).toBe("你好");
         expect(DEFAULT_CONNECTION_PROMPTS.image).not.toBe("你好");
         expect(DEFAULT_CONNECTION_PROMPTS.video).not.toBe("你好");
@@ -26,6 +27,12 @@ describe("test-model-connection", () => {
         expect(defaultConnectionPrompt("video")).not.toBe(defaultConnectionPrompt("text"));
         expect(defaultConnectionPrompt("image").length).toBeGreaterThan(4);
         expect(defaultConnectionPrompt("video").length).toBeGreaterThan(4);
+        expect(imageConnectionMedia([{ dataUrl: "data:image/png;base64,aaa" }])).toEqual([
+            { kind: "image", src: "data:image/png;base64,aaa", filename: "connection-test-1.png" },
+        ]);
+        expect(videoConnectionMedia({ url: "https://cdn.example.com/out.webm" })[0]?.filename).toBe("connection-test.webm");
+        expect(connectionMediaFilename("video", undefined, "video/mp4")).toBe("connection-test.mp4");
+        expect(connectionMediaFilename("video", undefined, "video/webm")).toBe("connection-test.webm");
     });
 
     it("reads plugin text and nested cache tokens", () => {
