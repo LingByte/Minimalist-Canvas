@@ -114,6 +114,96 @@ ${DRAMA_CRAFT}
 只输出第${input.from}集到第${input.to}集的剧本正文，从“第${input.from}集”开始，集号连续，不要输出大纲或说明。`;
 }
 
+const ADAPT_MODE_LABEL = {
+    faithful: "忠实",
+    core: "抽核",
+    reframe: "借壳",
+} as const;
+
+export function adaptOutlinePrompt(input: {
+    title: string;
+    excerpt: string;
+    genre: string;
+    episodes: number;
+    length: EpisodeLength;
+    adaptationMode?: "faithful" | "core" | "reframe";
+    previousOutline?: string;
+    instruction?: string;
+}) {
+    const budget = EPISODE_CHAR_BUDGET[input.length];
+    const mode = ADAPT_MODE_LABEL[input.adaptationMode || "core"];
+    return `请按 novel-outline 的方法，把下面这本小说改编成 ${input.episodes} 集短剧分集大纲。小说章节不能直接当分集正文。当前环境不能执行 Node 脚本或写出 JSON 文件，只用改编方法，按下面 Markdown 结构输出。
+
+【原作】
+${input.title}
+
+【题材】
+${input.genre || "根据原文判断"}
+
+【改编幅度】
+${mode}
+
+【单集时长】约 ${budget.minutes} 分钟；每集只安排能在约 ${budget.max} 字正文内拍完的事件量。
+
+【原文材料】
+${input.excerpt.slice(0, 36000)}
+${input.previousOutline ? `\n【现有大纲】\n${input.previousOutline}\n` : ""}${input.instruction ? `\n【改写意见】\n${input.instruction}\n` : ""}
+【输出结构】
+# 剧名
+**一句话梗概：** ……
+**基调：** ……
+## 主要人物
+- 姓名｜身份｜核心欲望｜性格关键词｜人物弧光
+## 主要场景
+- 场景名｜质感｜作用
+## 分集大纲
+### 第1集 集名
+- 剧情功能：开端 / 激励事件 / 冲突升级 / 两难抉择 / 高潮 / 回落 / 结局
+- 剧情：2-4 句话
+- 冲突/爽点：……
+- 结尾钩子：……
+（必须连续写满第1集到第${input.episodes}集）
+
+按短剧节奏抽核改编：合并章节、删支线、每集有钩子。不要把某一章原文整段粘进大纲。`;
+}
+
+export function adaptEpisodesPrompt(input: {
+    outline: string;
+    excerpt: string;
+    style: string;
+    from: number;
+    to: number;
+    total: number;
+    length: EpisodeLength;
+    previousTail: string;
+}) {
+    const budget = EPISODE_CHAR_BUDGET[input.length];
+    return `请按 novel-script 的方法，依据改编大纲写出第${input.from}集到第${input.to}集的短剧剧本（全剧共 ${input.total} 集）。
+当前环境不能执行 Node 脚本或写出 JSON。只用场次与台词方法，按剧本库标准格式输出。
+小说原文只作事实与人物依据，必须改写成可拍的场次和台词，禁止整章照搬。
+
+【分集大纲】
+${input.outline}
+
+【原文抽样】
+${input.excerpt.slice(0, 12000)}
+
+【风格/类型】
+${input.style || "沿用大纲基调"}
+${input.previousTail ? `\n【上一集结尾（保持衔接，不要重复）】\n${input.previousTail}\n` : ""}
+${FORMAT_RULES}
+
+【篇幅】
+- 每集时长约 ${budget.minutes} 分钟
+- 每集正文不超过 ${budget.max} 字
+
+${DRAMA_CRAFT}
+- 每集严格完成大纲中该集的剧情、冲突与结尾钩子
+- 台词带说话人，动作以 △ 开头
+
+只输出第${input.from}集到第${input.to}集的剧本正文，从“第${input.from}集”开始，集号连续，不要输出大纲或说明。`;
+}
+
 /** Pull `# 剧名` from an outline markdown block. */
 export function titleFromOutline(outline: string) {
     const match = outline.match(/^#\s+(.+)$/m);

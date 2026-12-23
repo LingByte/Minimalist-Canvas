@@ -10,6 +10,7 @@ import { ScriptMarkdown } from "./script-markdown";
 type ScriptEpisodeWorkspaceProps = {
     content: string;
     outline?: string;
+    outlineReady?: boolean;
     plannedTotal?: number;
     progressLabel?: string;
     progressText?: string;
@@ -44,7 +45,8 @@ export function ScriptEpisodeWorkspace(props: ScriptEpisodeWorkspaceProps) {
     );
     const outlineText = (props.outline || "").trim();
     const streamingOutline = Boolean(props.busy && !(props.content || "").trim() && (props.liveStreamText || "").trim());
-    const canOpenOutline = Boolean(outlineText) || streamingOutline || Boolean(props.onWriteEpisodes);
+    const canOpenOutline =
+        Boolean(outlineText) || streamingOutline || Boolean(props.onWriteEpisodes) || Boolean(props.onRegenerateOutline);
     const firstDone = slots.find((slot) => slot.status === "done")?.number;
     const firstWriting = slots.find((slot) => slot.status === "writing")?.number;
     const [selected, setSelected] = useState<number | "outline">(() =>
@@ -160,8 +162,14 @@ export function ScriptEpisodeWorkspace(props: ScriptEpisodeWorkspaceProps) {
                         </Button>
                     ) : null}
                     {viewingOutline && !props.busy && props.onRegenerateOutline ? (
-                        <Button size="small" onClick={props.onRegenerateOutline}>
-                            {t("scriptsLibrary.wizard.regenerateOutline")}
+                        <Button
+                            type={outlineText ? "default" : "primary"}
+                            size="small"
+                            onClick={props.onRegenerateOutline}
+                        >
+                            {(props.outlineReady ?? Boolean(outlineText))
+                                ? t("scriptsLibrary.wizard.regenerateOutline")
+                                : t("scriptsLibrary.adaptStartOutline")}
                         </Button>
                     ) : null}
                 </div>

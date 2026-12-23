@@ -48,10 +48,41 @@ describe("script-repository", () => {
         const record = await createScript({
             title: "From novel",
             source: "fanqie",
-            content: "# ch1",
-            workspace: { referenceBookId: "/books/a", referenceBookTitle: "A" },
+            content: "",
+            workspace: {
+                writingMode: "adapt",
+                episodes: 60,
+                referenceBookId: "/books/a",
+                referenceBookTitle: "A",
+            },
         });
         expect(record.workspace?.referenceBookId).toBe("/books/a");
+        expect(record.workspace?.writingMode).toBe("adapt");
         expect((await getScript(record.id))?.source).toBe("fanqie");
+    });
+
+    it("migrates imported novel chapters into an adaptation workspace", async () => {
+        const record = await createScript({
+            title: "From novel",
+            source: "fanqie",
+            content: "# 第一章\n\n甲出场\n\n# 第二章\n\n乙出场",
+        });
+        expect(record.content).toBe("");
+        expect(record.workspace?.writingMode).toBe("adapt");
+        expect(record.workspace?.referenceExcerpt).toContain("甲出场");
+        expect((await getScript(record.id))?.content).toBe("");
+    });
+
+    it("does not keep novel synopsis or volume titles as episode body", async () => {
+        const record = await createScript({
+            title: "From novel",
+            source: "fanqie",
+            content: "第1集 简介\n\n书名：试读\n\n第2集 第一卷：白天与黑夜\n\n第3集 第1章 开端\n\n正文",
+            workspace: { episodes: 977 },
+        });
+        expect(record.content).toBe("");
+        expect(record.workspace?.episodes).toBe(60);
+        expect(record.workspace?.outline).toContain("书名：试读");
+        expect(record.workspace?.writingMode).toBe("adapt");
     });
 });

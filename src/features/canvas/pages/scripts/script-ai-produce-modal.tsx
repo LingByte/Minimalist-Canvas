@@ -4,9 +4,10 @@ import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@canvas/components/model-picker";
-import { resolveBoundSkills } from "@canvas/lib/skill-slots/resolve";
+import { resolveAdaptEpisodeSkills, resolveAdaptOutlineSkills, resolveBoundSkills } from "@canvas/lib/skill-slots/resolve";
 import type { ScriptAiMode, ScriptRecord } from "@canvas/lib/scripts/types";
-import { generateScriptText, mergeGeneratedContent } from "@canvas/lib/scripts/generate-script";
+import { generateScriptText, hasAdaptOutline, isAdaptScript, mergeGeneratedContent } from "@canvas/lib/scripts/generate-script";
+import { ensureAdaptExcerpt } from "@canvas/lib/scripts/ensure-adapt-excerpt";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@canvas/stores/use-config-store";
 import { useSkillSlotStore } from "@canvas/stores/use-skill-slot-store";
@@ -14,7 +15,7 @@ import { ScriptMarkdown } from "./script-markdown";
 
 type ScriptAiProduceModalProps = {
     open: boolean;
-    script: Pick<ScriptRecord, "title" | "content" | "workspace">;
+    script: Pick<ScriptRecord, "title" | "content" | "workspace" | "source">;
     onClose: () => void;
     onApplied: (
         content: string,
@@ -51,8 +52,17 @@ export function ScriptAiProduceModal({ open, script, onClose, onApplied }: Scrip
         setBusy(false);
     }, [open, loadSkills, script.content, script.workspace?.idea, script.workspace?.preferredModel, config.textModel, textModels]);
 
-    const asOutlineNext = mode === "generate" && !script.workspace?.outline?.trim() && !script.content.trim();
+    const adapting = isAdaptScript(script);
+    const asOutlineNext =
+        mode === "generate" &&
+        !script.content.trim() &&
+        (adapting ? !hasAdaptOutline(script.workspace?.outline) : !script.workspace?.outline?.trim());
     const boundSkills = useMemo(() => {
+        if (adapting) {
+            return asOutlineNext
+                ? resolveAdaptOutlineSkills(skillBindings, skillsAll)
+                : resolveAdaptEpisodeSkills(skillBindings, skillsAll);
+        }
         if (mode === "generate" && asOutlineNext) {
             return resolveBoundSkills("original.outline", skillBindings, skillsAll);
         }
@@ -62,7 +72,7 @@ export function ScriptAiProduceModal({ open, script, onClose, onApplied }: Scrip
         // revise: prefer episodes skill, fall back to outline
         const episodes = resolveBoundSkills("original.episodes", skillBindings, skillsAll);
         return episodes.length ? episodes : resolveBoundSkills("original.outline", skillBindings, skillsAll);
-    }, [asOutlineNext, mode, skillBindings, skillsAll]);
+    }, [adapting, asOutlineNext, mode, skillBindings, skillsAll]);
 
     const run = async () => {
         if (!model || !isAiConfigReady(config, model)) {
@@ -73,16 +83,26 @@ export function ScriptAiProduceModal({ open, script, onClose, onApplied }: Scrip
         setBusy(true);
         setPreview("");
         try {
+            const excerpt = adapting ? await ensureAdaptExcerpt(script.workspace) : "";
             const text = await generateScriptText({
                 config,
                 model,
                 mode,
                 instruction,
                 skills: boundSkills,
-                script,
+                script: adapting
+                    ? {
+                          ...script,
+                          workspace: {
+                              ...script.workspace,
+                              writingMode: "adapt",
+                              referenceExcerpt: excerpt || script.workspace?.referenceExcerpt,
+                          },
+                      }
+                    : script,
                 onDelta: (delta) => setPreview(delta),
             });
-            const asOutline = mode === "generate" && !script.workspace?.outline?.trim() && !script.content.trim();
+            const asOutline = asOutlineNext;
             const merged = asOutline ? text : mergeGeneratedContent(mode === "generate" ? "continue" : mode, script.content, text);
             await onApplied(merged, {
                 model,
@@ -164,9 +184,11 @@ export function ScriptAiProduceModal({ open, script, onClose, onApplied }: Scrip
                     <p className="mt-1">
                         {boundSkills[0]?.name || t("scriptsLibrary.wizard.skillUnbound")}
                         {" · "}
-                        {asOutlineNext
-                            ? t("config.skillBindings.slots.originalOutline")
-                            : t("config.skillBindings.slots.originalEpisodes")}
+                        {adapting
+                            ? t("config.skillBindings.slots.adaptConvert")
+                            : asOutlineNext
+                              ? t("config.skillBindings.slots.originalOutline")
+                              : t("config.skillBindings.slots.originalEpisodes")}
                     </p>
                     <Button type="link" size="small" className="!px-0" disabled={busy} onClick={() => openConfigDialog(false, "skill-bindings")}>
                         {t("scriptsLibrary.wizard.openSkillBindings")}

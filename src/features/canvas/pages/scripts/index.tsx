@@ -5,14 +5,15 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@canvas/components/ui/empty-state";
-import { loadLibraryReferenceSample } from "@canvas/lib/creative-harness/library-reference";
 import { splitEpisodes } from "@canvas/lib/scripts/episode-parse";
+import { loadNovelAdaptSource, workspaceFromNovelAdapt, type NovelAdaptParams } from "@canvas/lib/scripts/import-novel-script";
 import { splitImportedScreenplay } from "@canvas/lib/scripts/import-screenplay";
 import { SCRIPT_SOURCES, type ScriptRecord, type ScriptSource } from "@canvas/lib/scripts/types";
 import { cn } from "@canvas/lib/utils";
 import { isTauri } from "@canvas/services/fs-store";
 import { listLocalNovels, type LocalNovel } from "@canvas/services/novel-library";
 import { useScriptStore } from "@canvas/stores/use-script-store";
+import { NovelAdaptSetupModal } from "./novel-adapt-setup-modal";
 import { ScriptAiProduceModal } from "./script-ai-produce-modal";
 
 function formatUpdatedAt(value: string) {
@@ -59,6 +60,7 @@ export default function ScriptsPage() {
     const [novels, setNovels] = useState<LocalNovel[]>([]);
     const [novelsLoading, setNovelsLoading] = useState(false);
     const [importBusy, setImportBusy] = useState(false);
+    const [pendingNovel, setPendingNovel] = useState<LocalNovel | null>(null);
 
     const [aiScript, setAiScript] = useState<ScriptRecord | null>(null);
 
@@ -157,27 +159,20 @@ export default function ScriptsPage() {
         }
     };
 
-    const importFromNovel = async (book: LocalNovel) => {
+    const importFromNovel = async (book: LocalNovel, params: NovelAdaptParams) => {
         setImportBusy(true);
         try {
-            const sample = await loadLibraryReferenceSample(book.path, {
-                maxChars: 120_000,
-                maxChapters: 40,
-                strategy: "range",
-                chapterStart: 0,
-            });
+            const draft = await loadNovelAdaptSource(book.path);
+            const workspace = workspaceFromNovelAdapt(draft, book.path, params);
             const record = await create({
-                title: sample.title || book.name,
+                title: draft.title || book.name,
                 source: "fanqie",
-                content: sample.text,
-                workspace: {
-                    referenceBookId: book.path,
-                    referenceBookPath: book.path,
-                    referenceBookTitle: sample.title || book.name,
-                },
+                content: "",
+                workspace,
             });
+            setPendingNovel(null);
             setNovelOpen(false);
-            message.success(t("scriptsLibrary.importedFromNovel", { name: record.title }));
+            message.success(t("scriptsLibrary.importedFromNovel", { name: record.title, count: workspace.episodes || 0 }));
             openEditor(record.id);
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("scriptsLibrary.importFailed"));
@@ -422,7 +417,7 @@ export default function ScriptsPage() {
                                 type="button"
                                 disabled={importBusy}
                                 className="flex w-full items-center justify-between gap-3 rounded-xl border border-stone-200 px-3 py-2 text-left transition hover:bg-stone-50 disabled:opacity-60 dark:border-stone-700 dark:hover:bg-stone-800/60"
-                                onClick={() => void importFromNovel(book)}
+                                onClick={() => setPendingNovel(book)}
                             >
                                 <span className="min-w-0 truncate font-medium">{book.name}</span>
                                 <span className="shrink-0 text-xs text-stone-500">{book.ext.toUpperCase()}</span>
@@ -433,6 +428,16 @@ export default function ScriptsPage() {
                     <EmptyState compact className="py-10" description={t("scriptsLibrary.novelsEmpty")} />
                 )}
             </Modal>
+
+            <NovelAdaptSetupModal
+                open={Boolean(pendingNovel)}
+                bookName={pendingNovel?.name || ""}
+                busy={importBusy}
+                onCancel={() => !importBusy && setPendingNovel(null)}
+                onConfirm={(params) => {
+                    if (pendingNovel) void importFromNovel(pendingNovel, params);
+                }}
+            />
 
             {aiScript ? (
                 <ScriptAiProduceModal

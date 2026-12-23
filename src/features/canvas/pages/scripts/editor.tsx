@@ -4,9 +4,17 @@ import { ArrowLeft, Check, Film, LoaderCircle, Sparkles } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
+import { highestEpisodeNumber } from "@canvas/lib/scripts/episode-parse";
 import { replaceEpisodeText } from "@canvas/lib/scripts/episode-slots";
+import { ensureAdaptExcerpt } from "@canvas/lib/scripts/ensure-adapt-excerpt";
+import { generateAdaptEpisodeBatch, generateAdaptOutline, hasAdaptOutline, isAdaptScript } from "@canvas/lib/scripts/generate-script";
+import { EPISODE_BATCH_SIZE } from "@canvas/lib/scripts/prompts";
 import type { ScriptRecord } from "@canvas/lib/scripts/types";
+import { resolveAdaptEpisodeSkills, resolveAdaptOutlineSkills } from "@canvas/lib/skill-slots/resolve";
+import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
+import { useConfigStore, useEffectiveConfig } from "@canvas/stores/use-config-store";
 import { useScriptStore } from "@canvas/stores/use-script-store";
+import { useSkillSlotStore } from "@canvas/stores/use-skill-slot-store";
 import { ScriptAiProduceModal } from "./script-ai-produce-modal";
 import { ScriptEpisodeWorkspace } from "./script-episode-workspace";
 
@@ -19,6 +27,12 @@ export default function ScriptEditorPage() {
     const { message } = App.useApp();
     const get = useScriptStore((state) => state.get);
     const update = useScriptStore((state) => state.update);
+    const config = useEffectiveConfig();
+    const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
+    const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
+    const loadSkills = useBuiltinSkillStore((state) => state.load);
+    const skillsAll = useBuiltinSkillStore((state) => state.skills);
+    const skillBindings = useSkillSlotStore((state) => state.bindings);
 
     const [record, setRecord] = useState<ScriptRecord | null>(null);
     const [title, setTitle] = useState("");
@@ -31,6 +45,11 @@ export default function ScriptEditorPage() {
     const [savedAt, setSavedAt] = useState<string | null>(null);
     const [missing, setMissing] = useState(false);
     const [aiOpen, setAiOpen] = useState(false);
+    const [adaptBusy, setAdaptBusy] = useState(false);
+    const [progressLabel, setProgressLabel] = useState("");
+    const [liveStreamText, setLiveStreamText] = useState("");
+    const [progressText, setProgressText] = useState("");
+    const abortRef = useRef<AbortController | null>(null);
     const titleRef = useRef(title);
     const contentRef = useRef(content);
     const outlineRef = useRef(outline);
@@ -39,10 +58,21 @@ export default function ScriptEditorPage() {
     contentRef.current = content;
     outlineRef.current = outline;
 
+    const adapting = Boolean(record && isAdaptScript(record));
+    const outlineSkills = useMemo(
+        () => resolveAdaptOutlineSkills(skillBindings, skillsAll),
+        [skillBindings, skillsAll],
+    );
+    const episodeSkills = useMemo(
+        () => resolveAdaptEpisodeSkills(skillBindings, skillsAll),
+        [skillBindings, skillsAll],
+    );
+
     useEffect(() => {
         let cancelled = false;
         setLoading(true);
         setMissing(false);
+        void loadSkills();
         void (async () => {
             try {
                 const next = await get(id);
@@ -68,11 +98,12 @@ export default function ScriptEditorPage() {
         })();
         return () => {
             cancelled = true;
+            abortRef.current?.abort();
         };
-    }, [get, id, message, t]);
+    }, [get, id, loadSkills, message, t]);
 
     useEffect(() => {
-        if (loading || missing || !dirty) return;
+        if (loading || missing || !dirty || adaptBusy) return;
         const timer = window.setTimeout(() => {
             void (async () => {
                 setSaving(true);
@@ -96,7 +127,7 @@ export default function ScriptEditorPage() {
             })();
         }, AUTOSAVE_MS);
         return () => window.clearTimeout(timer);
-    }, [content, dirty, id, loading, missing, message, outline, record?.workspace, t, title, update]);
+    }, [adaptBusy, content, dirty, id, loading, missing, message, outline, record?.workspace, t, title, update]);
 
     const status = useMemo(() => {
         if (saving) return t("scriptsLibrary.saving");
@@ -104,6 +135,133 @@ export default function ScriptEditorPage() {
         if (savedAt) return t("scriptsLibrary.saved");
         return "";
     }, [dirty, savedAt, saving, t]);
+
+    const ensureModel = () => {
+        const model = record?.workspace?.preferredModel || config.textModel || "";
+        if (!model || !isAiConfigReady(config, model)) {
+            openConfigDialog(true, "channels");
+            message.warning(t("scriptsLibrary.aiNeedConfig"));
+            return "";
+        }
+        return model;
+    };
+
+    const runAdaptOutline = async () => {
+        if (!record) return;
+        const model = ensureModel();
+        if (!model) return;
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setAdaptBusy(true);
+        setProgressText(t("scriptsLibrary.adaptOutlining"));
+        setLiveStreamText("");
+        try {
+            const excerpt = await ensureAdaptExcerpt(record.workspace);
+            const nextOutline = await generateAdaptOutline({
+                config,
+                model,
+                skills: outlineSkills,
+                workspace: { ...record.workspace, outline },
+                title: record.workspace?.referenceBookTitle || title,
+                excerpt,
+                previousOutline: outline.trim() || undefined,
+                signal: controller.signal,
+                onDelta: (delta) => {
+                    setOutline(delta);
+                    setLiveStreamText(delta);
+                },
+            });
+            const saved = await update(id, {
+                title: titleRef.current,
+                content: contentRef.current,
+                workspace: {
+                    ...record.workspace,
+                    writingMode: "adapt",
+                    outline: nextOutline.trim(),
+                    referenceExcerpt: excerpt,
+                    preferredModel: model,
+                    skillNames: outlineSkills.map((skill) => skill.name),
+                },
+            });
+            setRecord(saved);
+            setOutline(saved.workspace?.outline || nextOutline.trim());
+            setLiveStreamText("");
+            setDirty(false);
+            message.success(t("scriptsLibrary.wizard.outlineReady"));
+        } catch (error) {
+            if ((error as { name?: string })?.name === "AbortError") return;
+            message.error(error instanceof Error ? error.message : t("scriptsLibrary.aiFailed"));
+        } finally {
+            setAdaptBusy(false);
+            setProgressText("");
+            setLiveStreamText("");
+        }
+    };
+
+    const runAdaptEpisodes = async () => {
+        if (!record) return;
+        const model = ensureModel();
+        if (!model) return;
+        const outlineText = outline.trim();
+        if (!hasAdaptOutline(outlineText)) {
+            message.error(t("scriptsLibrary.wizard.outlineRequired"));
+            return;
+        }
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setAdaptBusy(true);
+        try {
+            const excerpt = await ensureAdaptExcerpt(record.workspace);
+            const total = record.workspace?.episodes || 60;
+            let body = contentRef.current;
+            while (highestEpisodeNumber(body) < total) {
+                if (controller.signal.aborted) return;
+                const from = highestEpisodeNumber(body) + 1;
+                const to = Math.min(total, from + EPISODE_BATCH_SIZE - 1);
+                setProgressLabel(`write:${from}-${to}`);
+                setProgressText(t("scriptsLibrary.wizard.writingEpisodes", { from, to, total }));
+                setLiveStreamText("");
+                const batch = await generateAdaptEpisodeBatch({
+                    config,
+                    model,
+                    skills: episodeSkills,
+                    workspace: { ...record.workspace, outline: outlineText },
+                    outline: outlineText,
+                    excerpt,
+                    from,
+                    to,
+                    existingContent: body,
+                    signal: controller.signal,
+                    onDelta: (delta) => setLiveStreamText(delta),
+                });
+                body = body.trim() ? `${body.trimEnd()}\n\n${batch.trim()}` : batch.trim();
+                setContent(body);
+                const saved = await update(id, {
+                    content: body,
+                    workspace: {
+                        ...record.workspace,
+                        writingMode: "adapt",
+                        outline: outlineText,
+                        referenceExcerpt: excerpt,
+                        preferredModel: model,
+                        skillNames: [...new Set([...outlineSkills, ...episodeSkills].map((skill) => skill.name))],
+                    },
+                });
+                setRecord(saved);
+            }
+            message.success(t("scriptsLibrary.aiDone"));
+        } catch (error) {
+            if ((error as { name?: string })?.name === "AbortError") return;
+            message.error(error instanceof Error ? error.message : t("scriptsLibrary.aiFailed"));
+        } finally {
+            setAdaptBusy(false);
+            setProgressLabel("");
+            setProgressText("");
+            setLiveStreamText("");
+        }
+    };
 
     if (loading) {
         return (
@@ -143,6 +301,12 @@ export default function ScriptEditorPage() {
                     />
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
                         <span>{t(`scriptsLibrary.sources.${record.source}`)}</span>
+                        {adapting ? (
+                            <>
+                                <span>·</span>
+                                <span>{t("scriptsLibrary.adaptBadge")}</span>
+                            </>
+                        ) : null}
                         <span>·</span>
                         <span className="inline-flex items-center gap-1">
                             {saving ? <LoaderCircle className="size-3 animate-spin" /> : <Check className="size-3" />}
@@ -170,9 +334,15 @@ export default function ScriptEditorPage() {
                 <ScriptEpisodeWorkspace
                     content={content}
                     outline={outline}
+                    outlineReady={hasAdaptOutline(outline)}
                     plannedTotal={record.workspace?.episodes}
                     previewMode={previewMode}
-                    preferOutline={!content.trim() && Boolean(outline.trim())}
+                    preferOutline={adapting && !content.trim()}
+                    busy={adaptBusy}
+                    progressLabel={progressLabel}
+                    progressText={progressText}
+                    liveStreamText={liveStreamText}
+                    onStop={() => abortRef.current?.abort()}
                     onOutlineChange={(value) => {
                         setDirty(true);
                         setOutline(value);
@@ -181,12 +351,19 @@ export default function ScriptEditorPage() {
                         setDirty(true);
                         setContent(replaceEpisodeText(content, number, text));
                     }}
+                    onRegenerateOutline={adapting ? () => void runAdaptOutline() : undefined}
+                    onWriteEpisodes={adapting && hasAdaptOutline(outline) ? () => void runAdaptEpisodes() : undefined}
                 />
             </main>
 
             <ScriptAiProduceModal
                 open={aiOpen}
-                script={{ title, content, workspace: { ...record.workspace, outline: outline || record.workspace?.outline } }}
+                script={{
+                    title,
+                    content,
+                    source: record.source,
+                    workspace: { ...record.workspace, outline: outline || record.workspace?.outline },
+                }}
                 onClose={() => setAiOpen(false)}
                 onApplied={async (nextContent, meta) => {
                     const next = await update(id, {

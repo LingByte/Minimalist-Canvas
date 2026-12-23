@@ -31,6 +31,9 @@ describe("regression: scripts library", () => {
 
         const novels = read("src/features/canvas/pages/novels/index.tsx");
         expect(novels).toContain("onImportToScript");
+        expect(novels).toContain("loadNovelAdaptSource");
+        expect(novels).toContain("workspaceFromNovelAdapt");
+        expect(novels).toContain("NovelAdaptSetupModal");
         expect(novels).toContain('navigate(`/scripts/${record.id}`)');
     });
 
@@ -97,6 +100,13 @@ describe("regression: scripts library", () => {
 
         const index = read("src/features/canvas/pages/scripts/index.tsx");
         expect(index).toContain("splitImportedScreenplay");
+        expect(index).toContain("loadNovelAdaptSource");
+        expect(index).toContain("workspaceFromNovelAdapt");
+        expect(index).toContain("NovelAdaptSetupModal");
+        expect(editor).toContain("generateAdaptOutline");
+        expect(editor).toContain("generateAdaptEpisodeBatch");
+        expect(generate).toContain("adaptOutlinePrompt");
+        expect(generate).toContain("isAdaptScript");
         expect(index).toContain("scriptsLibrary.importMenu");
         expect(index).toContain("scriptsLibrary.clearFilters");
         expect(index).toContain("sourceFilter");

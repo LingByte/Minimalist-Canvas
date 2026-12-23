@@ -19,7 +19,7 @@ export const SKILL_SLOTS = [
     {
         slot: "adapt.convert",
         labelKey: "config.skillBindings.slots.adaptConvert",
-        active: false,
+        active: true,
     },
     {
         slot: "storyboard",

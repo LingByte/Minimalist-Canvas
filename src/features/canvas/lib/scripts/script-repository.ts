@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 
 import { kvStore } from "@canvas/services/fs-store";
 
+import { migrateFanqieRecord } from "./import-novel-script";
 import type { ScriptCreateInput, ScriptRecord, ScriptSource, ScriptUpdateInput } from "./types";
 import { SCRIPT_SOURCES } from "./types";
 
@@ -30,16 +31,17 @@ function normalizeRecord(raw: unknown): ScriptRecord | null {
     if (!isScriptSource(row.source)) return null;
     if (typeof row.content !== "string") return null;
     if (typeof row.createdAt !== "string" || typeof row.updatedAt !== "string") return null;
-    return {
+    const workspace = row.workspace && typeof row.workspace === "object" ? row.workspace : undefined;
+    return migrateFanqieRecord({
         id: row.id,
         title: row.title,
         source: row.source,
         content: row.content,
-        workspace: row.workspace && typeof row.workspace === "object" ? row.workspace : undefined,
+        workspace,
         workRoot: typeof row.workRoot === "string" ? row.workRoot : undefined,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
-    };
+    });
 }
 
 async function readIndex(): Promise<string[]> {
@@ -59,7 +61,9 @@ export async function listScripts(): Promise<ScriptRecord[]> {
     for (const id of ids) {
         const raw = await store().getItem<unknown>(id);
         const record = normalizeRecord(raw);
-        if (record) records.push(record);
+        if (!record) continue;
+        const stored = raw && typeof raw === "object" ? (raw as ScriptRecord) : record;
+        records.push(await persistIfMigrated(stored, record));
     }
     records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return records;
@@ -68,21 +72,26 @@ export async function listScripts(): Promise<ScriptRecord[]> {
 export async function getScript(id: string): Promise<ScriptRecord | null> {
     const key = id.trim();
     if (!key || key === INDEX_KEY) return null;
-    return normalizeRecord(await store().getItem<unknown>(key));
+    const raw = await store().getItem<unknown>(key);
+    const record = normalizeRecord(raw);
+    if (!record) return null;
+    const stored = raw && typeof raw === "object" ? (raw as ScriptRecord) : record;
+    return persistIfMigrated(stored, record);
 }
 
 export async function createScript(input: ScriptCreateInput = {}): Promise<ScriptRecord> {
     const stamp = nowIso();
-    const record: ScriptRecord = {
+    const source = input.source || "blank";
+    const record: ScriptRecord = migrateFanqieRecord({
         id: nanoid(12),
         title: (input.title || "").trim() || "Untitled",
-        source: input.source || "blank",
+        source,
         content: input.content || "",
         workspace: input.workspace,
         workRoot: input.workRoot,
         createdAt: stamp,
         updatedAt: stamp,
-    };
+    });
     await store().setItem(record.id, record);
     const ids = await readIndex();
     if (!ids.includes(record.id)) {
@@ -92,10 +101,19 @@ export async function createScript(input: ScriptCreateInput = {}): Promise<Scrip
     return record;
 }
 
+async function persistIfMigrated(raw: ScriptRecord, migrated: ScriptRecord) {
+    const sameWorkspace = JSON.stringify(raw.workspace || {}) === JSON.stringify(migrated.workspace || {});
+    if (raw.content === migrated.content && sameWorkspace) {
+        return migrated;
+    }
+    await store().setItem(migrated.id, migrated);
+    return migrated;
+}
+
 export async function updateScript(id: string, patch: ScriptUpdateInput): Promise<ScriptRecord> {
     const existing = await getScript(id);
     if (!existing) throw new Error(`script not found: ${id}`);
-    const next: ScriptRecord = {
+    const next = migrateFanqieRecord({
         ...existing,
         title: patch.title !== undefined ? patch.title.trim() || existing.title : existing.title,
         content: patch.content !== undefined ? patch.content : existing.content,
@@ -103,7 +121,7 @@ export async function updateScript(id: string, patch: ScriptUpdateInput): Promis
         workspace: patch.workspace !== undefined ? patch.workspace : existing.workspace,
         workRoot: patch.workRoot === null ? undefined : patch.workRoot !== undefined ? patch.workRoot : existing.workRoot,
         updatedAt: nowIso(),
-    };
+    });
     await store().setItem(next.id, next);
     return next;
 }

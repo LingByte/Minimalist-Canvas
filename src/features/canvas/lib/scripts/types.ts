@@ -24,6 +24,9 @@ export type ScriptWorkspace = {
     referenceBookId?: string;
     referenceBookPath?: string;
     referenceBookTitle?: string;
+    /** Sampled novel text used as adaptation source, not screenplay body. */
+    referenceExcerpt?: string;
+    adaptationMode?: "faithful" | "core" | "reframe";
     preferredModel?: string;
     skillNames?: string[];
 };

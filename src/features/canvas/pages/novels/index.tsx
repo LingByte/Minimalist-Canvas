@@ -4,7 +4,8 @@ import { BookOpen, ChevronLeft, ChevronRight, Clapperboard, Download, FolderOpen
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { loadLibraryReferenceSample } from "@canvas/lib/creative-harness/library-reference";
+import { loadNovelAdaptSource, workspaceFromNovelAdapt, type NovelAdaptParams } from "@canvas/lib/scripts/import-novel-script";
+import { NovelAdaptSetupModal } from "@canvas/pages/scripts/novel-adapt-setup-modal";
 import { isTauri } from "@canvas/services/fs-store";
 import { EmptyState } from "@canvas/components/ui/empty-state";
 import { useScriptStore } from "@canvas/stores/use-script-store";
@@ -124,6 +125,8 @@ export default function NovelsPage() {
     const [pageIndex, setPageIndex] = useState(0);
     const [flipDir, setFlipDir] = useState<NovelFlipDirection>("next");
     const [readerFlipping, setReaderFlipping] = useState(false);
+    const [pendingAdaptBook, setPendingAdaptBook] = useState<LocalNovel | null>(null);
+    const [adaptImportBusy, setAdaptImportBusy] = useState(false);
 
     const running = Boolean(downloader?.running) || downloader?.phase === "running";
     // Prefer running over install: a live local server may outlive the Child handle /
@@ -342,28 +345,31 @@ export default function NovelsPage() {
         });
     };
 
-    const onImportToScript = async (book: LocalNovel) => {
+    const onImportToScript = (book: LocalNovel) => {
+        setPendingAdaptBook(book);
+    };
+
+    const confirmImportToScript = async (params: NovelAdaptParams) => {
+        if (!pendingAdaptBook) return;
+        setAdaptImportBusy(true);
         try {
-            const sample = await loadLibraryReferenceSample(book.path, {
-                maxChars: 120_000,
-                maxChapters: 40,
-                strategy: "range",
-                chapterStart: 0,
-            });
+            const draft = await loadNovelAdaptSource(pendingAdaptBook.path);
+            const workspace = workspaceFromNovelAdapt(draft, pendingAdaptBook.path, params);
             const record = await createScript({
-                title: sample.title || book.name,
+                title: draft.title || pendingAdaptBook.name,
                 source: "fanqie",
-                content: sample.text,
-                workspace: {
-                    referenceBookId: book.path,
-                    referenceBookPath: book.path,
-                    referenceBookTitle: sample.title || book.name,
-                },
+                content: "",
+                workspace,
             });
-            message.success(t("novels.local.importedToScript", { name: record.title }));
+            setPendingAdaptBook(null);
+            message.success(
+                t("novels.local.importedToScript", { name: record.title, count: workspace.episodes || 0 }),
+            );
             navigate(`/scripts/${record.id}`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("novels.local.importToScriptFailed"));
+        } finally {
+            setAdaptImportBusy(false);
         }
     };
 
@@ -883,6 +889,14 @@ export default function NovelsPage() {
                     </div>
                 ) : null}
             </Modal>
+
+            <NovelAdaptSetupModal
+                open={Boolean(pendingAdaptBook)}
+                bookName={pendingAdaptBook?.name || ""}
+                busy={adaptImportBusy}
+                onCancel={() => !adaptImportBusy && setPendingAdaptBook(null)}
+                onConfirm={(params) => void confirmImportToScript(params)}
+            />
         </div>
     );
 }

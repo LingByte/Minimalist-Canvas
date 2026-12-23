@@ -5,7 +5,7 @@ import type { AiConfig } from "@canvas/stores/use-config-store";
 
 import type { EpisodeLength } from "./catalog-tags";
 import { episodeTail, highestEpisodeNumber } from "./episode-parse";
-import { episodesPrompt, outlinePrompt, screenwriterSystemPrompt } from "./prompts";
+import { adaptEpisodesPrompt, adaptOutlinePrompt, episodesPrompt, outlinePrompt, screenwriterSystemPrompt } from "./prompts";
 import type { ScriptAiMode, ScriptRecord, ScriptWorkspace } from "./types";
 
 export type LlmTextInput = {
@@ -60,6 +60,60 @@ export async function generateScriptOutline(input: LlmTextInput & {
     });
 }
 
+export async function generateAdaptOutline(input: LlmTextInput & {
+    workspace: ScriptWorkspace;
+    title: string;
+    excerpt: string;
+    previousOutline?: string;
+    instruction?: string;
+}) {
+    const length = (input.workspace.episodeLength || "long") as EpisodeLength;
+    const episodes = input.workspace.episodes || 60;
+    const skillBlock = skillSystemBlock(input.skills || []);
+    return askText({
+        ...input,
+        system: screenwriterSystemPrompt(skillBlock),
+        user: adaptOutlinePrompt({
+            title: input.title,
+            excerpt: input.excerpt,
+            genre: input.workspace.theme || input.workspace.style || "",
+            episodes,
+            length,
+            adaptationMode: input.workspace.adaptationMode,
+            previousOutline: input.previousOutline,
+            instruction: input.instruction,
+        }),
+    });
+}
+
+export async function generateAdaptEpisodeBatch(input: LlmTextInput & {
+    workspace: ScriptWorkspace;
+    outline: string;
+    excerpt: string;
+    from: number;
+    to: number;
+    existingContent?: string;
+}) {
+    const length = (input.workspace.episodeLength || "long") as EpisodeLength;
+    const total = input.workspace.episodes || 60;
+    const skillBlock = skillSystemBlock(input.skills || []);
+    const previousTail = input.from > 1 ? episodeTail(input.existingContent || "", 900) : "";
+    return askText({
+        ...input,
+        system: screenwriterSystemPrompt(skillBlock),
+        user: adaptEpisodesPrompt({
+            outline: input.outline,
+            excerpt: input.excerpt,
+            style: input.workspace.style || input.workspace.theme || "",
+            from: input.from,
+            to: input.to,
+            total,
+            length,
+            previousTail,
+        }),
+    });
+}
+
 export async function generateScriptEpisodeBatch(input: LlmTextInput & {
     workspace: ScriptWorkspace;
     outline: string;
@@ -92,7 +146,7 @@ export type GenerateScriptInput = {
     mode: ScriptAiMode;
     instruction: string;
     skills: BuiltinSkill[];
-    script: Pick<ScriptRecord, "title" | "content" | "workspace">;
+    script: Pick<ScriptRecord, "title" | "content" | "workspace"> & { source?: ScriptRecord["source"] };
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
 };
@@ -137,6 +191,43 @@ function buildContinueOrRevisePrompt(input: GenerateScriptInput) {
 
 /** Continue / revise / next-batch helper used by the AI produce modal. */
 export async function generateScriptText(input: GenerateScriptInput): Promise<string> {
+    if (input.mode === "generate" && isAdaptScript(input.script)) {
+        const excerpt = input.script.workspace?.referenceExcerpt?.trim() || input.script.workspace?.idea || "";
+        const outline = input.script.workspace?.outline?.trim() || "";
+        if (!hasAdaptOutline(outline)) {
+            return generateAdaptOutline({
+                config: input.config,
+                model: input.model,
+                skills: input.skills,
+                signal: input.signal,
+                onDelta: input.onDelta,
+                workspace: input.script.workspace || {},
+                title: input.script.workspace?.referenceBookTitle || input.script.title,
+                excerpt: excerpt || input.instruction || input.script.title,
+                previousOutline: outline,
+                instruction: input.instruction,
+            });
+        }
+        const highest = highestEpisodeNumber(input.script.content || "");
+        const total = input.script.workspace?.episodes || 60;
+        const from = highest + 1;
+        if (from > total) throw new Error("all planned episodes already written");
+        const to = Math.min(total, from + 2);
+        return generateAdaptEpisodeBatch({
+            config: input.config,
+            model: input.model,
+            skills: input.skills,
+            signal: input.signal,
+            onDelta: input.onDelta,
+            workspace: input.script.workspace || {},
+            outline,
+            excerpt,
+            from,
+            to,
+            existingContent: input.script.content,
+        });
+    }
+
     if (input.mode === "generate") {
         const outline = input.script.workspace?.outline?.trim();
         if (outline) {
@@ -184,6 +275,14 @@ export async function generateScriptText(input: GenerateScriptInput): Promise<st
         system: screenwriterSystemPrompt(skillBlock),
         user: buildContinueOrRevisePrompt(input),
     });
+}
+
+export function isAdaptScript(script: { source?: ScriptRecord["source"]; workspace?: ScriptRecord["workspace"] }) {
+    return script.workspace?.writingMode === "adapt" || script.source === "fanqie";
+}
+
+export function hasAdaptOutline(outline?: string) {
+    return /分集大纲|###\s*第\s*\d+\s*集/.test(outline || "");
 }
 
 export function mergeGeneratedContent(mode: ScriptAiMode, previous: string, generated: string) {
