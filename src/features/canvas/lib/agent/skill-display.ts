@@ -50,7 +50,18 @@ export function compareNovelSkills(a: Pick<BuiltinSkill, "name">, b: Pick<Builti
     return a.name.localeCompare(b.name);
 }
 
+export const OVERSEAS_ASSETS_SKILL = "short-drama-overseas-assets";
+
 export function canvasSkillRuntimeNote(skillName: string) {
+    if (skillName === OVERSEAS_ASSETS_SKILL) {
+        return [
+            `Canvas runtime for "${skillName}":`,
+            "- 内置助手无法生成 xlsx。改为交付同样列结构的表格：编辑器模式下用 workspace_write_file 把分析单写成 Markdown、每张表写成一个 CSV（默认目录 assets-breakdown/<剧名>/）；没有文件写入工具时直接在对话中给出 Markdown 表格。",
+            "- 用户和剧本都没有指明目标市场（北美 / 拉丁美洲）时，先问清楚再开始。",
+            "- 角色较多时分批完成分析单和表格，每批写完就落盘。",
+            "- 尚未出图时，「落实情况」列写「待出图核验」。",
+        ].join("\n");
+    }
     const extra =
         skillName === "character-refs"
             ? "- Prefer workbench_image_generate or canvas image nodes for pictures. Do not configure ComfyUI / OpenAI unless the user provided those credentials."

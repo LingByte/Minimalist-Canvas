@@ -27,6 +27,8 @@ const EXCLUDED_BUNDLED_SKILLS = new Set([
     "story-to-script",
     "write-screenplay",
 ]);
+/** Local packs that must survive a rebuild from upstream. */
+const PRESERVED_LOCAL_SKILLS = new Set(["short-drama-overseas-assets"]);
 
 function ensureVendor() {
     if (!existsSync(vendorDir)) mkdirSync(vendorDir, { recursive: true });
@@ -249,7 +251,7 @@ function main() {
             const raw = readFileSync(skillMd, "utf8");
             // Heuristic: local packs mention creative_execute / .minimalist or sit outside vendor sync.
             if (EXCLUDED_BUNDLED_SKILLS.has(entry.name)) continue;
-            if (/creative_execute|\.minimalist|fanfic\/spinoff|write_chapters/.test(raw) || entry.name.startsWith("story-")) {
+            if (PRESERVED_LOCAL_SKILLS.has(entry.name) || /creative_execute|\.minimalist|fanfic\/spinoff|write_chapters/.test(raw) || entry.name.startsWith("story-")) {
                 localPreserve.push(entry.name);
             }
         }

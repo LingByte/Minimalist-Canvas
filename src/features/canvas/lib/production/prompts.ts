@@ -48,10 +48,14 @@ const join = (...parts: (string | undefined)[]) =>
     .filter(Boolean)
     .join('，')
 
+function standalonePrompt(item: { imagePrompt?: string }) {
+  return typeof item.imagePrompt === 'string' ? item.imagePrompt.trim() : ''
+}
+
 // Reference sheets keep a neutral background so the image works as a
 // consistency reference for every later shot.
 export function characterPrompt(item: BreakdownCharacter, style: string) {
-  return join(
+  return standalonePrompt(item) || join(
     style,
     `角色设定图：${item.name}`,
     item.role,
@@ -63,7 +67,7 @@ export function characterPrompt(item: BreakdownCharacter, style: string) {
 }
 
 export function scenePrompt(item: BreakdownScene, style: string) {
-  return join(
+  return standalonePrompt(item) || join(
     style,
     `场景设定图：${item.location}`,
     item.interior,
@@ -76,7 +80,7 @@ export function scenePrompt(item: BreakdownScene, style: string) {
 }
 
 export function propPrompt(item: BreakdownProp, style: string) {
-  return join(
+  return standalonePrompt(item) || join(
     style,
     `道具设定图：${item.name}`,
     item.description,

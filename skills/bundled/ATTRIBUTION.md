@@ -16,6 +16,7 @@ These packages are vendored for offline use in Minimalist Canvas. Licenses remai
 - `short-drama-edit` ← `drama-skills`
 - `short-drama-image-prompts` ← `drama-skills`
 - `short-drama-novel-analyze` ← `drama-skills`
+- `short-drama-overseas-assets` ← `local`
 - `short-drama-produce` ← `drama-skills`
 - `short-drama-review` ← `drama-skills`
 - `short-drama-storyboard` ← `drama-skills`

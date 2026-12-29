@@ -1176,6 +1176,7 @@ export default {
             "novel-staging": "开场站位",
             "novel-storyboard": "分镜投产",
             "novel-continuity": "长篇连续性",
+            "short-drama-overseas-assets": "海外漫剧资产拆解",
         },
         pipelineStep: "第 {{n}} 步",
         pipelineHint: "小说改编按大纲 → 角色 → 美术 → 剧本 → 站位 → 分镜推进；角色参考图负责真出图，连续性负责长篇回写。",
@@ -1188,6 +1189,7 @@ export default {
             "novel-staging": "给每场排出开场站位，供分镜照抄。",
             "novel-storyboard": "把剧本切成段、分镜和关键帧提示词。",
             "novel-continuity": "用项目真源文件维护卷纲、人设、状态和伏笔。",
+            "short-drama-overseas-assets": "面向北美和拉美市场，拆解角色造型、音色、场景与道具，输出英文出图提示词。",
         },
     },
     scriptsLibrary: {

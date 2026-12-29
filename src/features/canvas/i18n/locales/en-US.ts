@@ -1174,6 +1174,7 @@ export default {
             "novel-staging": "Opening staging",
             "novel-storyboard": "Storyboard pack",
             "novel-continuity": "Longform continuity",
+            "short-drama-overseas-assets": "Overseas drama asset breakdown",
         },
         pipelineStep: "Step {{n}}",
         pipelineHint: "Novel adaptation runs outline → characters → art → script → staging → storyboard. Character refs generate images; continuity writes longform state back.",
@@ -1186,6 +1187,7 @@ export default {
             "novel-staging": "Block each scene opening so storyboard can copy the first move.",
             "novel-storyboard": "Cut the script into clips, shots, and keyframe prompts.",
             "novel-continuity": "Keep volume outlines, cast, state, and hooks in project files.",
+            "short-drama-overseas-assets": "Break down cast looks, voices, scenes, and props for North America and Latin America, with English image prompts.",
         },
     },
     scriptsLibrary: {

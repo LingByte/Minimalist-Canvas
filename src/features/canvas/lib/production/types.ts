@@ -4,7 +4,10 @@ export type ProductionTab = "assets" | "storyboard" | "assemble";
 
 export type ProductionAssetKind = "character" | "scene" | "prop";
 
-export type BreakdownCharacter = {
+/** Standalone image prompt written by a bound breakdown skill; used as-is when present. */
+type BreakdownImagePrompt = { imagePrompt?: string };
+
+export type BreakdownCharacter = BreakdownImagePrompt & {
     name: string;
     role: string;
     appearance: string;
@@ -13,7 +16,7 @@ export type BreakdownCharacter = {
     episodes: number[];
 };
 
-export type BreakdownScene = {
+export type BreakdownScene = BreakdownImagePrompt & {
     location: string;
     time: string;
     interior: string;
@@ -22,7 +25,7 @@ export type BreakdownScene = {
     episodes: number[];
 };
 
-export type BreakdownProp = {
+export type BreakdownProp = BreakdownImagePrompt & {
     name: string;
     type: string;
     description: string;

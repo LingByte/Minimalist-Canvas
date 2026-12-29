@@ -1,10 +1,12 @@
 import type { BuiltinSkill } from "@canvas/lib/agent/builtin-skills";
+import { OVERSEAS_ASSETS_SKILL } from "@canvas/lib/agent/skill-display";
 import { buildGenerationConfig } from "@canvas/lib/canvas/canvas-generation-helpers";
 import { joinEpisodes, splitEpisodes } from "@canvas/lib/scripts/episode-parse";
 import { skillInstructionBlock } from "@canvas/lib/skill-slots/resolve";
 import { requestImageQuestion, type AiTextMessage } from "@canvas/services/api/image";
 import type { AiConfig } from "@canvas/stores/use-config-store";
 
+import { OVERSEAS_EPISODES_PER_PASS, overseasBreakdownPrompt } from "./overseas-breakdown";
 import { parseJsonReply } from "./parse-json";
 import { SCREENWRITER_SYSTEM, breakdownPrompt } from "./prompts";
 import type {
@@ -61,6 +63,24 @@ function mergeInto<T extends { episodes: number[] }>(list: T[], incoming: unknow
     }
 }
 
+/** Overseas batches may echo known items as name-only stubs; a stub for an unknown item has nothing to show. */
+function dropUnknownStubs(parsed: Partial<ScriptBreakdown>, known: ScriptBreakdown) {
+    const sceneKey = (item: BreakdownScene) => `${breakdownKey(String(item.location ?? ""))}|${breakdownKey(String(item.time ?? ""))}`;
+    const nameKey = (item: { name: string }) => breakdownKey(String(item.name ?? ""));
+    const keep = <T extends { imagePrompt?: string; appearance?: string; description?: string }>(
+        incoming: T[] | undefined,
+        existing: T[],
+        keyOf: (item: T) => string,
+    ) => {
+        if (!Array.isArray(incoming)) return incoming;
+        const keys = new Set(existing.map(keyOf));
+        return incoming.filter((item) => item && (item.imagePrompt || item.appearance || item.description || keys.has(keyOf(item))));
+    };
+    parsed.characters = keep(parsed.characters, known.characters, nameKey);
+    parsed.scenes = keep(parsed.scenes, known.scenes, sceneKey);
+    parsed.props = keep(parsed.props, known.props, nameKey);
+}
+
 async function askText(input: {
     config: AiConfig;
     model: string;
@@ -93,17 +113,21 @@ export async function runScriptBreakdown(params: {
     if (!episodes.length) {
         throw new Error("script is empty");
     }
-    const skillBlock = skillInstructionBlock(params.skills || []);
+    const overseas = Boolean(params.skills?.some((skill) => skill.name === OVERSEAS_ASSETS_SKILL));
+    const perPass = overseas ? OVERSEAS_EPISODES_PER_PASS : EPISODES_PER_PASS;
+    const buildPrompt = overseas ? overseasBreakdownPrompt : breakdownPrompt;
+    // The overseas skill's output rules sit at the end, so never clip it.
+    const skillBlock = skillInstructionBlock(params.skills || [], overseas ? Infinity : undefined);
     const system = skillBlock ? `${SCREENWRITER_SYSTEM}\n\n${skillBlock}` : SCREENWRITER_SYSTEM;
-    for (let start = 0; start < episodes.length; start += EPISODES_PER_PASS) {
-        const batch = episodes.slice(start, start + EPISODES_PER_PASS);
+    for (let start = 0; start < episodes.length; start += perPass) {
+        const batch = episodes.slice(start, start + perPass);
         params.onProgress?.(`breakdown:${batch[0]?.number}-${batch.at(-1)?.number}`);
         params.onStream?.("");
         const raw = await askText({
             config: params.config,
             model: params.model,
             system,
-            user: breakdownPrompt({
+            user: buildPrompt({
                 script: joinEpisodes(batch),
                 known: result,
             }),
@@ -111,6 +135,7 @@ export async function runScriptBreakdown(params: {
             onDelta: (text) => params.onStream?.(text),
         });
         const parsed = parseJsonReply<Partial<ScriptBreakdown>>(raw);
+        if (overseas) dropUnknownStubs(parsed, result);
         mergeInto<BreakdownCharacter>(result.characters, parsed.characters, (item) => breakdownKey(String(item.name ?? "")));
         mergeInto<BreakdownScene>(result.scenes, parsed.scenes, (item) =>
             item.location ? `${breakdownKey(String(item.location))}|${breakdownKey(String(item.time ?? ""))}` : "",
