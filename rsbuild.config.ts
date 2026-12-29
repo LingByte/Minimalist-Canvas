@@ -115,6 +115,10 @@ export default defineConfig(({ envMode }) => {
         return config
       },
     },
+    output: {
+      // CJK character maps used when extracting text from PDF attachments.
+      copy: [{ from: './node_modules/pdfjs-dist/cmaps', to: 'pdfjs/cmaps' }],
+    },
     html: {
       template: './index.html',
     },

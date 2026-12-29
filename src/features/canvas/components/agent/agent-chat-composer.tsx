@@ -25,6 +25,7 @@ export function AgentChatComposer({
     onSubmit,
     onStop,
     onAddFiles,
+    accept = "image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip",
     onRemoveAttachment,
     confirmTools,
     onConfirmToolsChange,
@@ -48,6 +49,7 @@ export function AgentChatComposer({
     onSubmit: () => void;
     onStop?: () => void;
     onAddFiles?: (files: FileList | File[] | null) => void | Promise<void>;
+    accept?: string;
     onRemoveAttachment?: (id: string) => void;
     confirmTools?: boolean;
     onConfirmToolsChange?: (confirmTools: boolean) => void;
@@ -144,7 +146,7 @@ export function AgentChatComposer({
                         {left}
                         {onAddFiles ? (
                             <>
-                                <input ref={fileInputRef} hidden type="file" accept="image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip" multiple onChange={(event) => {
+                                <input ref={fileInputRef} hidden type="file" accept={accept} multiple onChange={(event) => {
                                     void onAddFiles(event.target.files);
                                     event.target.value = "";
                                 }} />

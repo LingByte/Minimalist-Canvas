@@ -727,8 +727,8 @@ function AgentMessageAttachments({ attachments, alignRight }: { attachments: Age
                     return (
                         <a
                             key={item.id}
-                            href={item.url}
-                            target="_blank"
+                            href={item.url || undefined}
+                            target={item.url ? "_blank" : undefined}
                             rel="noreferrer"
                             className="inline-flex max-w-[10rem] items-center gap-1 truncate rounded-lg border px-2 py-1 text-[11px] leading-4 opacity-90 transition hover:opacity-100"
                             title={item.name}

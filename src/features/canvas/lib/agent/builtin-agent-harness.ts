@@ -1,6 +1,15 @@
 import type { NavigateFunction } from "react-router-dom";
 
 import { toolCallDetail, toolName } from "@canvas/components/agent/agent-event-formatters";
+import {
+    agentDocumentGuidance,
+    buildAgentDocumentContext,
+    READ_ATTACHMENT_TOOL,
+    readAttachment,
+    readAttachmentTool,
+    withDocumentBlock,
+    type AgentDocumentContext,
+} from "@canvas/lib/agent/agent-documents";
 import { buildBuiltinAgentSystemPrompt } from "@canvas/lib/agent/builtin-agent-context";
 import {
     builtinAgentTools,
@@ -21,11 +30,13 @@ import {
     type BuiltinAgentToolChoice,
 } from "@canvas/services/api/builtin-agent-chat";
 import type { AiConfig } from "@canvas/stores/use-config-store";
-import type { AgentAttachment, AgentCanvasContext, AgentChatItem } from "@canvas/stores/use-agent-store";
+import type { AgentAttachment, AgentCanvasContext, AgentChatItem, AgentMessageAttachment } from "@canvas/stores/use-agent-store";
 import { randomId } from "@canvas/lib/utils";
 
 export const BUILTIN_AGENT_MAX_TOOL_ROUNDS = 60;
 const MAX_NO_TOOL_RETRIES = 2;
+/** Names models commonly invent when they want to read a file. */
+const READ_FILE_ALIASES = new Set(["read_file", "readFile", "read", "file_read", "read_document", "read_text_file"]);
 
 export type BuiltinAgentHarnessHandlers = {
     onAssistantDelta: (assistantId: string, text: string) => void;
@@ -38,7 +49,7 @@ export type BuiltinAgentHarnessHandlers = {
 
 export async function runBuiltinAgentHarness(options: {
     config: AiConfig;
-    history: Array<{ role: "user" | "assistant"; content: string }>;
+    history: Array<{ role: "user" | "assistant"; content: string; attachments?: AgentMessageAttachment[] }>;
     userText: string;
     attachments?: AgentAttachment[];
     canvasContext: AgentCanvasContext | null;
@@ -87,27 +98,36 @@ export async function runBuiltinAgentHarness(options: {
           }
         : null;
 
+    const documents = await buildAgentDocumentContext([...history.map((item) => item.attachments), attachments]);
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const documentGuidance = agentDocumentGuidance(documents, creative);
+    const systemPrompt = () => buildBuiltinAgentSystemPrompt(liveSnapshot, promptOptions) + (documentGuidance ? `\n${documentGuidance}` : "");
+
     const messages: BuiltinAgentChatMessage[] = [
-        { role: "system", content: buildBuiltinAgentSystemPrompt(liveSnapshot, promptOptions) },
-        ...history.map((item) => ({ role: item.role, content: item.content })),
-        { role: "user", content: buildUserContent(userText, attachments) },
+        { role: "system", content: systemPrompt() },
+        ...history.map((item, index) => ({ role: item.role, content: withDocumentBlock(item.content, documents.blocks[index]) })),
+        { role: "user", content: buildUserContent(userText, attachments, documents.blocks[history.length]) },
     ];
 
     let finalText = "";
     let toolsDisabled = false;
     let noToolRetries = 0;
-    const actionIntent = creative ? detectCreativeActionIntent(userText) : detectCanvasActionIntent(userText);
+    // With documents in play the model decides for itself; forcing a tool call derails plain Q&A.
+    const actionIntent =
+        !documents.documents.length && (creative ? detectCreativeActionIntent(userText) : detectCanvasActionIntent(userText));
     let forceTools = actionIntent;
     // Canvas tools when a canvas is open; creative tools in Editor mode.
-    const tools = () =>
-        builtinAgentTools({
+    const tools = () => {
+        const available = builtinAgentTools({
             hasCanvas: Boolean(liveContext?.snapshot) && !creative,
             creative,
         }) as BuiltinAgentToolDefinition[];
+        return documents.hasPartial ? [readAttachmentTool(documents), ...available] : available;
+    };
 
     for (let round = 0; round < BUILTIN_AGENT_MAX_TOOL_ROUNDS; round += 1) {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-        messages[0] = { role: "system", content: buildBuiltinAgentSystemPrompt(liveSnapshot, promptOptions) };
+        messages[0] = { role: "system", content: systemPrompt() };
         const assistantId = randomId();
         handlers.onActivity?.(`thinking:${round + 1}`);
         const activeTools = tools();
@@ -189,7 +209,7 @@ export async function runBuiltinAgentHarness(options: {
             const shouldRetry =
                 activeTools.length > 0 &&
                 noToolRetries < MAX_NO_TOOL_RETRIES &&
-                (actionIntent || claimed);
+                (actionIntent || (claimed && (!documents.documents.length || MUTATION_REQUEST.test(userText))));
             if (shouldRetry) {
                 noToolRetries += 1;
                 forceTools = true;
@@ -227,11 +247,18 @@ export async function runBuiltinAgentHarness(options: {
             tool_calls: turn.toolCalls,
         });
 
-        for (const call of turn.toolCalls) {
+        const availableNames = activeTools.map((tool) => tool.function.name);
+        for (const rawCall of turn.toolCalls) {
             if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+            const argsJson = safeJson(rawCall.arguments);
+            const callArgs = argsJson && typeof argsJson === "object" && !Array.isArray(argsJson) ? (argsJson as Record<string, unknown>) : {};
+            const readsDocument =
+                documents.documents.length > 0 &&
+                (rawCall.name === READ_ATTACHMENT_TOOL ||
+                    (READ_FILE_ALIASES.has(rawCall.name) && !availableNames.includes(rawCall.name) && (!creative || readAttachment(documents, callArgs).ok)));
+            const call = readsDocument ? { ...rawCall, name: READ_ATTACHMENT_TOOL } : rawCall;
             const toolItemId = randomId();
             const label = toolName(call.name);
-            const argsJson = safeJson(call.arguments);
             handlers.onToolStart({
                 id: toolItemId,
                 role: "tool",
@@ -246,7 +273,7 @@ export async function runBuiltinAgentHarness(options: {
             });
             handlers.onActivity?.(label);
             const storeContext = liveContext;
-            const result = await executeBuiltinAgentTool(call, {
+            const result = readsDocument ? runReadAttachment(call, documents, callArgs) : await executeBuiltinAgentTool(call, {
                 canvasContext: storeContext,
                 navigate,
                 runtime: {
@@ -287,7 +314,7 @@ export async function runBuiltinAgentHarness(options: {
             messages.push({
                 role: "tool",
                 tool_call_id: call.id,
-                content: JSON.stringify(serializeToolResult(result)),
+                content: JSON.stringify(serializeToolResult(result, availableNames)),
             });
         }
     }
@@ -298,7 +325,7 @@ export async function runBuiltinAgentHarness(options: {
 /** User likely wants the agent to mutate or inspect the canvas via tools. */
 export function detectCanvasActionIntent(text: string) {
     const value = text.trim();
-    if (!value) return false;
+    if (!value || isInformationalQuestion(value)) return false;
     return /创建|添加|新增|更新|修改|改写|改一下|优化|润色|重写|填充|写入|补全|设置|删除|移除|连接|连线|分镜|剧本|节点|提示词|生图|生成|导出|撤销|undo|create|add|update|edit|rewrite|polish|optimize|fill|set|delete|remove|connect|storyboard|script|node|prompt|generate|canvas_apply_ops|canvas_update_node_prompts|run_generation/i.test(
         value,
     );
@@ -307,7 +334,7 @@ export function detectCanvasActionIntent(text: string) {
 /** User likely wants creative harness production actions in Editor mode. */
 export function detectCreativeActionIntent(text: string) {
     const value = text.trim();
-    if (!value) return false;
+    if (!value || isInformationalQuestion(value)) return false;
     return /写章|下一章|续写|建书|创建书|审稿|审阅|修订|改稿|结算|伏笔|推演|短篇|剧本|分镜|同人|番外|仿写|翻译|封面|互动|开玩|从零|帮我写|连写|写到第|整条线|开书并|跑完|run_novel_pipeline|play_start|write_chapters|create_book|revise|review|forecast|creative_execute|workspace_read|workspace_write/i.test(
         value,
     );
@@ -315,19 +342,36 @@ export function detectCreativeActionIntent(text: string) {
 
 function looksLikeClaimedMutation(text: string) {
     const value = text.trim();
-    if (!value) return false;
+    if (!value || isInformationalQuestion(value)) return false;
     return /已(经)?(完成)?(更新|创建|修改|写入|填充|添加|删除|连接|生成|优化|润色|写完|写好|落盘)|第\s*\d+\s*章(已经|已)?(写|完成)|prompts?\s+(have been|were|are)\s+(updated|filled|set|rewritten|optimized)|successfully\s+(updated|created|added|modified|optimized)|我已经(把|将)|节点的提示词已|提示词(已经|都)?(写好|更新|改好)/i.test(
         value,
     );
 }
 
-function serializeToolResult(result: BuiltinAgentToolResult) {
+function runReadAttachment(call: BuiltinAgentToolCall, documents: AgentDocumentContext, args: Record<string, unknown>): BuiltinAgentToolResult {
+    const result = readAttachment(documents, args);
+    return { callId: call.id, name: call.name, ok: result.ok, summary: result.ok ? result.summary : result.error, result };
+}
+
+function serializeToolResult(result: BuiltinAgentToolResult, availableTools: string[]) {
     return {
         ok: result.ok,
         name: result.name,
         summary: result.summary,
         result: result.result,
+        ...(!result.ok && !availableTools.includes(result.name)
+            ? { availableTools, hint: "This tool does not exist. Use one of availableTools, or answer directly." }
+            : {}),
     };
+}
+
+const MUTATION_REQUEST = /创建|添加|新增|更新|修改|改写|改一下|优化|润色|重写|填充|写入|写到|写进|补全|删除|移除|连接|生成|导出|撤销|放到|放进|帮我写|续写|连写|建书|审稿|修订|改稿|\b(create|add|update|edit|rewrite|delete|remove|generate|write|fill|connect)\b/i;
+
+/** Questions about content that mention a noun like 剧本 but ask for no change. */
+function isInformationalQuestion(text: string) {
+    const asks = /讲了什么|讲的是什么|讲什么|说了什么|说的是什么|是什么|什么意思|怎么样|如何评价|你觉得|你认为|总结|概括|介绍一下|解释|分析一下|为什么|\b(what is|what's|what does|summar|explain|tell me about|what do you think)/i.test(text);
+    if (!asks) return false;
+    return !MUTATION_REQUEST.test(text);
 }
 
 function formatBuiltinToolOutput(name: string, result: BuiltinAgentToolResult) {
@@ -392,14 +436,9 @@ async function requestBuiltinAgentChatTurnWithRetry(
     }
 }
 
-function buildUserContent(userText: string, attachments: AgentAttachment[]): string | BuiltinAgentContentPart[] {
+function buildUserContent(userText: string, attachments: AgentAttachment[], documentBlock = ""): string | BuiltinAgentContentPart[] {
     const images = attachments.filter((item) => item.type.startsWith("image/") && item.url);
-    const files = attachments.filter((item) => !item.type.startsWith("image/") && item.url);
-    let text = userText.trim();
-    if (files.length) {
-        const lines = files.map((item) => `- ${item.name || "file"} (${item.type || "application/octet-stream"}): ${item.url}`).join("\n");
-        text = [text, text ? "" : null, "Attached files (cloud storage URLs):", lines].filter((item) => item !== null).join("\n");
-    }
+    const text = withDocumentBlock(userText.trim(), documentBlock);
     if (!images.length) return text || userText;
     const parts: BuiltinAgentContentPart[] = [
         { type: "text", text: text || "Please review the attached image(s)." },

@@ -16,7 +16,9 @@ import { CreativeProductionMenu } from "./creative-production-bar";
 import { ForecastCompareModal, type ForecastBranch } from "./forecast-compare-modal";
 import { ReferenceNovelModal, type ReferenceNovelBindRequest } from "./reference-novel-modal";
 import { RewriteWorkspaceModal } from "./rewrite-workspace-modal";
+import { deleteAgentDocuments, isDocumentAttachment, saveAgentDocument } from "@canvas/lib/agent/agent-documents";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
+import { assertParsableDocument, DOCUMENT_ACCEPT, DocumentParseError, extractDocumentText } from "@canvas/lib/agent/document-text";
 import {
     collectForcedProfileSkillGuidance,
     collectRoleSkillGuidance,
@@ -64,6 +66,7 @@ import { isTauri } from "@canvas/services/fs-store";
 import { SmartImage } from "@/components/smart-image";
 
 const MAX_BUILTIN_ATTACHMENTS = 8;
+const BUILTIN_ATTACHMENT_ACCEPT = `image/*,${DOCUMENT_ACCEPT}`;
 
 /**
  * Built-in ReAct agent: Base URL + API Key, canvas tools, context, multi-turn local history.
@@ -322,6 +325,8 @@ export function BuiltinAgentPanel() {
 
     const removeThread = (threadId: string) => {
         stopThread(threadId);
+        const removed = readThreadMessages(threadId);
+        deleteAgentDocuments(removed.flatMap((item) => item.attachments || []));
         const next = deleteBuiltinAgentThread(projectId, threadId);
         setThreads(next);
         if (threadId !== activeThreadId) return;
@@ -354,7 +359,6 @@ export function BuiltinAgentPanel() {
 
     const addAttachments = async (files: FileList | File[] | null) => {
         if (!files?.length) return;
-        if (!requireObjectStorage()) return;
         const prev = useAgentStore.getState().attachments;
         const room = Math.max(0, MAX_BUILTIN_ATTACHMENTS - prev.length);
         if (!room) {
@@ -365,10 +369,50 @@ export function BuiltinAgentPanel() {
         if (incoming.length < Array.from(files).length) {
             message.warning(t("agent.composer.attachmentLimit", { count: MAX_BUILTIN_ATTACHMENTS }));
         }
+        const images = incoming.filter((file) => file.type.startsWith("image/"));
+        const documents = incoming.filter((file) => !file.type.startsWith("image/"));
+        const append = (added: AgentAttachment[]) => {
+            if (added.length) setAgentState({ attachments: [...useAgentStore.getState().attachments, ...added].slice(0, MAX_BUILTIN_ATTACHMENTS) });
+        };
+
+        if (documents.length) {
+            const hide = message.loading(t("agent.composer.document.reading"), 0);
+            const parsed: AgentAttachment[] = [];
+            try {
+                for (const file of documents) {
+                    try {
+                        assertParsableDocument(file.name, file.size);
+                        const content = await extractDocumentText(file.name, new Uint8Array(await file.arrayBuffer()));
+                        const id = randomId();
+                        await saveAgentDocument(id, content);
+                        parsed.push({
+                            id,
+                            name: file.name,
+                            type: file.type || "application/octet-stream",
+                            size: file.size,
+                            width: 0,
+                            height: 0,
+                            url: "",
+                            dataUrl: "",
+                            documentChars: content.length,
+                        });
+                    } catch (error) {
+                        const code = error instanceof DocumentParseError ? error.code : "corrupt";
+                        const suggestion = error instanceof DocumentParseError ? error.suggestion : "";
+                        message.error(t(`agent.composer.document.${code}`, { name: file.name, suggestion }));
+                    }
+                }
+            } finally {
+                hide();
+            }
+            append(parsed);
+        }
+
+        if (!images.length || !requireObjectStorage()) return;
         const hide = message.loading(t("agent.composer.uploadingAttachments"), 0);
         try {
             const uploaded: AgentAttachment[] = [];
-            for (const file of incoming) {
+            for (const file of images) {
                 assertCanvasMediaUploadSize(file.size, file.type, file.name, MAX_CANVAS_UPLOAD_BYTES);
                 const result = await uploadToConfiguredObjectStorage(objectStorage, file, {
                     filename: file.name,
@@ -396,7 +440,7 @@ export function BuiltinAgentPanel() {
                     dataUrl: result.accessUrl,
                 });
             }
-            if (uploaded.length) setAgentState({ attachments: [...prev, ...uploaded] });
+            append(uploaded);
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("agent.composer.uploadFailed"));
         } finally {
@@ -405,6 +449,10 @@ export function BuiltinAgentPanel() {
     };
 
     const removeAttachment = (id: string) => {
+        // A failed turn restores its attachments to the draft; history still needs those.
+        if (!messages.some((item) => item.attachments?.some((attachment) => attachment.id === id))) {
+            deleteAgentDocuments(useAgentStore.getState().attachments.filter((item) => item.id === id));
+        }
         setAgentState({ attachments: useAgentStore.getState().attachments.filter((item) => item.id !== id) });
     };
 
@@ -693,7 +741,7 @@ export function BuiltinAgentPanel() {
             setAgentState({ activeTab: "chat" });
             return;
         }
-        if (files.length && !requireObjectStorage()) return;
+        if (files.some((item) => !isDocumentAttachment(item)) && !requireObjectStorage()) return;
 
         const selectedSkill = builtinSkills.find((skill) => skill.name === selectedBuiltinName);
         const displayText =
@@ -707,7 +755,7 @@ export function BuiltinAgentPanel() {
             role: "user",
             text: displayText,
             threadId: runThreadId,
-            attachments: files.map(({ id, name, url, type, size, width, height, dataUrl }) => ({
+            attachments: files.map(({ id, name, url, type, size, width, height, dataUrl, documentChars }) => ({
                 id,
                 name,
                 url,
@@ -716,6 +764,7 @@ export function BuiltinAgentPanel() {
                 width,
                 height,
                 dataUrl,
+                ...(documentChars ? { documentChars } : {}),
             })),
             skill: selectedSkill
                 ? { name: selectedSkill.name, path: selectedSkill.path, displayName: selectedSkill.name }
@@ -724,7 +773,7 @@ export function BuiltinAgentPanel() {
         const baseMessages = readThreadMessages(runThreadId, messages);
         const history = [...baseMessages]
             .filter((item) => item.role === "user" || item.role === "assistant")
-            .map((item) => ({ role: item.role as "user" | "assistant", content: item.text }));
+            .map((item) => ({ role: item.role as "user" | "assistant", content: item.text, attachments: item.attachments }));
 
         const previous = abortByThreadRef.current.get(runThreadId);
         previous?.abort();
@@ -1118,6 +1167,7 @@ export function BuiltinAgentPanel() {
                                 onSubmit={() => void sendPrompt()}
                                 onStop={() => stopThread(activeThreadId)}
                                 onAddFiles={addAttachments}
+                                accept={BUILTIN_ATTACHMENT_ACCEPT}
                                 onRemoveAttachment={removeAttachment}
                                 left={
                                     workspaceMode === "editor" ? (

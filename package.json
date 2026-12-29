@@ -73,6 +73,7 @@
     "lucide-react": "^1.23.0",
     "motion": "^12.42.2",
     "nanoid": "^5.1.16",
+    "pdfjs-dist": "^6.5.438",
     "radix-ui": "^1.4.3",
     "rc-menu": "^9.16.1",
     "react": "19.2.8",
