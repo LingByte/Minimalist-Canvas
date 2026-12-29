@@ -1,3 +1,4 @@
+import { agentHttpError } from "@canvas/services/api/agent-request-retry";
 import { buildApiUrl } from "@canvas/stores/use-config-store";
 import { parseProviderUsage, type TokenUsage } from "@canvas/services/usage-meter";
 
@@ -108,7 +109,7 @@ export async function requestAnthropicMessages(
     options?: { signal?: AbortSignal; systemPrompt?: string; maxTokens?: number; toolChoice?: "auto" | "required" },
 ): Promise<AnthropicChatTurn> {
     const response = await postAnthropicMessages(config, messages, tools, options);
-    if (!response.ok) throw new Error(await readFetchError(response));
+    if (!response.ok) throw agentHttpError(await readFetchError(response), response.status);
     if (!response.body) {
         const payload = (await response.json()) as Record<string, unknown>;
         return parseNonStreamPayload(payload);

@@ -22,6 +22,7 @@ export function AgentChatTimeline({
     onApproveTool,
     onApprovalDecision,
     emptyState,
+    retryStatus,
 }: {
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     pendingTool: AgentPendingToolCall | null;
@@ -32,6 +33,7 @@ export function AgentChatTimeline({
     onApproveTool: () => void;
     onApprovalDecision: (approval: AgentPendingApproval, decision: "accept" | "acceptForSession" | "decline") => void;
     emptyState?: ReactNode;
+    retryStatus?: { key: string; text: string; detail?: string };
 }) {
     const { t } = useTranslation();
     const messages = useAgentStore((state) => state.messages);
@@ -52,8 +54,9 @@ export function AgentChatTimeline({
     })();
     const showBootstrap = Boolean(bootstrapStatus && !messages.some((message) => message.role === "user" || message.role === "assistant"));
     // One waiting indicator only — never stack a compact typing chip + "正在思考".
-    const showWorking = (sending || waiting || showBootstrap) && !streaming && !pendingTool && !pendingApprovals.length && !lastToolRunning;
-    const working = showBootstrap ? bootstrapStatus! : workingActivity(messages.at(-1));
+    const retrying = Boolean(retryStatus && (sending || waiting) && !showBootstrap);
+    const showWorking = retrying || ((sending || waiting || showBootstrap) && !streaming && !pendingTool && !pendingApprovals.length && !lastToolRunning);
+    const working = showBootstrap ? bootstrapStatus! : retrying ? retryStatus! : workingActivity(messages.at(-1));
     const updateScrollState = useCallback(() => {
         const list = listRef.current;
         if (!list) return;

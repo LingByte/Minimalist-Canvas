@@ -367,6 +367,7 @@ export type BuiltinAgentToolRuntimeContext = {
     skillsForRole?: (role: import("@canvas/lib/creative-harness").CrewRoleId) => string;
     onSubAgent?: (event: import("@canvas/lib/creative-harness").SubAgentEvent) => void;
     onStage?: (stage: string, detail?: string) => void;
+    onRetry?: import("@canvas/services/api/agent-request-retry").AgentRetryHandler;
 };
 
 /** Dispatch a tool call for the built-in agent. */
@@ -572,6 +573,7 @@ export async function runBuiltinAgentTool(
                     skillsForRole: runtime?.skillsForRole,
                     onSubAgent: runtime?.onSubAgent,
                     onStage: runtime?.onStage,
+                    onRetry: runtime?.onRetry,
                 }),
             });
             return result;

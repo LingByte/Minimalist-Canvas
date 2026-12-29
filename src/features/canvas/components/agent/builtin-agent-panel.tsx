@@ -17,6 +17,7 @@ import { ForecastCompareModal, type ForecastBranch } from "./forecast-compare-mo
 import { ReferenceNovelModal, type ReferenceNovelBindRequest } from "./reference-novel-modal";
 import { RewriteWorkspaceModal } from "./rewrite-workspace-modal";
 import { deleteAgentDocuments, isDocumentAttachment, saveAgentDocument } from "@canvas/lib/agent/agent-documents";
+import { agentRetriesSpent, type AgentRetryStatus } from "@canvas/services/api/agent-request-retry";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
 import { assertParsableDocument, DOCUMENT_ACCEPT, DocumentParseError, extractDocumentText } from "@canvas/lib/agent/document-text";
 import {
@@ -95,6 +96,7 @@ export function BuiltinAgentPanel() {
         return loaded[0]?.id || randomId();
     });
     const [runningThreadIds, setRunningThreadIds] = useState<Set<string>>(() => new Set());
+    const [retryByThread, setRetryByThread] = useState<Record<string, AgentRetryStatus | undefined>>({});
     const [crewModels, setCrewModels] = useState(() => loadCrewModelMapLocal(projectId));
 
     useEffect(() => {
@@ -120,6 +122,7 @@ export function BuiltinAgentPanel() {
     }, [threads]);
 
     const activeBusy = runningThreadIds.has(activeThreadId);
+    const activeRetry = retryByThread[activeThreadId];
 
     const textModels = useMemo(() => {
         const listed = selectableModelsByCapability(config, "text");
@@ -212,7 +215,11 @@ export function BuiltinAgentPanel() {
         });
     }, [ready, setAgentState, textModel]);
 
+    const markThreadRetry = (threadId: string, status: AgentRetryStatus | null) =>
+        setRetryByThread((prev) => (status || prev[threadId] ? { ...prev, [threadId]: status || undefined } : prev));
+
     const markThreadRunning = (threadId: string, running: boolean) => {
+        if (!running) markThreadRetry(threadId, null);
         setRunningThreadIds((prev) => {
             const next = new Set(prev);
             if (running) next.add(threadId);
@@ -676,6 +683,7 @@ export function BuiltinAgentPanel() {
                         crewModels,
                         skillsForRole,
                         onSubAgent: (event) => patchSubAgent(runThreadId, event, toolId),
+                        onRetry: (status) => markThreadRetry(runThreadId, status),
                     },
                 },
             );
@@ -903,6 +911,7 @@ export function BuiltinAgentPanel() {
                         if (activeThreadIdRef.current === runThreadId) setAgentState({ activity: value });
                     },
                     onSubAgent: (event) => patchSubAgent(runThreadId, event),
+                    onRetry: (status) => markThreadRetry(runThreadId, status),
                 },
             });
 
@@ -958,7 +967,9 @@ export function BuiltinAgentPanel() {
                 }
                 return;
             }
-            const errText = friendlyAgentError(error, t("apiErrors.networkRequestFailed"));
+            const reason = friendlyAgentError(error, t("apiErrors.networkRequestFailed"));
+            const retries = agentRetriesSpent(error);
+            const errText = retries ? t("agent.builtin.retriesExhausted", { error: reason, count: retries }) : reason;
             const cleaned = finalizeInterruptedToolMessages(
                 latest.map((item) =>
                     item.role === "assistant" && isRawNetworkFailureText(item.text)
@@ -1124,6 +1135,15 @@ export function BuiltinAgentPanel() {
                         pendingApprovals={[]}
                         sending={activeBusy}
                         waiting={activeBusy}
+                        retryStatus={
+                            activeRetry
+                                ? {
+                                      key: `retry-${activeRetry.attempt}`,
+                                      text: t("agent.builtin.retrying", { attempt: activeRetry.attempt, max: activeRetry.maxRetries }),
+                                      detail: retryDetail(activeRetry.error, t("apiErrors.networkRequestFailed")),
+                                  }
+                                : undefined
+                        }
                         onRejectTool={() => undefined}
                         onApproveTool={() => undefined}
                         onApprovalDecision={() => undefined}
@@ -1264,6 +1284,13 @@ function isRawNetworkFailureText(text?: string) {
         value.includes("networkerror") ||
         value.includes("err_network")
     );
+}
+
+function retryDetail(error: string, fallback: string) {
+    // Gateway failures often arrive as a whole HTML page.
+    if (/<(!doctype|html|head|body)/i.test(error)) return error.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim() || fallback;
+    const text = friendlyAgentError(error, fallback);
+    return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 
 function friendlyAgentError(error: unknown, fallback: string) {

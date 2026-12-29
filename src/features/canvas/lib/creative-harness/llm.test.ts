@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AiConfig } from "@canvas/stores/use-config-store";
 
 import { requestBuiltinAgentChatTurn } from "@canvas/services/api/builtin-agent-chat";
-import { createHarnessLlm, isTransientLlmError } from "./llm";
+import { createHarnessLlm, isRetryableLlmError } from "./llm";
 
 vi.mock("@canvas/services/api/builtin-agent-chat", () => ({ requestBuiltinAgentChatTurn: vi.fn() }));
 
@@ -61,13 +61,21 @@ describe("createHarnessLlm", () => {
     });
 });
 
-describe("isTransientLlmError", () => {
-    it("separates transport and capacity faults from everything else", () => {
-        expect(isTransientLlmError("error decoding response body")).toBe(true);
-        expect(isTransientLlmError("Internal server error. Please retry your request. (500)")).toBe(true);
-        expect(isTransientLlmError("Rate limit reached for requests")).toBe(true);
-        expect(isTransientLlmError("output_truncated: stopped at the ceiling")).toBe(false);
-        expect(isTransientLlmError("HTTP 400 bad request")).toBe(false);
-        expect(isTransientLlmError("Aborted")).toBe(false);
+describe("isRetryableLlmError", () => {
+    it("retries upstream and transport faults but not permanent ones", () => {
+        for (const detail of ["error decoding response body", "Internal server error. Please retry your request. (500)", "Rate limit reached for requests", "Load failed", "当前分组上游负载已饱和，请稍后再试", "something went wrong"]) {
+            expect(isRetryableLlmError(new Error(detail))).toBe(true);
+        }
+        for (const detail of ["output_truncated: stopped at the ceiling", "无效的令牌", "用户额度不足", "Aborted"]) {
+            expect(isRetryableLlmError(new Error(detail))).toBe(false);
+        }
+    });
+
+    it("retries three times by default and reports progress", async () => {
+        mocked.mockReset().mockRejectedValue(new Error("Load failed"));
+        const onRetry = vi.fn();
+        await expect(createHarnessLlm(config, { baseDelayMs: 0, onRetry })({ system: "s", user: "u" })).rejects.toThrow("Load failed");
+        expect(mocked).toHaveBeenCalledTimes(4);
+        expect(onRetry.mock.calls.map(([status]) => status?.attempt ?? null)).toEqual([1, 2, 3, null]);
     });
 });

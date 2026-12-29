@@ -1,3 +1,4 @@
+import type { AgentRetryHandler } from "@canvas/services/api/agent-request-retry";
 import { encodeChannelModel, type AiConfig } from "@canvas/stores/use-config-store";
 
 import type { HarnessEnvironment, HarnessFileStore, HarnessImageResult, LlmComplete } from "./contracts";
@@ -24,6 +25,7 @@ export function buildHarnessEnvironment(input: {
     skillsForRole?: (role: CrewRoleId) => string;
     onSubAgent?: (event: SubAgentEvent) => void;
     onStage?: HarnessEnvironment["onStage"];
+    onRetry?: AgentRetryHandler;
 }): HarnessEnvironment {
     const fallbackModel = input.config.textModel || input.config.model;
     const modelCatalog = (input.config.channels || []).flatMap((channel) =>
@@ -31,7 +33,7 @@ export function buildHarnessEnvironment(input: {
     );
     const llmForRole = (role: CrewRoleId, onDelta?: (text: string) => void): LlmComplete => {
         const model = resolveCrewModel(input.crewModels, role, fallbackModel);
-        return createHarnessLlm({ ...input.config, model, textModel: model }, { onDelta });
+        return createHarnessLlm({ ...input.config, model, textModel: model }, { onDelta, onRetry: input.onRetry });
     };
 
     const generateImage = async (prompt: string, signal?: AbortSignal): Promise<HarnessImageResult | null> => {
@@ -54,7 +56,7 @@ export function buildHarnessEnvironment(input: {
     return {
         projectId: input.projectId,
         files: input.files,
-        llm: createHarnessLlm(input.config),
+        llm: createHarnessLlm(input.config, { onRetry: input.onRetry }),
         llmForRole,
         skillsForRole: input.skillsForRole,
         onSubAgent: input.onSubAgent,

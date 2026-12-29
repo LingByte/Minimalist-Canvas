@@ -10,6 +10,7 @@ import {
     type TokenUsage,
 } from "@canvas/services/usage-meter";
 import { buildApiUrl, resolveModelRequestConfig, type AiConfig } from "@canvas/stores/use-config-store";
+import { agentHttpError } from "./agent-request-retry";
 import {
     requestAnthropicMessages,
     toAnthropicTools,
@@ -112,10 +113,10 @@ export async function requestBuiltinAgentChatTurn(
                 const detail = await readFetchError(response, apiText("requestFailed"));
                 // A provider that caps output below our ceiling rejects max_tokens outright; take
                 // its default instead of failing the turn. Truncation is still caught by finish_reason.
-                if (!REJECTED_MAX_TOKENS.test(detail)) throw new Error(detail);
+                if (!REJECTED_MAX_TOKENS.test(detail)) throw agentHttpError(detail, response.status);
                 response = await fetch(url, { method: "POST", headers, body: JSON.stringify(baseBody), signal: options?.signal });
             }
-            if (!response.ok) throw new Error(await readFetchError(response, apiText("requestFailed")));
+            if (!response.ok) throw agentHttpError(await readFetchError(response, apiText("requestFailed")), response.status);
             if (!response.body) {
                 const payload = (await response.json()) as Record<string, unknown>;
                 turn = parseNonStreamPayload(payload);

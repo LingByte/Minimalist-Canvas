@@ -23,6 +23,7 @@ import {
     parseReActActions,
     stripReActBlocks,
 } from "@canvas/lib/agent/react-parser";
+import { isRetryableAgentError, isToolProtocolError, withAgentRetry, type AgentRetryHandler } from "@canvas/services/api/agent-request-retry";
 import {
     requestBuiltinAgentChatTurn,
     type BuiltinAgentChatMessage,
@@ -44,6 +45,7 @@ export type BuiltinAgentHarnessHandlers = {
     onToolStart: (item: AgentChatItem) => void;
     onToolFinish: (itemId: string, patch: Partial<AgentChatItem>) => void;
     onActivity?: (text: string) => void;
+    onRetry?: AgentRetryHandler;
     onSubAgent?: (event: import("@canvas/lib/creative-harness").SubAgentEvent) => void;
 };
 
@@ -134,47 +136,49 @@ export async function runBuiltinAgentHarness(options: {
         const toolChoice: BuiltinAgentToolChoice =
             forceTools && activeTools.length ? "required" : "auto";
 
+        const requestTurn = (turnTools: BuiltinAgentToolDefinition[], choice: BuiltinAgentToolChoice, canFallBack = false) => {
+            let streamed = false;
+            return withAgentRetry(
+                () =>
+                    requestBuiltinAgentChatTurn(
+                        config,
+                        messages,
+                        turnTools,
+                        (text) => {
+                            if (!text.trim()) return;
+                            streamed = true;
+                            handlers.onAssistantDelta(assistantId, text);
+                        },
+                        { signal, toolChoice: choice },
+                    ),
+                {
+                    signal,
+                    shouldRetry: (error) => isRetryableAgentError(error) && !(canFallBack && isToolProtocolError(error)),
+                    onRetry: (status) => {
+                        // The retry streams from scratch; drop what the failed attempt left behind.
+                        if (status && streamed) {
+                            streamed = false;
+                            handlers.onAssistantFinalize(assistantId, "");
+                        }
+                        handlers.onRetry?.(status);
+                    },
+                },
+            );
+        };
+
         let turn;
         try {
-            turn = await requestBuiltinAgentChatTurnWithRetry(
-                config,
-                messages,
-                activeTools,
-                (text) => {
-                    if (text.trim()) handlers.onAssistantDelta(assistantId, text);
-                },
-                signal,
-                toolChoice,
-            );
+            turn = await requestTurn(activeTools, toolChoice, activeTools.length > 0 && (toolChoice === "required" || round === 0));
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            const toolProtocolError = /tool|function.?call|not support|unsupported|invalid|tool_choice/i.test(message);
+            const toolProtocolError = !signal?.aborted && isToolProtocolError(error);
             // Relays that reject tool_choice=required: retry once with auto.
             if (toolChoice === "required" && activeTools.length && toolProtocolError) {
                 forceTools = false;
-                turn = await requestBuiltinAgentChatTurnWithRetry(
-                    config,
-                    messages,
-                    activeTools,
-                    (text) => {
-                        if (text.trim()) handlers.onAssistantDelta(assistantId, text);
-                    },
-                    signal,
-                    "auto",
-                );
+                turn = await requestTurn(activeTools, "auto");
             } else if (round === 0 && activeTools.length && toolProtocolError) {
                 // Some relays reject tool schemas entirely; fall back to context-only chat once.
                 toolsDisabled = true;
-                turn = await requestBuiltinAgentChatTurnWithRetry(
-                    config,
-                    messages,
-                    [],
-                    (text) => {
-                        if (text.trim()) handlers.onAssistantDelta(assistantId, text);
-                    },
-                    signal,
-                    "auto",
-                );
+                turn = await requestTurn([], "auto");
                 finalText = turn.content || "";
                 handlers.onAssistantFinalize(assistantId, finalText);
                 return { text: finalText, toolRounds: 0, toolsDisabled: true };
@@ -284,6 +288,7 @@ export async function runBuiltinAgentHarness(options: {
                     crewModels,
                     skillsForRole,
                     onSubAgent: handlers.onSubAgent,
+                    onRetry: handlers.onRetry,
                     onStage: (stage, detail) => handlers.onActivity?.(detail ? `${stage}:${detail}` : stage),
                 },
             });
@@ -401,38 +406,6 @@ function safeJson(raw: string) {
         return JSON.parse(raw) as unknown;
     } catch {
         return raw;
-    }
-}
-
-function isTransientNetworkError(error: unknown) {
-    const message = (error instanceof Error ? error.message : String(error || "")).toLowerCase();
-    return (
-        message === "load failed" ||
-        message.includes("network connection was lost") ||
-        message.includes("failed to fetch") ||
-        message.includes("networkerror") ||
-        message.includes("err_network") ||
-        message.includes("econnreset") ||
-        message.includes("etimedout") ||
-        message.includes("socket hang up")
-    );
-}
-
-async function requestBuiltinAgentChatTurnWithRetry(
-    config: Parameters<typeof requestBuiltinAgentChatTurn>[0],
-    messages: Parameters<typeof requestBuiltinAgentChatTurn>[1],
-    tools: Parameters<typeof requestBuiltinAgentChatTurn>[2],
-    onDelta: Parameters<typeof requestBuiltinAgentChatTurn>[3],
-    signal?: AbortSignal,
-    toolChoice: BuiltinAgentToolChoice = "auto",
-) {
-    try {
-        return await requestBuiltinAgentChatTurn(config, messages, tools, onDelta, { signal, toolChoice });
-    } catch (error) {
-        if (signal?.aborted || !isTransientNetworkError(error)) throw error;
-        await new Promise((resolve) => window.setTimeout(resolve, 450));
-        if (signal?.aborted) throw error;
-        return requestBuiltinAgentChatTurn(config, messages, tools, onDelta, { signal, toolChoice });
     }
 }
 
