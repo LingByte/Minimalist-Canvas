@@ -1,5 +1,5 @@
 import imageCompression from "browser-image-compression";
-import { ArrowLeft, Brush, ChevronRight, Clapperboard, Download, FileImage, FlipVertical2, ImageIcon, Loader2, Palette, ScanFace, Trash2, Wand2 } from "lucide-react";
+import { ArrowLeft, Brush, ChevronRight, Clapperboard, Download, FileImage, FlipVertical2, ImageIcon, Loader2, Palette, ScanFace, ScrollText, Trash2, Wand2 } from "lucide-react";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { App, Button, Drawer, Input, InputNumber, Slider, Tooltip, Typography } from "antd";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,8 @@ import { useTranslation } from "react-i18next";
 import { CanvasNodeFaceMeshDialog } from "@canvas/components/canvas/canvas-node-face-mesh-dialog";
 import { CanvasNodePortraitStyleDialog, type CanvasPortraitStyleConfirm } from "@canvas/components/canvas/canvas-node-portrait-style-dialog";
 import { CanvasNodeDepthVideoDialog, type CanvasDepthVideoConfirm } from "@canvas/components/canvas/canvas-node-depth-video-dialog";
+import { CanvasScriptImportDialog } from "@canvas/components/canvas/canvas-script-import-dialog";
+import type { ScriptNodeInput } from "@canvas/lib/canvas/canvas-script-import";
 import { rotateFlipDataUrl } from "@canvas/lib/canvas/canvas-image-data";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { useThemeStore } from "@canvas/stores/use-theme-store";
@@ -149,17 +151,20 @@ export function CanvasToolsDrawer({
     onOpenChange,
     onApplyPortraitStyle,
     onApplyDepthVideo,
+    onImportScript,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onApplyPortraitStyle?: (payload: { dataUrl: string; fileName?: string; style: string; model: string; prompt: string }) => Promise<void> | void;
     onApplyDepthVideo?: (payload: { dataUrl: string; mediaKind: "image" | "video"; fileName?: string; model: string; prompt: string }) => Promise<void> | void;
+    onImportScript?: (items: ScriptNodeInput[]) => void;
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
     const colorTheme = useThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
     const [tool, setTool] = useState<ToolId>("home");
+    const [scriptImportOpen, setScriptImportOpen] = useState(false);
     const [compressItems, setCompressItems] = useState<MediaItem[]>([]);
     const [pngItems, setPngItems] = useState<MediaItem[]>([]);
     const [meshItems, setMeshItems] = useState<MediaItem[]>([]);
@@ -470,6 +475,20 @@ export function CanvasToolsDrawer({
                     <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-4">
                 {tool === "home" ? (
                     <div className="grid gap-4">
+                        {onImportScript ? (
+                            <ToolSection theme={theme} label={t("canvas.tools.sectionScript")}>
+                                <ToolCard
+                                    theme={theme}
+                                    icon={<ScrollText className="size-4" />}
+                                    title={t("canvas.tools.importScript.title")}
+                                    description={t("canvas.tools.importScript.description")}
+                                    onClick={() => {
+                                        closeDrawer();
+                                        setScriptImportOpen(true);
+                                    }}
+                                />
+                            </ToolSection>
+                        ) : null}
                         <ToolSection theme={theme} label={t("canvas.tools.sectionLocal")}>
                             <ToolCard
                                 theme={theme}
@@ -748,6 +767,8 @@ export function CanvasToolsDrawer({
                     </div>
                 </div>
             </Drawer>
+
+            {onImportScript ? <CanvasScriptImportDialog open={scriptImportOpen} onClose={() => setScriptImportOpen(false)} onImport={onImportScript} /> : null}
 
             {paintItem && paintDataUrl ? (
                 <CanvasNodeFaceMeshDialog

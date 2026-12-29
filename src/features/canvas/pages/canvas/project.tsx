@@ -96,6 +96,7 @@ import {
 import { exportCanvasProjects } from "@canvas/lib/canvas/canvas-export";
 import { applyNodeConfigPatch, audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@canvas/lib/canvas/canvas-node-factory";
 import { normalizeStoryboard } from "@canvas/lib/canvas/canvas-storyboard";
+import { buildScriptNodes, type ScriptNodeInput } from "@canvas/lib/canvas/canvas-script-import";
 import { findContainingGroupId, findGroupDropTarget, getConnectionTargetAnchor, arrangeCanvasNodes, normalizeConnection, snapNodesIntoGroup, viewportToFitNodes } from "@canvas/lib/canvas/canvas-node-geometry";
 import {
     audioExtension,
@@ -4365,6 +4366,19 @@ function InfiniteCanvasPage() {
         [screenToCanvas, size.height, size.width],
     );
 
+    const importScriptNodes = useCallback(
+        (items: ScriptNodeInput[]) => {
+            const created = buildScriptNodes(items, nodesRef.current, getCanvasCenter());
+            if (!created.length) return;
+            setNodes((prev) => [...prev, ...created]);
+            setSelectedNodeIds(new Set(created.map((node) => node.id)));
+            setSelectedConnectionId(null);
+            setContextMenu(null);
+            setViewport(viewportToFitNodes(created, size));
+        },
+        [getCanvasCenter, size],
+    );
+
     const handleAssetInsert = useCallback(
         (payload: InsertAssetPayload) => {
             if (payload.kind === "text") {
@@ -5219,6 +5233,7 @@ function InfiniteCanvasPage() {
                     onOpenChange={setToolsDrawerOpen}
                     onApplyPortraitStyle={applyPortraitStyleFromUpload}
                     onApplyDepthVideo={applyDepthVideoFromUpload}
+                    onImportScript={importScriptNodes}
                 />
 
                 {contextMenu ? (
