@@ -1,0 +1,311 @@
+/*
+ * Scoped, unlayered styles for the config onboarding tour.
+ * antd/dist/reset.css is unlayered and would otherwise override Tailwind
+ * utilities on h2, p and button.
+ */
+.mc-tour {
+    --tour-surface: #ffffff;
+    --tour-border: #e7e5e4;
+    --tour-ink: #1c1917;
+    --tour-text: #57534e;
+    --tour-muted: #78716c;
+    --tour-hover: #f5f5f4;
+    --tour-track: #e7e5e4;
+    --tour-accent: #059669;
+    --tour-accent-soft: #ecfdf5;
+    --tour-primary: #1c1917;
+    --tour-primary-hover: #3a3532;
+    --tour-on-primary: #ffffff;
+    --tour-mask: rgb(12 10 9 / 0.5);
+    --tour-ring: rgb(255 255 255 / 0.9);
+    --tour-shadow: 0 1px 3px rgb(12 10 9 / 0.08), 0 12px 32px -8px rgb(12 10 9 / 0.28);
+    --tour-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+    position: fixed;
+    inset: 0;
+    z-index: 11000;
+    pointer-events: none;
+    animation: mc-tour-fade 200ms ease-out both;
+}
+
+.dark .mc-tour {
+    --tour-surface: #1f1c1a;
+    --tour-border: #3a3532;
+    --tour-ink: #fafaf9;
+    --tour-text: #c7c2be;
+    --tour-muted: #a8a29e;
+    --tour-hover: #2e2a27;
+    --tour-track: #44403c;
+    --tour-accent: #34d399;
+    --tour-accent-soft: rgb(52 211 153 / 0.14);
+    --tour-primary: #fafaf9;
+    --tour-primary-hover: #e7e5e4;
+    --tour-on-primary: #1c1917;
+    --tour-mask: rgb(0 0 0 / 0.6);
+    --tour-ring: rgb(255 255 255 / 0.45);
+    --tour-shadow: 0 1px 3px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+}
+
+.mc-tour-mask {
+    position: absolute;
+    inset: 0;
+    background: var(--tour-mask);
+    pointer-events: auto;
+}
+
+.mc-tour-blocker {
+    position: absolute;
+    pointer-events: auto;
+}
+
+.mc-tour-spotlight {
+    position: absolute;
+    box-shadow:
+        0 0 0 2px var(--tour-ring),
+        0 0 0 200vmax var(--tour-mask);
+    transition:
+        top 320ms var(--tour-ease),
+        left 320ms var(--tour-ease),
+        width 320ms var(--tour-ease),
+        height 320ms var(--tour-ease);
+}
+
+.mc-tour-anchor {
+    position: absolute;
+    z-index: 1;
+    pointer-events: auto;
+    transition:
+        top 320ms var(--tour-ease),
+        left 320ms var(--tour-ease);
+    animation: mc-tour-enter 280ms var(--tour-ease) both;
+}
+
+.mc-tour-card {
+    position: relative;
+    padding: 16px 20px;
+    border: 1px solid var(--tour-border);
+    border-radius: 16px;
+    background: var(--tour-surface);
+    box-shadow: var(--tour-shadow);
+    color: var(--tour-ink);
+    text-align: left;
+}
+
+.mc-tour-arrow {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border: 0 solid var(--tour-border);
+    background: var(--tour-surface);
+    transform: translate(-50%, -50%) rotate(45deg);
+}
+.mc-tour-arrow[data-side="top"] {
+    top: 0;
+    border-top-width: 1px;
+    border-left-width: 1px;
+    border-top-left-radius: 3px;
+}
+.mc-tour-arrow[data-side="bottom"] {
+    top: 100%;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    border-bottom-right-radius: 3px;
+}
+.mc-tour-arrow[data-side="left"] {
+    left: 0;
+    border-bottom-width: 1px;
+    border-left-width: 1px;
+    border-bottom-left-radius: 3px;
+}
+.mc-tour-arrow[data-side="right"] {
+    left: 100%;
+    border-top-width: 1px;
+    border-right-width: 1px;
+    border-top-right-radius: 3px;
+}
+
+.mc-tour-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.mc-tour-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--tour-accent-soft);
+    color: var(--tour-accent);
+}
+
+.mc-tour-count {
+    color: var(--tour-muted);
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+}
+
+.mc-tour-content {
+    margin-top: 12px;
+    animation: mc-tour-enter 280ms var(--tour-ease) both;
+    transition: opacity 150ms ease;
+}
+.mc-tour-card[data-pending] .mc-tour-content {
+    opacity: 0.5;
+}
+
+.mc-tour-title {
+    margin: 0;
+    color: var(--tour-ink);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+}
+
+.mc-tour-body {
+    margin: 6px 0 0;
+    color: var(--tour-text);
+    font-size: 13.5px;
+    line-height: 1.7;
+    text-wrap: pretty;
+}
+
+.mc-tour-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 18px;
+}
+
+.mc-tour-dots {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.mc-tour-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--tour-track);
+    transition:
+        width 280ms var(--tour-ease),
+        background-color 200ms ease;
+}
+.mc-tour-dot[data-state="done"] {
+    background: var(--tour-accent);
+    opacity: 0.4;
+}
+.mc-tour-dot[data-state="current"] {
+    width: 18px;
+    background: var(--tour-accent);
+}
+
+.mc-tour-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.mc-tour-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    margin: 0;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--tour-text);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color 150ms ease,
+        color 150ms ease,
+        transform 150ms ease;
+}
+.mc-tour-btn:hover {
+    background: var(--tour-hover);
+    color: var(--tour-ink);
+}
+.mc-tour-btn:active {
+    transform: scale(0.97);
+}
+.mc-tour-btn:focus-visible {
+    outline: 2px solid var(--tour-accent);
+    outline-offset: 2px;
+}
+
+.mc-tour-skip {
+    height: 28px;
+    margin-right: -8px;
+    margin-left: auto;
+    padding: 0 8px;
+    border-radius: 8px;
+    color: var(--tour-muted);
+    font-size: 12.5px;
+    font-weight: 400;
+}
+
+.mc-tour-prev {
+    padding: 0 12px;
+}
+
+.mc-tour-next {
+    background: var(--tour-primary);
+    color: var(--tour-on-primary);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+.mc-tour-next:hover {
+    background: var(--tour-primary-hover);
+    color: var(--tour-on-primary);
+}
+.mc-tour-next svg {
+    margin-right: -2px;
+    transition: transform 180ms var(--tour-ease);
+}
+.mc-tour-next:hover svg {
+    transform: translateX(2px);
+}
+
+@keyframes mc-tour-fade {
+    from {
+        opacity: 0;
+    }
+}
+@keyframes mc-tour-enter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+@media (max-width: 360px) {
+    .mc-tour-dots {
+        display: none;
+    }
+    .mc-tour-actions {
+        margin-left: auto;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mc-tour,
+    .mc-tour * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

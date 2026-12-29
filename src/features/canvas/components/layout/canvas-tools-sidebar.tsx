@@ -364,6 +364,7 @@ export function CanvasToolsSidebar(props: { className?: string }) {
                         variant="ghost"
                         size="icon"
                         className="size-8"
+                        data-tour="config-settings-button"
                         onClick={() => openConfigDialog(false)}
                         aria-label={t("navigation.config")}
                     >
