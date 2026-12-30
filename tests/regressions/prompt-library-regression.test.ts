@@ -45,4 +45,29 @@ describe("regression: prompt library surface", () => {
         expect(zh).toContain('prompts: "提示词"');
         expect(en).toContain('library: "Prompt Library"');
     });
+
+    it("serves the prompt list from local cache and syncs only on demand", () => {
+        const api = read("src/features/canvas/services/api/prompts.ts");
+        expect(api).toContain("List/page loads never hit the network");
+        expect(api).toContain("return cached?.items ?? []");
+        expect(api).not.toContain("Network fetch only when cache is missing");
+        expect(api).toContain("export async function fetchPromptLibraryMeta");
+
+        const page = read("src/features/canvas/pages/prompts/index.tsx");
+        expect(page).toContain("refreshAllSources");
+        expect(page).toContain("prompts.lastSynced");
+        expect(page).toContain("prompts.emptyLocal");
+        expect(page).toContain("fetchPromptLibraryMeta");
+        expect(page).toContain("PromptTagFilter");
+
+        const tagFilter = read("src/features/canvas/components/prompts/prompt-tag-filter.tsx");
+        expect(tagFilter).toContain("PROMPT_TAG_PREVIEW_LIMIT = 40");
+
+        const zh = read("src/features/canvas/i18n/locales/zh-CN.ts");
+        const en = read("src/features/canvas/i18n/locales/en-US.ts");
+        expect(zh).toContain('emptyLocal: "本地还没有提示词，请点击同步"');
+        expect(en).toContain('emptyLocal: "No local prompts yet. Click Sync to download them."');
+        expect(zh).not.toContain("drawAllBackground");
+        expect(en).not.toContain("drawAllBackground");
+    });
 });

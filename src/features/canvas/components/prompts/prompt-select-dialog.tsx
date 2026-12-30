@@ -7,6 +7,7 @@ import { ALL_PROMPTS_OPTION } from "@canvas/services/api/prompts";
 import { cn } from "@canvas/lib/utils";
 import { EmptyState } from "@canvas/components/ui/empty-state";
 import { PromptCard } from "./prompt-card";
+import { PromptTagFilter } from "./prompt-tag-filter";
 import { usePromptList } from "./use-prompt-list";
 
 export function PromptSelectDialog({ open, onOpenChange, onSelect }: { open: boolean; onOpenChange: (open: boolean) => void; onSelect: (prompt: string) => void }) {
@@ -46,16 +47,8 @@ export function PromptSelectDialog({ open, onOpenChange, onSelect }: { open: boo
                             </Tag.CheckableTag>
                         ))}
                     </div>
-                    <div className="mb-2 mt-5 text-xs font-semibold uppercase tracking-widest text-stone-400 dark:text-stone-500">{t("prompts.tags")}</div>
-                    <div className="flex flex-wrap gap-1.5">
-                        {promptTags.map((tag) => {
-                            const active = tag === ALL_PROMPTS_OPTION ? selectedTags.length === 0 : selectedTags.includes(tag);
-                            return (
-                                <Tag.CheckableTag key={tag} checked={active} className={cn("prompt-filter-tag", active && "is-active")} onChange={() => toggleTag(tag)}>
-                                    {tag === ALL_PROMPTS_OPTION ? t("common.all") : tag}
-                                </Tag.CheckableTag>
-                            );
-                        })}
+                    <div className="mt-5">
+                        <PromptTagFilter tags={promptTags} selected={selectedTags} onToggle={toggleTag} />
                     </div>
                 </aside>
                 <section className="flex min-h-0 min-w-0 flex-col">

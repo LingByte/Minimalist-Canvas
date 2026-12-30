@@ -2,7 +2,7 @@ import { kvStore } from "@canvas/services/fs-store";
 import { toIntlLocale } from "@/i18n/languages";
 
 import { runPromptSource, type RawPrompt } from "./prompt-source-runtime";
-import { usePromptSourceStore } from "@canvas/stores/use-prompt-source-store";
+import { usePromptSourceStore, waitPromptSourceStoreHydrated } from "@canvas/stores/use-prompt-source-store";
 import type { PromptSource } from "./prompt-source-presets";
 
 export type Prompt = RawPrompt & {
@@ -50,7 +50,12 @@ const promptCacheStore = kvStore("prompt_cache");
 /** In-process cache so list/filter/pagination does not re-hit Tauri FS every time. */
 const memoryCache = new Map<string, SourceCache>();
 const loadingSources = new Map<string, Promise<PromptSourceRefreshResult | null>>();
+const readingSources = new Map<string, Promise<SourceCache | null>>();
 let allPromptsCache: { signature: string; items: Prompt[] } | null = null;
+let allPromptsInflight: Promise<Prompt[]> | null = null;
+let allPromptsInflightSig = "";
+let allPromptsEpoch = 0;
+let cacheWriteEpoch = 0;
 
 function enabledSources() {
     return usePromptSourceStore.getState().sources.filter((source) => source.enabled);
@@ -72,6 +77,7 @@ function enabledSourcesSignature() {
 
 function invalidateAllPromptsCache() {
     allPromptsCache = null;
+    allPromptsEpoch += 1;
 }
 
 function withSourceMeta(source: PromptSource, items: RawPrompt[]): Prompt[] {
@@ -85,28 +91,50 @@ function withSourceMeta(source: PromptSource, items: RawPrompt[]): Prompt[] {
     }));
 }
 
+async function ensurePromptLibraryReady() {
+    await waitPromptSourceStoreHydrated();
+    const store = usePromptSourceStore.getState();
+    if (!store.loaded) await store.loadSources();
+}
+
 async function readSourceCache(source: PromptSource) {
     const expected = sourceSignature(source);
     const mem = memoryCache.get(source.id);
     if (mem?.signature === expected) return mem;
 
-    const cache = await promptCacheStore.getItem<SourceCache>(cacheKey(source.id));
-    if (cache?.signature !== expected) return null;
-    memoryCache.set(source.id, cache);
-    return cache;
+    const pending = readingSources.get(source.id);
+    if (pending) {
+        const inflight = await pending;
+        return inflight?.signature === expected ? inflight : null;
+    }
+
+    const writeEpoch = cacheWriteEpoch;
+    const loading = (async () => {
+        const cache = await promptCacheStore.getItem<SourceCache>(cacheKey(source.id));
+        if (cache?.signature !== expected) return null;
+        if (writeEpoch === cacheWriteEpoch) memoryCache.set(source.id, cache);
+        return memoryCache.get(source.id)?.signature === expected ? memoryCache.get(source.id)! : cache;
+    })().finally(() => readingSources.delete(source.id));
+    readingSources.set(source.id, loading);
+    return loading;
 }
 
 async function writeSourceCache(source: PromptSource, cache: SourceCache) {
+    cacheWriteEpoch += 1;
     memoryCache.set(source.id, cache);
     invalidateAllPromptsCache();
     await promptCacheStore.setItem(cacheKey(source.id), cache);
 }
 
+function liveSource(sourceId: string) {
+    return usePromptSourceStore.getState().sources.find((item) => item.id === sourceId) || null;
+}
+
 async function refreshSourceRecord(source: PromptSource): Promise<PromptSourceRefreshResult | null> {
-    if (!usePromptSourceStore.getState().sources.includes(source)) return null;
+    if (!liveSource(source.id)) return null;
     const request = new AbortController();
     const unsubscribe = usePromptSourceStore.subscribe(({ sources }) => {
-        if (!sources.includes(source)) request.abort();
+        if (!sources.some((item) => item.id === source.id)) request.abort();
     });
     try {
         const previous = await readSourceCache(source);
@@ -163,37 +191,35 @@ function getOrStartRefresh(source: PromptSource) {
 }
 
 /**
- * Local-first: serve durable kv / memory cache when present.
- * Network fetch only when cache is missing (first open) or via explicit refresh*.
+ * List/page loads never hit the network.
+ * Serve durable kv / memory cache when present; remote JSON is pulled only by refresh*.
  */
 async function getSourcePrompts(source: PromptSource): Promise<Prompt[]> {
-    if (!usePromptSourceStore.getState().sources.includes(source)) return [];
-    const cached = await readSourceCache(source);
-    if (cached) return cached.items;
+    const current = usePromptSourceStore.getState().sources.find((item) => item.id === source.id);
+    if (!current?.enabled) return [];
+    const cached = await readSourceCache(current);
+    return cached?.items ?? [];
+}
 
-    const result = await getOrStartRefresh(source);
-    if (!result) return [];
-    if (!result.success && !result.count) throw new Error(result.lastError);
-    const latest = await readSourceCache(source);
-    return usePromptSourceStore.getState().sources.includes(source) ? (latest?.items ?? []) : [];
+async function loadAllPrompts(signature: string, epoch: number): Promise<Prompt[]> {
+    const settled = await Promise.all(enabledSources().map((source) => getSourcePrompts(source)));
+    const items = settled.flat();
+    if (epoch === allPromptsEpoch) allPromptsCache = { signature, items };
+    return items;
 }
 
 async function getAllPrompts(): Promise<Prompt[]> {
+    await ensurePromptLibraryReady();
     const signature = enabledSourcesSignature();
     if (allPromptsCache?.signature === signature) return allPromptsCache.items;
+    if (allPromptsInflight && allPromptsInflightSig === signature) return allPromptsInflight;
 
-    const settled = await Promise.all(
-        enabledSources().map(async (source) => {
-            try {
-                return await getSourcePrompts(source);
-            } catch {
-                return [];
-            }
-        }),
-    );
-    const items = settled.flat();
-    allPromptsCache = { signature, items };
-    return items;
+    const epoch = allPromptsEpoch;
+    allPromptsInflightSig = signature;
+    allPromptsInflight = loadAllPrompts(signature, epoch).finally(() => {
+        if (allPromptsInflightSig === signature) allPromptsInflight = null;
+    });
+    return allPromptsInflight;
 }
 
 /** Prefetch local prompt caches into memory after source store hydrate (non-blocking). */
@@ -231,6 +257,7 @@ export async function fetchPrompts({
 }
 
 export async function fetchSourcePrompts(sourceId: string): Promise<Prompt[]> {
+    await ensurePromptLibraryReady();
     const source = usePromptSourceStore.getState().sources.find((item) => item.id === sourceId);
     if (!source) throw new Error("提示词来源不存在");
     return getSourcePrompts(source);
@@ -242,6 +269,7 @@ export async function fetchAllSourcePrompts(sourceId: string): Promise<Prompt[]>
 }
 
 export async function refreshSource(sourceId: string): Promise<PromptSourceRefreshResult> {
+    await ensurePromptLibraryReady();
     const source = usePromptSourceStore.getState().sources.find((item) => item.id === sourceId);
     if (!source) throw new Error("提示词来源不存在");
     // Drop memory so the next read sees the refreshed record.
@@ -254,13 +282,30 @@ export async function refreshSource(sourceId: string): Promise<PromptSourceRefre
 }
 
 export async function refreshAllSources(): Promise<PromptSourceRefreshSummary> {
+    await ensurePromptLibraryReady();
+    cacheWriteEpoch += 1;
     memoryCache.clear();
     invalidateAllPromptsCache();
     const results = await Promise.all(enabledSources().map(getOrStartRefresh));
+    invalidateAllPromptsCache();
     return summarizeRefresh(results);
 }
 
+export async function fetchPromptLibraryMeta(): Promise<{ lastSyncedAt: string; cachedCount: number }> {
+    const statuses = await fetchPromptSourceStatuses();
+    const enabled = new Set(enabledSources().map((source) => source.id));
+    let lastSyncedAt = "";
+    let cachedCount = 0;
+    for (const status of Object.values(statuses)) {
+        if (!enabled.has(status.sourceId)) continue;
+        cachedCount += status.count;
+        if (status.lastSuccessAt && status.lastSuccessAt > lastSyncedAt) lastSyncedAt = status.lastSuccessAt;
+    }
+    return { lastSyncedAt, cachedCount };
+}
+
 export async function fetchPromptSourceStatuses(): Promise<Record<string, PromptSourceStatus>> {
+    await ensurePromptLibraryReady();
     const entries = await Promise.all(
         usePromptSourceStore.getState().sources.map(async (source) => {
             const cache = await readSourceCache(source);
@@ -301,7 +346,16 @@ function filterPrompts(items: Prompt[], options: { keyword: string; category: st
 }
 
 function collectTags(items: Prompt[]) {
-    return Array.from(new Set(items.flatMap((item) => item.tags).filter(Boolean)));
+    const counts = new Map<string, number>();
+    for (const item of items) {
+        for (const tag of item.tags) {
+            if (!tag) continue;
+            counts.set(tag, (counts.get(tag) || 0) + 1);
+        }
+    }
+    return Array.from(counts.entries())
+        .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+        .map(([tag]) => tag);
 }
 
 function isActiveOption(value: string) {
@@ -313,4 +367,11 @@ export function formatPromptDate(value: string, locale?: string) {
     return Number.isNaN(date.getTime())
         ? ""
         : new Intl.DateTimeFormat(toIntlLocale(locale), { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+export function formatPromptSyncedAt(value: string, locale?: string) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+        ? ""
+        : date.toLocaleString(toIntlLocale(locale), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }

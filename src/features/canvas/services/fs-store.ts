@@ -193,19 +193,18 @@ function fsCollection(name: string, mode: StoreMode, gated: boolean): KvStore & 
     const store: KvStore & BlobStore = {
         async getItem<T>(key: string) {
             if (gated) await ensureStorageReady();
-            return enqueue(name, async () => {
-                const dir = await collectionDir(name);
-                const entry = (await loadIndex(dir))[key];
-                if (!entry) return null;
-                const path = await joinPath(dir, entry.file);
-                if (!(await pathExists(path))) {
-                    delete indexCache.get(dir)![key];
-                    return null;
-                }
-                if (mode === "blob") return new Blob([await readBytes(path) as BlobPart], { type: entry.mime || "application/octet-stream" }) as unknown as T;
-                const text = await readText(path);
-                return (mode === "raw" ? text : JSON.parse(text)) as T;
-            });
+            // Reads skip the write queue so large collections (prompt_cache) can load in parallel.
+            const dir = await collectionDir(name);
+            const entry = (await loadIndex(dir))[key];
+            if (!entry) return null;
+            const path = await joinPath(dir, entry.file);
+            if (!(await pathExists(path))) {
+                delete indexCache.get(dir)![key];
+                return null;
+            }
+            if (mode === "blob") return new Blob([await readBytes(path) as BlobPart], { type: entry.mime || "application/octet-stream" }) as unknown as T;
+            const text = await readText(path);
+            return (mode === "raw" ? text : JSON.parse(text)) as T;
         },
 
         async setItem<T>(key: string, value: T) {
@@ -302,6 +301,9 @@ function localforageCollection(name: string): KvStore & BlobStore {
         getItem: (key: string) => run(() => instance.getItem(key)),
         setItem: <T>(key: string, value: T) => run(() => instance.setItem(key, value)),
         removeItem: (key: string) => run(() => instance.removeItem(key)),
+        keys: () => run(() => instance.keys()),
+        iterate: <T, U>(callback: (value: T, key: string, index: number) => U | void) =>
+            run(() => instance.iterate(callback)),
         clear: () => run(() => instance.clear()),
         length: () => run(() => instance.length()),
     } as KvStore & BlobStore;

@@ -1,20 +1,25 @@
 import { FolderPlus, RefreshCw, Search } from "lucide-react";
 import { type ReactNode, type UIEvent, useEffect, useState } from "react";
 import { App, Button, Input, Spin, Tag } from "antd";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@canvas/components/ui/empty-state";
 import { PromptCard } from "@canvas/components/prompts/prompt-card";
+import { PromptTagFilter } from "@canvas/components/prompts/prompt-tag-filter";
 import { usePromptList } from "@canvas/components/prompts/use-prompt-list";
 import { PromptDetailDialog } from "./components/prompt-detail-dialog";
 import { useCopyText } from "@canvas/hooks/use-copy-text";
 import { cn } from "@canvas/lib/utils";
 import { useAssetStore } from "@canvas/stores/use-asset-store";
-import { ALL_PROMPTS_OPTION, refreshAllSources, type Prompt } from "@canvas/services/api/prompts";
+import { ALL_PROMPTS_OPTION, fetchPromptLibraryMeta, formatPromptSyncedAt, refreshAllSources, type Prompt } from "@canvas/services/api/prompts";
+
+const PROMPT_LIBRARY_META_KEY = ["prompt-library-meta"];
 
 export default function PromptsPage() {
     const { message } = App.useApp();
-    const { t } = useTranslation();
+    const { i18n, t } = useTranslation();
+    const queryClient = useQueryClient();
     const [titleKeyword, setTitleKeyword] = useState("");
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const [selectedCategory, setSelectedCategory] = useState(ALL_PROMPTS_OPTION);
@@ -23,12 +28,26 @@ export default function PromptsPage() {
     const addAsset = useAssetStore((state) => state.addAsset);
     const copyText = useCopyText();
     const { query, items: promptItems, tags: promptTags, categories: promptCategoryOptions, total: totalPrompts } = usePromptList({ keyword: titleKeyword, tags: selectedTags, category: selectedCategory });
+    const metaQuery = useQuery({
+        queryKey: PROMPT_LIBRARY_META_KEY,
+        queryFn: fetchPromptLibraryMeta,
+        staleTime: 5 * 60_000,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+    });
+    const libraryEmpty = metaQuery.isSuccess && (metaQuery.data?.cachedCount ?? 0) === 0;
+    const lastSyncedAt = metaQuery.data?.lastSyncedAt || "";
 
     const handleSync = async () => {
         setSyncing(true);
         try {
             const summary = await refreshAllSources();
-            const result = await query.refetch();
+            const [result] = await Promise.all([
+                query.refetch(),
+                metaQuery.refetch(),
+                queryClient.invalidateQueries({ queryKey: ["side-panel-prompts"] }),
+            ]);
             if (result.isError) throw result.error;
             message.success(
                 t("prompts.syncSuccess", {
@@ -69,6 +88,7 @@ export default function PromptsPage() {
                         <div className="text-center">
                             <h1 className="text-2xl font-semibold text-stone-950 dark:text-stone-100">{t("prompts.title")}</h1>
                             <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{t("prompts.total", { count: totalPrompts })}</p>
+                            {lastSyncedAt ? <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">{t("prompts.lastSynced", { time: formatPromptSyncedAt(lastSyncedAt, i18n.resolvedLanguage) })}</p> : null}
                         </div>
                         <Button
                             size="small"
@@ -84,13 +104,7 @@ export default function PromptsPage() {
                         <aside className="thin-scrollbar max-h-72 overflow-y-auto border-b border-stone-200 pb-5 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-6rem)] lg:border-b-0 lg:border-r lg:pb-8 lg:pr-5 dark:border-stone-800">
                             <PromptFilter label={t("prompts.category")} options={promptCategoryOptions} selected={selectedCategory} onChange={setSelectedCategory} />
                             <div className="mt-6">
-                                <div className="mb-2 text-xs font-semibold uppercase tracking-widest text-stone-400 dark:text-stone-500">{t("prompts.tags")}</div>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {promptTags.map((tag) => {
-                                        const active = tag === ALL_PROMPTS_OPTION ? selectedTags.length === 0 : selectedTags.includes(tag);
-                                        return <Tag.CheckableTag key={tag} checked={active} className={cn("prompt-filter-tag", active && "is-active")} onChange={() => toggleTag(tag)}>{tag === ALL_PROMPTS_OPTION ? t("common.all") : tag}</Tag.CheckableTag>;
-                                    })}
-                                </div>
+                                <PromptTagFilter tags={promptTags} selected={selectedTags} onToggle={toggleTag} />
                             </div>
                         </aside>
                         <section className="min-w-0">
@@ -103,7 +117,7 @@ export default function PromptsPage() {
                             ) : null}
                             {!query.isLoading && !(query.isFetching && promptItems.length === 0) ? (
                                 <div className="mt-5">
-                                    <PromptGrid items={promptItems} onOpen={setSelectedPrompt} renderActions={(item) => <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => savePromptAsset(item)}>{t("common.addToAssets")}</Button>} onCopy={(item) => copyText(item.prompt, t("common.promptCopied"))} emptyText={t("prompts.empty")} />
+                                    <PromptGrid items={promptItems} onOpen={setSelectedPrompt} renderActions={(item) => <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => savePromptAsset(item)}>{t("common.addToAssets")}</Button>} onCopy={(item) => copyText(item.prompt, t("common.promptCopied"))} emptyText={libraryEmpty ? t("prompts.emptyLocal") : t("prompts.empty")} />
                                 </div>
                             ) : null}
                             <div className="mt-6 text-center text-xs text-stone-500 dark:text-stone-400">{query.isFetchingNextPage ? t("prompts.loading") : query.hasNextPage ? t("prompts.loadMore") : promptItems.length > 0 ? t("prompts.end") : null}</div>

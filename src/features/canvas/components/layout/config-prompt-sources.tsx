@@ -32,6 +32,7 @@ export function ConfigPromptSources() {
     const invalidatePrompts = async () => {
         await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["prompts"] }),
+            queryClient.invalidateQueries({ queryKey: ["prompt-library-meta"] }),
             queryClient.invalidateQueries({ queryKey: ["side-panel-prompts"] }),
             queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY }),
         ]);
