@@ -24,6 +24,7 @@ import {
 } from "@canvas/lib/contract-image";
 import { imageToDataUrl } from "@canvas/services/image-storage";
 import { ensurePublicImageUrls } from "@canvas/services/ensure-public-media";
+import { apiFetch } from "./desktop-fetch";
 import {
     buildUsageRequest,
     estimateTextTokens,
@@ -439,7 +440,11 @@ function readAxiosError(error: unknown, fallback: string) {
         return error.message || fallback;
     }
     if (error instanceof DOMException && error.name === "AbortError") return apiText("requestCanceled");
-    return error instanceof Error ? readApiErrorMessage(error.message) || error.message : fallback;
+    const message = error instanceof Error ? readApiErrorMessage(error.message) || error.message : "";
+    if (/^(load failed|failed to fetch|networkerror when attempting to fetch resource\.?)$/i.test(message.trim())) {
+        return apiText("streamInterrupted");
+    }
+    return message || fallback;
 }
 
 function readStatusError(status: number | undefined, fallback: string) {
@@ -617,7 +622,7 @@ function consumeResponseStreamText(state: ResponseStreamState, text: string, onD
 }
 
 async function requestStreamingResponse(config: AiConfig, body: Record<string, unknown>, onDelta?: (text: string) => void, options?: RequestOptions): Promise<ToolResponseResult> {
-    const response = await fetch(aiApiUrl(config, "/responses"), {
+    const response = await apiFetch(aiApiUrl(config, "/responses"), {
         method: "POST",
         headers: { ...aiHeaders(config, "application/json"), Accept: "text/event-stream" },
         body: JSON.stringify({ ...body, stream: true }),
@@ -773,7 +778,7 @@ async function requestStreamingChatCompletions(
     tools?: ResponseFunctionTool[],
     toolChoice?: ToolChoice,
 ): Promise<ToolResponseResult> {
-    const response = await fetch(aiApiUrl(config, "/chat/completions"), {
+    const response = await apiFetch(aiApiUrl(config, "/chat/completions"), {
         method: "POST",
         headers: { ...aiHeaders(config, "application/json"), Accept: "text/event-stream" },
         body: JSON.stringify({
@@ -913,7 +918,7 @@ function toGeminiToolOptions(tools: ResponseFunctionTool[], toolChoice: ToolChoi
 }
 
 async function requestGeminiStreamingResponse(config: AiConfig, body: Record<string, unknown>, onDelta?: (text: string) => void, options?: RequestOptions): Promise<ToolResponseResult> {
-    const response = await fetch(`${geminiApiUrl(config, "streamGenerateContent")}?alt=sse`, {
+    const response = await apiFetch(`${geminiApiUrl(config, "streamGenerateContent")}?alt=sse`, {
         method: "POST",
         headers: geminiHeaders(config),
         body: JSON.stringify(body),
@@ -1008,7 +1013,7 @@ async function requestGeminiImagesOnce(config: AiConfig, prompt: string, referen
             ...toGeminiBody(config, [{ role: "user", content: prompt }], { generationConfig: { responseModalities: ["TEXT", "IMAGE"], ...resolveGeminiImageConfig(config) } }),
             contents: [{ role: "user", parts }],
         },
-        { headers: geminiHeaders(config), signal: options?.signal },
+        { headers: geminiHeaders(config), signal: options?.signal, timeout: CONTRACT_IMAGE_TIMEOUT_MS },
     );
     return parseGeminiImagePayload(response.data);
 }
@@ -1267,7 +1272,7 @@ async function requestEditUnmetered(config: AiConfig, prompt: string, references
     if (mask) formData.set("mask", dataUrlToFile(mask));
 
     try {
-        const response = await axios.post<ImageApiResponse>(aiApiUrl(requestConfig, "/images/edits"), formData, { headers: aiHeaders(requestConfig), signal: options?.signal });
+        const response = await axios.post<ImageApiResponse>(aiApiUrl(requestConfig, "/images/edits"), formData, { headers: aiHeaders(requestConfig), signal: options?.signal, timeout: CONTRACT_IMAGE_TIMEOUT_MS });
         const images = parseImagePayload(response.data);
         return images;
     } catch (error) {
@@ -1370,6 +1375,7 @@ async function postOpenAiImageGeneration(
     const response = await axios.post<ImageApiResponse>(aiApiUrl(requestConfig, "/images/generations"), body, {
         headers: aiHeaders(requestConfig, "application/json"),
         signal: options?.signal,
+        timeout: CONTRACT_IMAGE_TIMEOUT_MS,
     });
     return parseImagePayload(response.data);
 }

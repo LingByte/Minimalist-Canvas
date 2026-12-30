@@ -11,6 +11,7 @@ import {
 } from "@canvas/services/usage-meter";
 import { buildApiUrl, resolveModelRequestConfig, type AiConfig } from "@canvas/stores/use-config-store";
 import { agentHttpError } from "./agent-request-retry";
+import { apiFetch } from "./desktop-fetch";
 import { reasoningPiece, type AgentStreamObserver } from "./agent-stream-progress";
 import {
     requestAnthropicMessages,
@@ -106,7 +107,7 @@ export async function requestBuiltinAgentChatTurn(
                 stream_options: { include_usage: true },
             };
             const maxTokens = options?.maxTokens && options.maxTokens > 0 ? options.maxTokens : undefined;
-            let response = await fetch(url, {
+            let response = await apiFetch(url, {
                 method: "POST",
                 headers,
                 body: JSON.stringify(maxTokens ? { ...baseBody, max_tokens: maxTokens } : baseBody),
@@ -117,7 +118,7 @@ export async function requestBuiltinAgentChatTurn(
                 // A provider that caps output below our ceiling rejects max_tokens outright; take
                 // its default instead of failing the turn. Truncation is still caught by finish_reason.
                 if (!REJECTED_MAX_TOKENS.test(detail)) throw agentHttpError(detail, response.status);
-                response = await fetch(url, { method: "POST", headers, body: JSON.stringify(baseBody), signal: options?.signal });
+                response = await apiFetch(url, { method: "POST", headers, body: JSON.stringify(baseBody), signal: options?.signal });
             }
             if (!response.ok) throw agentHttpError(await readFetchError(response, apiText("requestFailed")), response.status);
             if (!response.body) {
