@@ -3,6 +3,7 @@ import { Popover } from "antd";
 import { Sparkles, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { buildAgentNodeMentions, filterAgentNodeMentions } from "@canvas/lib/agent/agent-node-mentions";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { buildCanvasResourceReferences, type CanvasResourceReference } from "@canvas/lib/canvas/canvas-resource-references";
 import { getUndoRedoShortcut, isImeComposing, isPlainEnterKey } from "@canvas/lib/keyboard-event";
@@ -20,7 +21,8 @@ type ComposerCandidate =
     | { type: "resource"; reference: CanvasResourceReference };
 type ReferenceHover = { reference: AgentCanvasReference; left: number; top: number; width: number; height: number };
 
-export function AgentChatPromptInput({ value, disabled, placeholder, theme, onChange, onSubmit, onAddFiles }: {
+export function AgentChatPromptInput({ value, disabled, placeholder, theme, onChange, onSubmit, onAddFiles, nodeMentions }: {
+    nodeMentions?: "nodes" | "off";
     value: string;
     disabled?: boolean;
     placeholder: string;
@@ -51,6 +53,7 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     const canvasReferences = useAgentStore((state) => state.canvasReferences);
     const [command, setCommand] = useState<ComposerCommand | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
+    const [mentionTab, setMentionTab] = useState<"nodes" | "skills">("nodes");
     const [resourceCandidates, setResourceCandidates] = useState<CanvasResourceReference[]>([]);
     const [referenceHover, setReferenceHover] = useState<ReferenceHover | null>(null);
 
@@ -98,13 +101,22 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     const candidates = useMemo<ComposerCandidate[]>(() => {
         if (!command) return [];
         const query = command.query.trim().toLowerCase();
+        if (nodeMentions === "nodes" && command.type === "mention") {
+            const nodes = filterAgentNodeMentions(resourceCandidates.filter((reference) => !selectedReferenceIds.has(reference.nodeId)), query)
+                .map((reference) => ({ type: "resource" as const, reference }));
+            // Searching spans both groups; browsing keeps them apart so neither buries the other.
+            if (query) return [...nodes, ...skillCandidates];
+            return mentionTab === "skills" || !nodes.length ? skillCandidates : nodes;
+        }
         const resources = resourceCandidates
             .filter((reference) => !selectedReferenceIds.has(reference.nodeId) && (!query || `${reference.label} ${reference.title} ${reference.kind} ${reference.text || ""}`.toLowerCase().includes(query)))
             .map((reference) => ({ type: "resource" as const, reference }));
         if (command.type === "skill") return skillCandidates;
         if (command.type === "resource") return resources;
         return [...skillCandidates, ...resources];
-    }, [command, resourceCandidates, selectedReferenceIds, skillCandidates]);
+    }, [command, mentionTab, nodeMentions, resourceCandidates, selectedReferenceIds, skillCandidates]);
+    const nodeCount = resourceCandidates.filter((reference) => !selectedReferenceIds.has(reference.nodeId)).length;
+    const showMentionTabs = nodeMentions === "nodes" && command?.type === "mention" && !command.query.trim() && nodeCount > 0;
     const skillsLoading = builtinSkillsLoading || codexSkillsLoading;
 
     useEffect(() => {
@@ -173,19 +185,23 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     };
 
     const syncCommand = () => {
-        const text = textBeforeCaret(editorRef.current);
-        const match = /(^|\s)([/@])([^\s/@]*)$/.exec(text);
+        const text = textBeforeCaret(editorRef.current, nodeMentions === "nodes");
+        // Chinese is written without spaces, so `@` may follow any non-ASCII character.
+        const match = (nodeMentions === "nodes" ? /(^|[^\w.@＠-])([@＠])([^\s@＠]*)$/ : /(^|\s)([/@])([^\s/@]*)$/).exec(text) || /(^|\s)(\/)([^\s/@]*)$/.exec(text);
         if (!match) return closeCommand();
         // `/` → skills only; `@` → skills + canvas references (Cursor-style mentions).
-        const type: ComposerCommand["type"] = match[2] === "/" ? "skill" : "mention";
+        const type: ComposerCommand["type"] = match[2] === "/" || nodeMentions === "off" ? "skill" : "mention";
+        if (!command) setMentionTab("nodes");
         setCommand({ type, query: match[3] || "", length: (match[3] || "").length + 1 });
-        setActiveIndex(0);
+        if (nodeMentions !== "nodes" || command?.query !== (match[3] || "")) setActiveIndex(0);
         const builtinStore = useBuiltinSkillStore.getState();
         if (!builtinStore.loaded && !builtinStore.loading) void builtinStore.load();
         const agent = useAgentStore.getState();
         const skillState = useAgentSkillStore.getState();
         if (agent.connected && !skillState.loaded && !skillState.loading) void skillState.loadSkills(agent.url.trim().replace(/\/$/, ""), agent.token);
-        if (type === "mention") {
+        if (type === "mention" && nodeMentions === "nodes") {
+            setResourceCandidates(buildAgentNodeMentions(agent.canvasContext?.snapshot));
+        } else if (type === "mention") {
             const snapshot = agent.canvasContext?.snapshot;
             const references = buildCanvasResourceReferences(snapshot?.nodes || []);
             const selectedIds = new Set(snapshot?.selectedNodeIds || []);
@@ -256,6 +272,16 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
             event.preventDefault();
             if (candidates.length) setActiveIndex((index) => (index + (event.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
             return true;
+        }
+        if (showMentionTabs && event.key === "Tab") {
+            event.preventDefault();
+            setMentionTab((tab) => (tab === "nodes" ? "skills" : "nodes"));
+            setActiveIndex(0);
+            return true;
+        }
+        if (nodeMentions === "nodes" && event.key === "Enter" && !candidates.length && command.query) {
+            closeCommand();
+            return false;
         }
         if (event.key === "Enter" || event.key === "Tab") {
             event.preventDefault();
@@ -378,6 +404,8 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
                             onSubmit();
                             return;
                         }
+                        // Modifier keys alone should not reset or reopen the menu.
+                        if (nodeMentions === "nodes" && ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(event.key)) return;
                         requestAnimationFrame(syncCommand);
                     }}
                     onKeyUp={(event) => {
@@ -413,36 +441,51 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
                     />
                 </Popover>
             ) : null}
-            {command ? <AgentCommandMenu command={command} candidates={candidates} activeIndex={Math.min(activeIndex, Math.max(candidates.length - 1, 0))} loading={(command.type === "skill" || command.type === "mention") && skillsLoading} theme={theme} onSelect={insertCandidate} /> : null}
+            {command ? <AgentCommandMenu tabs={showMentionTabs ? { active: mentionTab, nodes: nodeCount, skills: skillCandidates.length, onChange: (tab) => { setMentionTab(tab); setActiveIndex(0); } } : undefined} nodeMentions={nodeMentions === "nodes"} command={command} candidates={candidates} activeIndex={Math.min(activeIndex, Math.max(candidates.length - 1, 0))} loading={(command.type === "skill" || command.type === "mention") && skillsLoading} theme={theme} onSelect={insertCandidate} /> : null}
         </div>
     );
 }
-function AgentCommandMenu({ command, candidates, activeIndex, loading, theme, onSelect }: { command: ComposerCommand; candidates: ComposerCandidate[]; activeIndex: number; loading: boolean; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (candidate: ComposerCandidate) => void }) {
+type MentionTabs = { active: "nodes" | "skills"; nodes: number; skills: number; onChange: (tab: "nodes" | "skills") => void };
+
+function AgentCommandMenu({ tabs, nodeMentions, command, candidates, activeIndex, loading, theme, onSelect }: { tabs?: MentionTabs; nodeMentions?: boolean; command: ComposerCommand; candidates: ComposerCandidate[]; activeIndex: number; loading: boolean; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (candidate: ComposerCandidate) => void }) {
     const { t } = useTranslation();
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => { activeItemRef.current?.scrollIntoView({ block: "nearest" }); }, [activeIndex]);
     const stopPropagation = (event: PointerEvent | MouseEvent) => event.stopPropagation();
     return (
-        <div data-agent-command-menu className="absolute bottom-[calc(100%+8px)] left-0 z-[120] w-full min-w-64 overflow-hidden rounded-xl border shadow-xl" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onPointerDown={stopPropagation} onMouseDown={stopPropagation}>
+        <div data-agent-command-menu className="absolute bottom-[calc(100%+8px)] left-0 z-[120] w-full min-w-64 overflow-hidden rounded-xl border shadow-xl" style={{ background: `linear-gradient(${theme.toolbar.panel}, ${theme.toolbar.panel}), ${theme.canvas.background}`, borderColor: theme.toolbar.border, color: theme.node.text }} onPointerDown={stopPropagation} onMouseDown={stopPropagation}>
+            {tabs ? (
+                <div role="tablist" className="flex items-center gap-1 border-b px-2 py-1.5 text-xs" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}>
+                    {(["nodes", "skills"] as const).map((tab) => (
+                        <button key={tab} type="button" role="tab" aria-selected={tabs.active === tab} className="rounded-md px-2 py-1 font-medium" style={tabs.active === tab ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : undefined} onPointerDown={(event) => { event.preventDefault(); tabs.onChange(tab); }}>
+                            {t(tab === "nodes" ? "agent.composer.mentions.tabNodes" : "agent.composer.mentions.tabSkills")} {tabs[tab]}
+                        </button>
+                    ))}
+                    <span className="ml-auto truncate pr-1 opacity-70">{t("agent.composer.mentions.tabHint")}</span>
+                </div>
+            ) : (
             <div className="border-b px-3 py-2 text-xs" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}>
                 {t(
                     command.type === "skill"
                         ? "agent.composer.mentions.selectSkill"
                         : command.type === "mention"
-                          ? "agent.composer.mentions.selectMention"
+                          ? nodeMentions ? "agent.composer.mentions.selectNode" : "agent.composer.mentions.selectMention"
                           : "agent.composer.mentions.selectResource",
                     { defaultValue: command.type === "mention" ? "选择技能或画布素材" : undefined },
                 )}
                 {command.query ? ` · ${command.query}` : ""}
             </div>
+            )}
             <div className="thin-scrollbar max-h-[min(21rem,52vh)] overflow-y-auto p-1">
                 {candidates.length ? candidates.map((candidate, index) => {
                     const skill = candidate.type === "skill" ? candidate.skill : null;
                     const skillSource = candidate.type === "skill" ? candidate.source : null;
                     const reference = candidate.type === "resource" ? candidate.reference : null;
-                    const title = skill ? skill.interface?.displayName || skill.name : reference?.title || "";
+                    const title = skill ? skill.interface?.displayName || skill.name : (reference?.nodeType && /#\d+$/.test(reference.label) && !reference.title.includes(reference.label.slice(-2)) ? reference.label : reference?.title) || "";
                     const description = skill
                         ? `${skillSource === "builtin" ? "@" : "/"}${skill.name} · ${skill.interface?.shortDescription || skill.shortDescription || skill.description || ""}`
+                        : reference?.nodeType
+                          ? [canvasReferenceKindLabel(reference.kind, reference.nodeType), reference.active ? t("agent.composer.mentions.selectedNode") : "", (reference.text || "").slice(0, 80).replace(/\s+/g, " ") || (reference.previewUrl ? "" : t("agent.composer.mentions.emptyNode"))].filter(Boolean).join(" · ")
                         : reference
                           ? `${agentReferenceMarker(reference)} · ${canvasReferenceKindLabel(reference.kind)}`
                           : "";
@@ -452,15 +495,15 @@ function AgentCommandMenu({ command, candidates, activeIndex, loading, theme, on
                             <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{title}</span><span className="mt-0.5 block truncate text-xs" style={{ color: theme.node.muted }}>{description}</span></span>
                         </button>
                     );
-                }) : <div className="px-3 py-6 text-center text-xs" style={{ color: theme.node.muted }}>{t(loading ? "agent.composer.mentions.loadingSkills" : command.type === "resource" ? "agent.composer.mentions.noResources" : "agent.composer.mentions.noSkills")}</div>}
+                }) : <div className="px-3 py-6 text-center text-xs" style={{ color: theme.node.muted }}>{t(loading ? "agent.composer.mentions.loadingSkills" : nodeMentions && command.type === "mention" ? "agent.composer.mentions.noNodes" : command.type === "resource" ? "agent.composer.mentions.noResources" : "agent.composer.mentions.noSkills")}</div>}
             </div>
         </div>
     );
 }
 
 function ReferencePreview({ reference }: { reference: CanvasResourceReference }) {
-    if (reference.kind === "image" && reference.previewUrl) return <SmartImage src={reference.previewUrl} alt="" className="size-9 rounded-md object-cover" fallbackIconClassName="size-4" />;
-    const Icon = canvasReferenceIcon(reference.kind);
+    if (reference.kind === "image" && reference.previewUrl) return <SmartImage src={reference.previewUrl} alt="" className="size-9 shrink-0 rounded-md object-cover" fallbackIconClassName="size-4" />;
+    const Icon = canvasReferenceIcon(reference.kind, reference.nodeType);
     return <span className="grid size-9 shrink-0 place-items-center"><Icon className="size-4" /></span>;
 }
 
@@ -601,6 +644,10 @@ function removeTextBeforeCaret(length: number) {
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
+    if (range.startContainer.nodeType !== Node.TEXT_NODE) {
+        const before = range.startContainer.childNodes[range.startOffset - 1];
+        if (before?.nodeType === Node.TEXT_NODE) range.setStart(before, before.textContent?.length || 0);
+    }
     if (range.startContainer.nodeType !== Node.TEXT_NODE || range.startOffset < length) return;
     range.setStart(range.startContainer, range.startOffset - length);
     range.deleteContents();
@@ -664,12 +711,17 @@ function syncSelectedMetadata(editor: HTMLElement) {
     }
 }
 
-function textBeforeCaret(editor: HTMLElement | null) {
+function textBeforeCaret(editor: HTMLElement | null, afterToken = false) {
     const selection = window.getSelection();
     if (!editor || !selection?.rangeCount) return "";
     const range = selection.getRangeAt(0).cloneRange();
     if (!editor.contains(range.startContainer)) return "";
     range.setStart(editor, 0);
+    if (afterToken) {
+        const fragment = range.cloneContents();
+        fragment.querySelectorAll("[data-agent-token]").forEach((token) => token.replaceWith(" "));
+        return fragment.textContent || "";
+    }
     return range.toString();
 }
 

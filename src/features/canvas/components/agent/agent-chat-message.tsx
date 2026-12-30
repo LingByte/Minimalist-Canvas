@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { App, Button, Image, Modal, Popover } from "antd";
-import { Brain, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Copy, ExternalLink, FilePenLine, FileText, FolderOpen, ListChecks, LoaderCircle, Search, ShieldAlert, TerminalSquare, User, Wrench, XCircle } from "lucide-react";
+import { Brain, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Copy, ExternalLink, FilePenLine, FileText, FolderOpen, ListChecks, LoaderCircle, Search, ShieldAlert, Sparkles, TerminalSquare, User, Wrench, XCircle } from "lucide-react";
 import { Streamdown, type LinkSafetyModalProps } from "streamdown";
 import { useTranslation } from "react-i18next";
 
@@ -10,10 +10,12 @@ import { useCanvasHost } from "@canvas/integration/canvas-host-context";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { useAgentStore, type AgentCanvasReference, type AgentPendingApproval, type AgentSkillReference } from "@canvas/stores/use-agent-store";
 import { useProjectWorkspaceModeStore } from "@canvas/stores/use-project-workspace-mode-store";
+import { buildAgentNodeMentions } from "@canvas/lib/agent/agent-node-mentions";
 import { resolveAgentMessageAssetUrl, revealAgentLocalFile } from "@canvas/services/api/canvas-agent";
 import { sanitizeAssistantChatText } from "@canvas/lib/agent/sanitize-agent-message";
 import { AgentCanvasReferencePreview, canvasReferenceIcon, canvasReferenceKindLabel } from "./agent-canvas-reference-preview";
 import { agentInlineTokenClass, agentInlineTokenIconClass, agentInlineTokenMediaClass, agentReferenceMarker, parseAgentInlineTokens } from "./agent-chat-inline-tokens";
+import { AgentToolIoBlock } from "./agent-tool-io";
 import { SmartImage } from "@/components/smart-image";
 
 const streamdownProps = () => ({
@@ -146,7 +148,7 @@ export function AgentChatMessage({ item, theme, onRejectTool, onApproveTool }: {
     }
     if (item.role === "tool") {
         if (objectField(item.detail, "status") === "pending") return <AgentPendingToolCard summary={item.text} detail={item.detail} theme={theme} onReject={() => onRejectTool?.(item.id)} onApprove={() => onApproveTool?.(item.id)} />;
-        return <AgentToolCard title={item.title || tr("toolCall")} text={item.text} detail={item.detail} theme={theme} />;
+        return <AgentToolCard id={item.id} title={item.title || tr("toolCall")} text={item.text} detail={item.detail} theme={theme} />;
     }
     if (item.role === "error") {
         return (
@@ -202,8 +204,18 @@ export function AgentChatMessage({ item, theme, onRejectTool, onApproveTool }: {
 
 function AgentUserMessageContent({ text, references, skill, theme }: { text: string; references: AgentCanvasReference[]; skill?: AgentSkillReference; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
     const tokens = parseAgentInlineTokens(text, references, skill);
+    // The built-in agent attaches its active skill without putting a marker in the text.
+    const attachedSkill = skill && !tokens.some((token) => token.type === "skill") ? skill : undefined;
     return (
         <div className="whitespace-pre-wrap break-words">
+            {attachedSkill ? (
+                <div className="mb-1 flex">
+                    <span className="inline-flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] leading-4" style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke, color: theme.node.muted }} title={attachedSkill.path}>
+                        <Sparkles className="size-3 shrink-0" />
+                        <span className="truncate">{i18n.t("agent.message.skillAttached", { name: attachedSkill.displayName || attachedSkill.name })}</span>
+                    </span>
+                </div>
+            ) : null}
             {tokens.map((token, index) => token.type === "text"
                 ? token.value
                 : token.type === "skill"
@@ -222,8 +234,10 @@ function AgentCanvasMention({ reference, theme }: { reference: AgentCanvasRefere
     const endpoint = useAgentStore((state) => state.url);
     const token = useAgentStore((state) => state.token);
     const previewUrl = resolveAgentMessageAssetUrl(endpoint, token, reference.previewUrl || node?.metadata?.content || "");
-    const previewText = reference.text || node?.metadata?.content || node?.metadata?.prompt;
-    const Icon = canvasReferenceIcon(reference.kind);
+    const previewText = reference.nodeType
+        ? node ? buildAgentNodeMentions({ nodes: [node], selectedNodeIds: [] })[0]?.text : undefined
+        : reference.text || node?.metadata?.content || node?.metadata?.prompt;
+    const Icon = canvasReferenceIcon(reference.kind, reference.nodeType);
     return (
         <Popover
             trigger={["hover", "focus"]}
@@ -233,11 +247,13 @@ function AgentCanvasMention({ reference, theme }: { reference: AgentCanvasRefere
         >
             <span
                 tabIndex={0}
-                className={`${agentInlineTokenClass} max-w-56 cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:focus-visible:ring-white/15`}
+                className={`${agentInlineTokenClass} ${reference.nodeType ? "max-w-72" : "max-w-56"} cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:focus-visible:ring-white/15`}
                 style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke, color: theme.node.text }}
-                aria-label={i18n.t("agent.composer.mentions.referenceLabel", { kind: canvasReferenceKindLabel(reference.kind), title: reference.title })}
+                aria-label={i18n.t("agent.composer.mentions.referenceLabel", { kind: canvasReferenceKindLabel(reference.kind, reference.nodeType), title: reference.title })}
             >
-                {reference.kind === "image" && previewUrl
+                {reference.nodeType && reference.kind === "image" && previewUrl
+                    ? <span className={`${agentInlineTokenMediaClass} overflow-hidden`}><SmartImage src={previewUrl} alt="" className="size-full object-cover" fallbackIconClassName="size-3" /></span>
+                    : reference.kind === "image" && previewUrl
                     ? <SmartImage src={previewUrl} alt="" className={agentInlineTokenMediaClass} fallbackIconClassName="size-4" />
                     : <Icon className={agentInlineTokenIconClass} />}
                 <span>{agentReferenceMarker(reference)}</span>
@@ -301,14 +317,16 @@ export function AgentApprovalCard({ approval, theme, onDecision }: { approval: A
     );
 }
 
-export function AgentToolCard({ title, text, detail, theme }: { title: string; text: string; detail?: unknown; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
+export function AgentToolCard({ id, title, text, detail, theme }: { id?: string; title: string; text: string; detail?: unknown; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
+    const [open, setOpen] = useState(false);
     const plan = planDetail(detail);
     if (plan) return <AgentPlanCard title={title} plan={plan} theme={theme} />;
     const kind = String(objectField(detail, "kind") || "");
     if (kind === "reasoning") return <AgentReasoningSummary text={text} detail={detail} theme={theme} />;
     if (kind === "command") return <AgentCommandGroup items={[{ id: title, text, detail }]} theme={theme} />;
     const state = toolCardState(title, text, detail);
-    const view = userDetail(detail);
+    const hasIo = kind === "builtin_tool" && Boolean(id);
+    const view = hasIo ? null : userDetail(detail);
     const normalizedTitle = title.trim();
     const normalizedText = text.trim();
     const toolId = String(objectField(detail, "name") || "").trim();
@@ -327,7 +345,7 @@ export function AgentToolCard({ title, text, detail, theme }: { title: string; t
                 <span className="shrink-0" style={{ color: state.color }}>{toolIcon(kind, state.icon)}</span>
                 <span className="min-w-0 truncate font-medium">{title}</span>
                 <span className="shrink-0 text-[11px]" style={{ color: state.color }}>{state.label}</span>
-                {view ? <ChevronDown className="ml-auto size-3.5 shrink-0 opacity-70 transition-transform group-open:rotate-180" style={{ color: theme.node.muted }} /> : null}
+                {hasIo || view ? <ChevronDown className="ml-auto size-3.5 shrink-0 opacity-70 transition-transform group-open:rotate-180" style={{ color: theme.node.muted }} /> : null}
             </div>
             {showText ? (
                 <div className={`mt-1 whitespace-pre-wrap break-words pl-6 text-[13px] leading-5 ${kind === "command" ? "font-mono text-[12px]" : ""}`} style={{ color: state.isError ? state.color : theme.node.muted }}>
@@ -343,6 +361,14 @@ export function AgentToolCard({ title, text, detail, theme }: { title: string; t
             <CrewSubAgentList detail={detail} theme={theme} />
         </>
     );
+    if (hasIo) {
+        return (
+            <details className={className} style={style} onToggle={(event) => setOpen(event.currentTarget.open)}>
+                <summary className="list-none cursor-pointer select-none">{content}</summary>
+                {open ? <AgentToolIoBlock id={id} detail={detail as Record<string, unknown>} theme={theme} /> : null}
+            </details>
+        );
+    }
     if (!view) return <div className={className} style={style}>{content}</div>;
     return (
         <details className={className} style={style}>
@@ -445,16 +471,24 @@ function AgentReasoningSummary({ text, detail, theme }: { text: string; detail?:
     const { t } = useTranslation();
     const status = String(objectField(detail, "status") || "");
     const running = ["inProgress", "in_progress", "running", "started", "pending"].includes(status);
+    const builtin = Boolean(objectField(detail, "builtin"));
+    // Built-in reasoning stays open while it streams, unless the user toggles it.
+    const [toggled, setToggled] = useState<boolean | null>(null);
+    const open = toggled ?? running;
+    const bodyRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (builtin && running && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    }, [builtin, running, text]);
     return (
-        <details className="group min-w-0 text-left">
-            <summary className="cursor-pointer list-none py-1 text-sm" style={{ color: theme.node.muted }}>
+        <details className="group min-w-0 text-left" open={builtin ? open : undefined}>
+            <summary className="cursor-pointer list-none py-1 text-sm" style={{ color: theme.node.muted }} onClick={builtin ? (event) => { event.preventDefault(); setToggled(!open); } : undefined}>
                 <div className="flex min-w-0 items-center gap-2">
                     {running ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : <Brain className="size-4 shrink-0" />}
                     <span>{t(running ? "agent.message.thinking" : "agent.events.reasoning")}</span>
                     <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
                 </div>
             </summary>
-            <div className="break-words pb-1 pl-6 pr-2 text-xs leading-5 [&_code]:rounded [&_code]:px-1 [&_p]:my-1 [&_pre]:my-2" style={{ color: theme.node.muted }}>
+            <div ref={bodyRef} className={`${builtin ? "thin-scrollbar max-h-72 overflow-y-auto" : ""} break-words pb-1 pl-6 pr-2 text-xs leading-5 [&_code]:rounded [&_code]:px-1 [&_p]:my-1 [&_pre]:my-2`} style={{ color: theme.node.muted }}>
                 <Streamdown {...streamdownProps()} animated={streamdownAnimation} isAnimating={running}>{text}</Streamdown>
             </div>
         </details>
@@ -640,6 +674,47 @@ export function AgentWorkingMessage({ text, detail, status = "running", mcpStatu
                 @keyframes agent-wait-bar{0%{transform:translateX(-120%)}100%{transform:translateX(360%)}}
                 .agent-wait-bar{animation:agent-wait-bar 1.35s ease-in-out infinite}
             `}</style>
+        </div>
+    );
+}
+
+/** Slim status that stays visible while a reply or tool call is streaming. */
+let livePreviewOpen = true;
+
+export function AgentLiveStatus({ text, detail, preview, startedAt, theme }: { text: string; detail?: string; preview?: string; startedAt: number; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
+    const { t } = useTranslation();
+    const [now, setNow] = useState(() => Date.now());
+    const [open, setOpen] = useState(livePreviewOpen);
+    const previewRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (previewRef.current) previewRef.current.scrollTop = previewRef.current.scrollHeight;
+    }, [preview, open]);
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
+    return (
+        <div>
+            <div role="status" className="flex min-w-0 items-start gap-2 pl-[42px] text-xs leading-5" style={{ color: theme.node.muted }}>
+                <LoaderCircle className="mt-[3px] size-3.5 shrink-0 animate-spin" />
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="min-w-0 font-medium" style={{ color: theme.node.text }}>{text}</span>
+                    {detail ? <span className="tabular-nums">{detail}</span> : null}
+                    <span className="tabular-nums opacity-60">{waitingTime(elapsed)}</span>
+                    {preview ? (
+                        <button type="button" className="inline-flex items-center gap-0.5 opacity-70 hover:opacity-100" aria-expanded={open} onClick={() => { livePreviewOpen = !open; setOpen(!open); }}>
+                            {t("agent.message.livePreview")}
+                            <ChevronRight className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} />
+                        </button>
+                    ) : null}
+                </div>
+            </div>
+            {preview && open ? (
+                <div ref={previewRef} className="thin-scrollbar ml-[64px] mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-words border-l-2 pl-2.5 pr-1 text-xs leading-5" style={{ borderColor: theme.node.stroke, color: theme.node.muted }}>
+                    {preview}
+                </div>
+            ) : null}
         </div>
     );
 }

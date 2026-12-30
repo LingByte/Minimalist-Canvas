@@ -10,6 +10,8 @@ import {
     withDocumentBlock,
     type AgentDocumentContext,
 } from "@canvas/lib/agent/agent-documents";
+import { loadMentionImages, mentionContextBlock, mentionHistoryBlock, stripAgentMentions } from "@canvas/lib/agent/agent-node-mentions";
+import { countToolItems, previewToolArgs, type AgentRunProgress } from "@canvas/lib/agent/agent-run-progress";
 import { buildBuiltinAgentSystemPrompt } from "@canvas/lib/agent/builtin-agent-context";
 import {
     builtinAgentTools,
@@ -23,7 +25,8 @@ import {
     parseReActActions,
     stripReActBlocks,
 } from "@canvas/lib/agent/react-parser";
-import { isRetryableAgentError, isToolProtocolError, withAgentRetry, type AgentRetryHandler } from "@canvas/services/api/agent-request-retry";
+import { agentErrorMessage, isTransientAgentError, isRetryableAgentError, isToolProtocolError, withAgentRetry, type AgentRetryHandler } from "@canvas/services/api/agent-request-retry";
+import { splitInlineThinking } from "@canvas/services/api/agent-stream-progress";
 import {
     requestBuiltinAgentChatTurn,
     type BuiltinAgentChatMessage,
@@ -31,7 +34,7 @@ import {
     type BuiltinAgentToolChoice,
 } from "@canvas/services/api/builtin-agent-chat";
 import type { AiConfig } from "@canvas/stores/use-config-store";
-import type { AgentAttachment, AgentCanvasContext, AgentChatItem, AgentMessageAttachment } from "@canvas/stores/use-agent-store";
+import type { AgentAttachment, AgentCanvasContext, AgentCanvasReference, AgentChatItem, AgentMessageAttachment } from "@canvas/stores/use-agent-store";
 import { randomId } from "@canvas/lib/utils";
 
 export const BUILTIN_AGENT_MAX_TOOL_ROUNDS = 60;
@@ -46,14 +49,18 @@ export type BuiltinAgentHarnessHandlers = {
     onToolFinish: (itemId: string, patch: Partial<AgentChatItem>) => void;
     onActivity?: (text: string) => void;
     onRetry?: AgentRetryHandler;
+    onProgress?: (progress: AgentRunProgress | null) => void;
+    /** Empty text discards the reasoning of a failed attempt. */
+    onReasoning?: (id: string, text: string, done: boolean) => void;
     onSubAgent?: (event: import("@canvas/lib/creative-harness").SubAgentEvent) => void;
 };
 
 export async function runBuiltinAgentHarness(options: {
     config: AiConfig;
-    history: Array<{ role: "user" | "assistant"; content: string; attachments?: AgentMessageAttachment[] }>;
+    history: Array<{ role: "user" | "assistant"; content: string; attachments?: AgentMessageAttachment[]; canvasReferences?: AgentCanvasReference[] }>;
     userText: string;
     attachments?: AgentAttachment[];
+    canvasReferences?: AgentCanvasReference[];
     canvasContext: AgentCanvasContext | null;
     navigate: NavigateFunction;
     signal?: AbortSignal;
@@ -105,18 +112,36 @@ export async function runBuiltinAgentHarness(options: {
     const documentGuidance = agentDocumentGuidance(documents, creative);
     const systemPrompt = () => buildBuiltinAgentSystemPrompt(liveSnapshot, promptOptions) + (documentGuidance ? `\n${documentGuidance}` : "");
 
+    const mentions = !creative && liveSnapshot ? options.canvasReferences || [] : [];
+    const mentionSnapshot = liveSnapshot;
+    let mentionImages = mentions.length && mentionSnapshot ? await loadMentionImages(mentions, mentionSnapshot) : [];
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const userContent = () => {
+        const block = mentions.length && mentionSnapshot ? mentionContextBlock(mentions, mentionSnapshot, mentionImages.map((item) => item.nodeId)) : "";
+        const content = buildUserContent(userText, attachments, [block, documents.blocks[history.length]].filter(Boolean).join("\n\n"));
+        if (!mentionImages.length) return content;
+        const parts: BuiltinAgentContentPart[] = typeof content === "string" ? [{ type: "text", text: content }] : content;
+        return [...parts, ...mentionImages.map((item) => ({ type: "image_url" as const, image_url: { url: item.url } }))];
+    };
+
     const messages: BuiltinAgentChatMessage[] = [
         { role: "system", content: systemPrompt() },
-        ...history.map((item, index) => ({ role: item.role, content: withDocumentBlock(item.content, documents.blocks[index]) })),
-        { role: "user", content: buildUserContent(userText, attachments, documents.blocks[history.length]) },
+        ...history.map((item, index) => ({
+            role: item.role,
+            content: withDocumentBlock(item.content, [creative ? "" : mentionHistoryBlock(item.canvasReferences), documents.blocks[index]].filter(Boolean).join("\n\n")),
+        })),
+        { role: "user", content: userContent() },
     ];
+    const userIndex = messages.length - 1;
+    // Node titles inside mentions say nothing about what the user wants done.
+    const intentText = mentions.length ? stripAgentMentions(userText, mentions) : userText;
 
     let finalText = "";
     let toolsDisabled = false;
     let noToolRetries = 0;
     // With documents in play the model decides for itself; forcing a tool call derails plain Q&A.
     const actionIntent =
-        !documents.documents.length && (creative ? detectCreativeActionIntent(userText) : detectCanvasActionIntent(userText));
+        !documents.documents.length && (creative ? detectCreativeActionIntent(userText) : detectCanvasActionIntent(intentText));
     let forceTools = actionIntent;
     // Canvas tools when a canvas is open; creative tools in Editor mode.
     const tools = () => {
@@ -136,39 +161,110 @@ export async function runBuiltinAgentHarness(options: {
         const toolChoice: BuiltinAgentToolChoice =
             forceTools && activeTools.length ? "required" : "auto";
 
-        const requestTurn = (turnTools: BuiltinAgentToolDefinition[], choice: BuiltinAgentToolChoice, canFallBack = false) => {
+        const reasoningId = `${assistantId}-reasoning`;
+        const startedAt = Date.now();
+        const requestTurn = async (turnTools: BuiltinAgentToolDefinition[], choice: BuiltinAgentToolChoice, canFallBack = false, skipRetry?: (error: unknown) => boolean) => {
             let streamed = false;
-            return withAgentRetry(
+            let reasoning = "";
+            let inlineReasoning = "";
+            let phase: AgentRunProgress["phase"] = "waiting";
+            let lastEmit = 0;
+            let lastTool = "";
+            const report = (next: Omit<AgentRunProgress, "startedAt">) => {
+                const now = Date.now();
+                const changed = next.phase !== phase || (next.tool || "") !== lastTool;
+                if (!changed && now - lastEmit < 250) return false;
+                phase = next.phase;
+                lastTool = next.tool || "";
+                lastEmit = now;
+                handlers.onProgress?.({ ...next, startedAt });
+                return true;
+            };
+            const reportReasoning = () => {
+                if (report({ phase: "reasoning" })) handlers.onReasoning?.(reasoningId, reasoning || inlineReasoning, false);
+            };
+            handlers.onProgress?.({ phase, startedAt });
+            const result = await withAgentRetry(
                 () =>
                     requestBuiltinAgentChatTurn(
                         config,
                         messages,
                         turnTools,
-                        (text) => {
-                            if (!text.trim()) return;
+                        (raw) => {
+                            const split = splitInlineThinking(raw, true);
+                            if (split.reasoning) {
+                                inlineReasoning = split.reasoning;
+                                if (!split.content) return reportReasoning();
+                            }
+                            if (!split.content.trim()) return;
+                            if (!streamed && (reasoning || inlineReasoning)) handlers.onReasoning?.(reasoningId, reasoning || inlineReasoning, true);
                             streamed = true;
-                            handlers.onAssistantDelta(assistantId, text);
+                            report({ phase: "writing" });
+                            handlers.onAssistantDelta(assistantId, split.content);
                         },
-                        { signal, toolChoice: choice },
+                        {
+                            signal,
+                            toolChoice: choice,
+                            observer: {
+                                onReasoning: (text) => {
+                                    reasoning = text;
+                                    reportReasoning();
+                                },
+                                onToolProgress: (tool, args) => {
+                                    if (phase === "reasoning") handlers.onReasoning?.(reasoningId, reasoning || inlineReasoning, true);
+                                    if (phase === "preparing" && tool === lastTool && Date.now() - lastEmit < 250) return;
+                                    report({ phase: "preparing", tool, chars: args.length, items: countToolItems(tool, args), preview: previewToolArgs(args) });
+                                },
+                            },
+                        },
                     ),
                 {
                     signal,
-                    shouldRetry: (error) => isRetryableAgentError(error) && !(canFallBack && isToolProtocolError(error)),
+                    shouldRetry: (error) => isRetryableAgentError(error) && !skipRetry?.(error) && !(canFallBack && isToolProtocolError(error)),
                     onRetry: (status) => {
                         // The retry streams from scratch; drop what the failed attempt left behind.
                         if (status && streamed) {
                             streamed = false;
                             handlers.onAssistantFinalize(assistantId, "");
                         }
+                        if (status) {
+                            if (reasoning || inlineReasoning) handlers.onReasoning?.(reasoningId, "", true);
+                            reasoning = "";
+                            inlineReasoning = "";
+                            phase = "waiting";
+                            lastTool = "";
+                            handlers.onProgress?.({ phase, startedAt });
+                        }
                         handlers.onRetry?.(status);
                     },
                 },
             );
+            handlers.onProgress?.(null);
+            const split = splitInlineThinking(result.content || "");
+            const thought = reasoning || split.reasoning;
+            if (thought.trim()) handlers.onReasoning?.(reasoningId, thought, true);
+            return split.reasoning ? { ...result, content: split.content } : result;
         };
+
+        const imagesRejected = (error: unknown) =>
+            mentionImages.length > 0 &&
+            !signal?.aborted &&
+            isRetryableAgentError(error) &&
+            (!isTransientAgentError(error) || /image|vision|multimodal|图片|图像|多模态/i.test(agentErrorMessage(error))) &&
+            !/tool.?choice/i.test(agentErrorMessage(error));
 
         let turn;
         try {
-            turn = await requestTurn(activeTools, toolChoice, activeTools.length > 0 && (toolChoice === "required" || round === 0));
+            const canFallBack = activeTools.length > 0 && (toolChoice === "required" || round === 0);
+            try {
+                turn = await requestTurn(activeTools, toolChoice, canFallBack, imagesRejected);
+            } catch (error) {
+                // Text-only models reject the pictures of mentioned nodes; carry on without them.
+                if (!imagesRejected(error)) throw error;
+                mentionImages = [];
+                messages[userIndex] = { role: "user", content: userContent() };
+                turn = await requestTurn(activeTools, toolChoice, canFallBack);
+            }
         } catch (error) {
             const toolProtocolError = !signal?.aborted && isToolProtocolError(error);
             // Relays that reject tool_choice=required: retry once with auto.
@@ -213,7 +309,7 @@ export async function runBuiltinAgentHarness(options: {
             const shouldRetry =
                 activeTools.length > 0 &&
                 noToolRetries < MAX_NO_TOOL_RETRIES &&
-                (actionIntent || (claimed && (!documents.documents.length || MUTATION_REQUEST.test(userText))));
+                (actionIntent || (claimed && (!documents.documents.length || MUTATION_REQUEST.test(intentText))));
             if (shouldRetry) {
                 noToolRetries += 1;
                 forceTools = true;
@@ -233,7 +329,7 @@ export async function runBuiltinAgentHarness(options: {
                               "STOP. You described canvas/world changes but did NOT call any tools.",
                               "You MUST call tools now. Do not claim success in text and do not paste prompts only in chat.",
                               "Typical sequence: canvas_get_state → canvas_update_node_prompts (for existing node prompts) and/or canvas_apply_ops (and run_generation only if asked).",
-                              "Use real node ids from canvas_get_state. Prefer one canvas_update_node_prompts batch. Reply with tool calls only until mutations succeed.",
+                              "Use real node ids from canvas_get_state. Use canvas_update_node_prompts in batches of at most 15 nodes. Reply with tool calls only until mutations succeed.",
                           ].join("\n"),
                 });
                 handlers.onActivity?.(`retry-tools:${noToolRetries}`);
@@ -312,7 +408,7 @@ export async function runBuiltinAgentHarness(options: {
                     kind: "builtin_tool",
                     name: call.name,
                     arguments: argsJson,
-                    result: result.result,
+                    result: result.result ?? result.summary,
                     output: formatBuiltinToolOutput(call.name, result),
                 },
             });

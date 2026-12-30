@@ -2,7 +2,7 @@ import type { NavigateFunction } from "react-router-dom";
 
 import i18n from "@canvas/i18n";
 import { isSiteTool, runSiteTool, type SiteToolName } from "@canvas/lib/agent/agent-site-tools";
-import { compactCanvasSnapshot } from "@canvas/lib/agent/builtin-agent-context";
+import { compactCanvasSnapshot, readCanvasNodes, type CanvasQuery } from "@canvas/lib/agent/builtin-agent-context";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@canvas/lib/canvas/canvas-agent-ops";
 import { CREATIVE_ACTION_IDS } from "@canvas/lib/creative-harness/contracts";
 import { loadCrewModelMapLocal } from "@canvas/lib/creative-harness/crew/model-routing";
@@ -300,8 +300,38 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             function: {
                 name: "canvas_get_state",
                 description:
-                    "Get a compact canvas snapshot for planning: node id/type/title/position, text/prompt excerpts, Script storyboard row summaries (shot/duration/plot/imageNodeId/videoNodeId), connections, selection, and viewport. Prefer this over guessing ids.",
-                parameters: { type: "object", properties: {} },
+                    "Get a compact canvas snapshot for planning: node id/type/title/position, text/prompt excerpts, Script storyboard row summaries (shot/duration/plot/imageNodeId/videoNodeId), connections, selection, and viewport. Prefer this over guessing ids. Results are paged (48 by default): filter to narrow them, and when nextOffset is returned call again with that offset.",
+                parameters: {
+                    type: "object",
+                    properties: {
+                        nodeType: { type: "string", description: "Only this type: text, image, video, audio, script, config, group, director" },
+                        query: { type: "string", description: "Case-insensitive substring of title, prompt or text" },
+                        emptyPrompt: { type: "boolean", description: "Only nodes whose prompt is empty" },
+                        nodeIds: { type: "array", items: { type: "string" } },
+                        offset: { type: "number", description: "Start index; use nextOffset from the previous page" },
+                        limit: { type: "number", description: "Page size, default 48, max 100" },
+                    },
+                },
+            },
+        },
+        {
+            type: "function",
+            function: {
+                name: "canvas_get_selection",
+                description: "Get the nodes the user currently has selected on the canvas. Paged like canvas_get_state.",
+                parameters: { type: "object", properties: { offset: { type: "number" }, limit: { type: "number" } } },
+            },
+        },
+        {
+            type: "function",
+            function: {
+                name: "canvas_read_nodes",
+                description: "Read the FULL prompt, text content, storyboard rows and connections of specific nodes. About 30000 characters per call; if a node returns nextOffset, call again with that offset.",
+                parameters: {
+                    type: "object",
+                    properties: { nodeIds: { type: "array", items: { type: "string" } }, offset: { type: "number" } },
+                    required: ["nodeIds"],
+                },
             },
         },
         {
@@ -309,7 +339,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             function: {
                 name: "canvas_apply_ops",
                 description:
-                    "Apply operations to the open canvas. Ops: {type:'add_node',nodeType?,title?,x?,y?,width?,height?,metadata?} | {type:'update_node',id,metadata?|patch?} | {type:'delete_node',id?|ids?|nodeType?} | {type:'connect_nodes',fromNodeId,toNodeId} | {type:'delete_connections',id?|ids?|all?} | {type:'set_viewport',viewport:{x,y,zoom}} | {type:'select_nodes',ids[]} | {type:'run_generation',nodeId,mode?('text'|'image'|'video'|'audio'),prompt?}. For filling prompts on existing nodes prefer canvas_update_node_prompts. Example update_node: {type:'update_node',id:'image-123',metadata:{prompt:'...',composerContent:'...'}}. nodeType includes 'text','image','video','audio','config','script','director','group'. For storyboards prefer nodeType 'script' with metadata.storyboard.rows[] = [{id?,shotNumber,durationSeconds,plotDescription,imageNodeId?,videoNodeId?}]. Missing script storyboard is auto-initialized. Returns an audit + updated counts.",
+                    "Apply operations to the open canvas. Ops: {type:'add_node',nodeType?,title?,x?,y?,width?,height?,metadata?} | {type:'update_node',id,metadata?|patch?} | {type:'delete_node',id?|ids?|nodeType?} | {type:'connect_nodes',fromNodeId,toNodeId} | {type:'delete_connections',id?|ids?|all?} | {type:'set_viewport',viewport:{x,y,zoom}} | {type:'select_nodes',ids[]} | {type:'run_generation',nodeId,mode?('text'|'image'|'video'|'audio'),prompt?}. For filling prompts on existing nodes prefer canvas_update_node_prompts. Example update_node: {type:'update_node',id:'image-123',metadata:{prompt:'...',composerContent:'...'}}. nodeType includes 'text','image','video','audio','config','script','director','group'. For storyboards prefer nodeType 'script' with metadata.storyboard.rows[] = [{id?,shotNumber,durationSeconds,plotDescription,imageNodeId?,videoNodeId?}]. Missing script storyboard is auto-initialized. Send at most 15 add_node/update_node ops with long content per call and continue in later calls. Returns an audit + updated counts.",
                 parameters: {
                     type: "object",
                     properties: { ops: { type: "array", items: { type: "object" } } },
@@ -322,7 +352,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             function: {
                 name: "canvas_update_node_prompts",
                 description:
-                    "REQUIRED tool when filling/rewriting/optimizing prompts on EXISTING canvas nodes. Prefer this over chat text or canvas_apply_ops update_node. Call canvas_get_state first for real nodeIds, then send one batch items[{nodeId,prompt,title?}]. Writes metadata.prompt + metadata.composerContent (and text content for text nodes). Does NOT start generation. Never claim prompts updated without this tool succeeding.",
+                    "REQUIRED tool when filling/rewriting/optimizing prompts on EXISTING canvas nodes. Prefer this over chat text or canvas_apply_ops update_node. Call canvas_get_state first for real nodeIds, then send items[{nodeId,prompt,title?}] with at most 15 items per call. For more nodes, make further calls one after another. Writes metadata.prompt + metadata.composerContent (and text content for text nodes). Does NOT start generation. Never claim prompts updated without this tool succeeding.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -415,7 +445,19 @@ export async function runBuiltinAgentTool(
         case "canvas_get_state": {
             const snapshot = canvasContext?.snapshot;
             if (!snapshot) throw new Error(i18n.t("agent.mcp.noCanvas"));
-            return compactCanvasSnapshot(snapshot);
+            return compactCanvasSnapshot(snapshot, canvasQueryFromArgs(args));
+        }
+        case "canvas_get_selection": {
+            const snapshot = canvasContext?.snapshot;
+            if (!snapshot) throw new Error(i18n.t("agent.mcp.noCanvas"));
+            return compactCanvasSnapshot(snapshot, { ...canvasQueryFromArgs(args), selectionOnly: true });
+        }
+        case "canvas_read_nodes": {
+            const snapshot = canvasContext?.snapshot;
+            if (!snapshot) throw new Error(i18n.t("agent.mcp.noCanvas"));
+            const { nodeIds = [], offset } = canvasQueryFromArgs(args);
+            if (!nodeIds.length) throw new Error("nodeIds is required");
+            return { ...readCanvasNodes(snapshot, nodeIds.slice(0, 30), offset), ...(nodeIds.length > 30 ? { notRead: nodeIds.slice(30) } : {}) };
         }
         case "canvas_apply_ops": {
             const applyOps = canvasContext?.applyOps;
@@ -436,7 +478,7 @@ export async function runBuiltinAgentTool(
                 nodes: next.nodes.length,
                 connections: next.connections.length,
                 selectedNodeIds: next.selectedNodeIds,
-                state: compactCanvasSnapshot(next),
+                state: stateAfterOps(next, [...audit.createdNodeIds, ...ops.flatMap((op) => (op?.type === "update_node" && op.id ? [op.id] : []))]),
             };
         }
         case "canvas_update_node_prompts": {
@@ -486,7 +528,7 @@ export async function runBuiltinAgentTool(
                 updated,
                 skipped,
                 nodes: next.nodes.length,
-                state: compactCanvasSnapshot(next),
+                state: stateAfterOps(next, updated),
             };
         }
         case "canvas_undo_ops": {
@@ -583,6 +625,23 @@ export async function runBuiltinAgentTool(
             if (isSiteTool(name)) return runSiteTool(name as SiteToolName, args, navigate, { canvasSnapshot: canvasContext?.snapshot ?? null });
             throw new Error(i18n.t("agent.siteTools.unknownTool", { name }));
     }
+}
+
+function canvasQueryFromArgs(args: Record<string, unknown>): CanvasQuery {
+    const ids = Array.isArray(args.nodeIds) ? args.nodeIds : typeof args.nodeIds === "string" ? [args.nodeIds] : [];
+    return {
+        nodeType: typeof args.nodeType === "string" ? args.nodeType : undefined,
+        query: typeof args.query === "string" ? args.query : undefined,
+        emptyPrompt: args.emptyPrompt === true || args.emptyPrompt === "true",
+        nodeIds: ids.map(String),
+        offset: Number(args.offset) || 0,
+        limit: Number(args.limit) || undefined,
+    };
+}
+
+/** On a large canvas, echo back the nodes that changed instead of the first page. */
+function stateAfterOps(snapshot: CanvasAgentSnapshot, touched: string[]) {
+    return compactCanvasSnapshot(snapshot, snapshot.nodes.length > 48 && touched.length ? { nodeIds: touched } : {});
 }
 
 /** Compact JSON string for a tool result sent back to the model. */
@@ -773,6 +832,14 @@ function summarizeBuiltinToolResult(name: string, result: unknown) {
             return `需要确认后才能执行：${err.slice("confirmation_required:".length)}`;
         }
         return err;
+    }
+    if (name === "use_skill" && result && typeof result === "object") {
+        const skill = (result as { skill?: unknown }).skill;
+        if (typeof skill === "string" && skill) return i18n.t("agent.eventMore.skillUsed", { name: skill });
+    }
+    if (name === "canvas_read_nodes" && result && typeof result === "object") {
+        const count = ((result as { nodes?: unknown[] }).nodes || []).length;
+        return i18n.t("agent.eventMore.nodesRead", { count });
     }
     if (name === "canvas_get_state" || name === "canvas_get_selection") {
         return i18n.t(name === "canvas_get_selection" ? "agent.eventMore.selectionRead" : "agent.eventMore.canvasRead");

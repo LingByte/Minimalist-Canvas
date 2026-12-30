@@ -93,7 +93,11 @@ function sanitizeMessagesForStorage(messages: AgentChatItem[]): AgentChatItem[] 
                 name?: string;
                 result?: unknown;
                 subAgents?: unknown;
+                builtin?: boolean;
             };
+            if (detail.kind === "reasoning") {
+                return { ...item, text: item.text.length > 6000 ? `${item.text.slice(0, 6000)}…` : item.text, detail: { kind: detail.kind, status: detail.status, builtin: detail.builtin } };
+            }
             return {
                 ...item,
                 detail: {

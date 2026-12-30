@@ -38,6 +38,7 @@ export function AgentChatComposer({
     onReasoningEffortChange,
     left,
     hint,
+    nodeMentions,
 }: {
     prompt: string;
     attachments?: AgentChatAttachment[];
@@ -62,6 +63,8 @@ export function AgentChatComposer({
     onReasoningEffortChange?: (effort: AgentReasoningEffort) => void;
     left?: ReactNode;
     hint?: ReactNode;
+    /** `nodes`: @ lists every canvas node first. `off`: @ only lists skills. */
+    nodeMentions?: "nodes" | "off";
 }) {
     const { t } = useTranslation();
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -140,7 +143,7 @@ export function AgentChatComposer({
                         ))}
                     </div>
                 ) : null}
-                <AgentChatPromptInput value={prompt} disabled={disabled || sending} placeholder={placeholder} theme={theme} onChange={onPromptChange} onSubmit={() => { if (canSubmit) void onSubmit(); }} onAddFiles={onAddFiles} />
+                <AgentChatPromptInput nodeMentions={nodeMentions} value={prompt} disabled={disabled || sending} placeholder={placeholder} theme={theme} onChange={onPromptChange} onSubmit={() => { if (canSubmit) void onSubmit(); }} onAddFiles={onAddFiles} />
                 <div className="@container mt-2 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1">
                         {left}

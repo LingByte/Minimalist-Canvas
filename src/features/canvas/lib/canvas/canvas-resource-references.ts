@@ -11,6 +11,8 @@ export type CanvasResourceReference = {
     id: string;
     nodeId: string;
     kind: CanvasResourceKind;
+    /** Set on agent chat mentions, which cover every node type. */
+    nodeType?: string;
     label: string;
     title: string;
     previewUrl?: string;

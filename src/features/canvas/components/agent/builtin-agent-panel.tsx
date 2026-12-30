@@ -16,6 +16,9 @@ import { CreativeProductionMenu } from "./creative-production-bar";
 import { ForecastCompareModal, type ForecastBranch } from "./forecast-compare-modal";
 import { ReferenceNovelModal, type ReferenceNovelBindRequest } from "./reference-novel-modal";
 import { RewriteWorkspaceModal } from "./rewrite-workspace-modal";
+import { toolName } from "./agent-event-formatters";
+import { deleteAgentToolIo, saveAgentToolIo, type AgentRunProgress } from "@canvas/lib/agent/agent-run-progress";
+import { toMessageMention } from "@canvas/lib/agent/agent-node-mentions";
 import { deleteAgentDocuments, isDocumentAttachment, saveAgentDocument } from "@canvas/lib/agent/agent-documents";
 import { agentRetriesSpent, type AgentRetryStatus } from "@canvas/services/api/agent-request-retry";
 import { BUILTIN_AGENT_MAX_TOOL_ROUNDS, runBuiltinAgentHarness } from "@canvas/lib/agent/builtin-agent-harness";
@@ -85,6 +88,7 @@ export function BuiltinAgentPanel() {
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const { prompt, messages, activeTab, attachments } = useAgentStore();
     const setAgentState = useAgentStore((state) => state.setAgentState);
+    const hasCanvas = useAgentStore((state) => Boolean(state.canvasContext));
     const objectStorage = useConfigStore((state) => state.objectStorage);
     const loadBuiltinSkills = useBuiltinSkillStore((state) => state.load);
     const builtinSkills = useBuiltinSkillStore((state) => state.skills);
@@ -96,6 +100,7 @@ export function BuiltinAgentPanel() {
         return loaded[0]?.id || randomId();
     });
     const [runningThreadIds, setRunningThreadIds] = useState<Set<string>>(() => new Set());
+    const [progressByThread, setProgressByThread] = useState<Record<string, AgentRunProgress | undefined>>({});
     const [retryByThread, setRetryByThread] = useState<Record<string, AgentRetryStatus | undefined>>({});
     const [crewModels, setCrewModels] = useState(() => loadCrewModelMapLocal(projectId));
 
@@ -123,6 +128,7 @@ export function BuiltinAgentPanel() {
 
     const activeBusy = runningThreadIds.has(activeThreadId);
     const activeRetry = retryByThread[activeThreadId];
+    const activeProgress = progressByThread[activeThreadId];
 
     const textModels = useMemo(() => {
         const listed = selectableModelsByCapability(config, "text");
@@ -149,6 +155,7 @@ export function BuiltinAgentPanel() {
         setAgentState({
             messages: loaded[0]?.messages || [],
             prompt: "",
+            canvasReferences: [],
             activeTab: "chat",
             connectError: "",
         });
@@ -218,8 +225,14 @@ export function BuiltinAgentPanel() {
     const markThreadRetry = (threadId: string, status: AgentRetryStatus | null) =>
         setRetryByThread((prev) => (status || prev[threadId] ? { ...prev, [threadId]: status || undefined } : prev));
 
+    const markThreadProgress = (threadId: string, progress: AgentRunProgress | null) =>
+        setProgressByThread((prev) => (progress || prev[threadId] ? { ...prev, [threadId]: progress || undefined } : prev));
+
     const markThreadRunning = (threadId: string, running: boolean) => {
-        if (!running) markThreadRetry(threadId, null);
+        if (!running) {
+            markThreadRetry(threadId, null);
+            markThreadProgress(threadId, null);
+        }
         setRunningThreadIds((prev) => {
             const next = new Set(prev);
             if (running) next.add(threadId);
@@ -303,6 +316,7 @@ export function BuiltinAgentPanel() {
             messages: [],
             prompt: "",
             attachments: [],
+            canvasReferences: [],
             connectError: "",
             activeTab: "chat",
             sending: false,
@@ -323,6 +337,7 @@ export function BuiltinAgentPanel() {
             messages: thread?.messages || [],
             prompt: "",
             attachments: [],
+            canvasReferences: [],
             connectError: "",
             activeTab: "chat",
             sending: busy,
@@ -334,6 +349,7 @@ export function BuiltinAgentPanel() {
         stopThread(threadId);
         const removed = readThreadMessages(threadId);
         deleteAgentDocuments(removed.flatMap((item) => item.attachments || []));
+        deleteAgentToolIo(removed.filter((item) => (item.detail as { kind?: string } | undefined)?.kind === "builtin_tool").map((item) => item.id));
         const next = deleteBuiltinAgentThread(projectId, threadId);
         setThreads(next);
         if (threadId !== activeThreadId) return;
@@ -345,6 +361,7 @@ export function BuiltinAgentPanel() {
             messages: fallback?.messages || [],
             prompt: "",
             attachments: [],
+            canvasReferences: [],
             connectError: "",
             activeTab: "chat",
             sending: busy,
@@ -646,12 +663,20 @@ export function BuiltinAgentPanel() {
         writeThreadMessages(runThreadId, seeded);
         markThreadRunning(runThreadId, true);
         if (activeThreadIdRef.current === runThreadId) {
-            setAgentState({ sending: true, waiting: true, activeTab: "chat", prompt: "" });
+            setAgentState({ sending: true, waiting: true, activeTab: "chat", prompt: "", canvasReferences: [] });
         }
         const toolId = randomId();
+        const toolArgs = {
+            action,
+            args: {
+                source: "explicit",
+                ...(action === "revise_chapter" ? { mode: "polish" } : {}),
+                ...(extraArgs || {}),
+            },
+        };
         writeThreadMessages(runThreadId, [
             ...seeded,
-            { id: toolId, role: "tool", title: action, text: "", threadId: runThreadId, detail: { kind: "builtin_tool", name: "creative_execute", status: "running" } },
+            { id: toolId, role: "tool", title: action, text: "", threadId: runThreadId, detail: { kind: "builtin_tool", name: "creative_execute", status: "running", arguments: toolArgs } },
         ]);
         try {
             const { executeBuiltinAgentTool } = await import("@canvas/lib/agent/builtin-agent-tools");
@@ -664,14 +689,7 @@ export function BuiltinAgentPanel() {
                 {
                     id: toolId,
                     name: "creative_execute",
-                    arguments: JSON.stringify({
-                        action,
-                        args: {
-                            source: "explicit",
-                            ...(action === "revise_chapter" ? { mode: "polish" } : {}),
-                            ...(extraArgs || {}),
-                        },
-                    }),
+                    arguments: JSON.stringify(toolArgs),
                 },
                 {
                     navigate,
@@ -688,6 +706,7 @@ export function BuiltinAgentPanel() {
                 },
             );
             const payload = result.result as ActionResult | undefined;
+            saveAgentToolIo(toolId, toolArgs, payload);
             if (payload?.ok) rememberFocus(runThreadId, payload);
             const locale = (i18n.language || "").startsWith("zh") ? "zh" : "en";
             const persistedPaths = payload?.persistedPaths || [];
@@ -699,7 +718,7 @@ export function BuiltinAgentPanel() {
                 ...readThreadMessages(runThreadId, seeded),
             ].map((item) =>
                 item.id === toolId
-                    ? { ...item, text: result.summary, detail: { kind: "builtin_tool", name: "creative_execute", status: result.ok ? "completed" : "failed", result: payload } }
+                    ? { ...item, text: result.summary, detail: { kind: "builtin_tool", name: "creative_execute", status: result.ok ? "completed" : "failed", arguments: toolArgs, result: payload } }
                     : item,
             ).concat(
                 result.ok
@@ -742,7 +761,16 @@ export function BuiltinAgentPanel() {
         const text = (overrideText ?? prompt).trim();
         const promptForModel = text.replace(/\$[a-z0-9]+(?:-[a-z0-9]+)*/gi, "").replace(/[ \t]{2,}/g, " ").trim();
         const files = useAgentStore.getState().attachments;
-        if ((!promptForModel && !files.length) || runningThreadIds.has(runThreadId)) return;
+        if (runningThreadIds.has(runThreadId)) return;
+        const draft = useAgentStore.getState();
+        const drafted = workspaceMode === "editor" ? [] : draft.canvasReferences.filter((item) => text.includes(`@${item.label}`));
+        const liveIds = new Set(draft.canvasContext?.snapshot.nodes.map((node) => node.id) || []);
+        const mentions = drafted.filter((item) => liveIds.has(item.nodeId));
+        if (mentions.length !== drafted.length) {
+            message.warning(t(mentions.length ? "agent.runtime.someCanvasReferencesMissing" : "agent.runtime.canvasReferencesMissing"));
+            if (!mentions.length) return;
+        }
+        if (!promptForModel && !files.length) return;
         if (!ready || !textModel) {
             openConfigDialog(false, "channels");
             message.warning(t("agent.connect.configureAiFirst"));
@@ -751,7 +779,7 @@ export function BuiltinAgentPanel() {
         }
         if (files.some((item) => !isDocumentAttachment(item)) && !requireObjectStorage()) return;
 
-        const selectedSkill = builtinSkills.find((skill) => skill.name === selectedBuiltinName);
+        const selectedSkill = useBuiltinSkillStore.getState().hiddenNames.includes(selectedBuiltinName) ? undefined : builtinSkills.find((skill) => skill.name === selectedBuiltinName);
         const displayText =
             promptForModel ||
             text ||
@@ -763,6 +791,7 @@ export function BuiltinAgentPanel() {
             role: "user",
             text: displayText,
             threadId: runThreadId,
+            ...(mentions.length ? { canvasReferences: mentions.map(toMessageMention) } : {}),
             attachments: files.map(({ id, name, url, type, size, width, height, dataUrl, documentChars }) => ({
                 id,
                 name,
@@ -781,7 +810,7 @@ export function BuiltinAgentPanel() {
         const baseMessages = readThreadMessages(runThreadId, messages);
         const history = [...baseMessages]
             .filter((item) => item.role === "user" || item.role === "assistant")
-            .map((item) => ({ role: item.role as "user" | "assistant", content: item.text, attachments: item.attachments }));
+            .map((item) => ({ role: item.role as "user" | "assistant", content: item.text, attachments: item.attachments, canvasReferences: item.canvasReferences }));
 
         const previous = abortByThreadRef.current.get(runThreadId);
         previous?.abort();
@@ -795,6 +824,7 @@ export function BuiltinAgentPanel() {
             setAgentState({
                 prompt: "",
                 attachments: [],
+                canvasReferences: [],
                 sending: true,
                 waiting: true,
                 connectError: "",
@@ -802,7 +832,7 @@ export function BuiltinAgentPanel() {
                 activeTab: "chat",
             });
         } else {
-            setAgentState({ prompt: "", attachments: [] });
+            setAgentState({ prompt: "", attachments: [], canvasReferences: [] });
         }
 
         const patchThread = (mutator: (latest: AgentChatItem[]) => AgentChatItem[]) => {
@@ -820,6 +850,7 @@ export function BuiltinAgentPanel() {
                 history,
                 userText: promptForModel || text,
                 attachments: files,
+                canvasReferences: mentions,
                 canvasContext,
                 navigate,
                 signal: controller.signal,
@@ -889,7 +920,30 @@ export function BuiltinAgentPanel() {
                             setAgentState({ activity: item.title || item.text });
                         }
                     },
+                    onProgress: (progress) => {
+                        if (!controller.signal.aborted) markThreadProgress(runThreadId, progress);
+                    },
+                    onReasoning: (id, thought, done) => {
+                        if (controller.signal.aborted) return;
+                        patchThread((latest) => {
+                            if (!thought.trim()) return latest.filter((item) => item.id !== id);
+                            const item: AgentChatItem = {
+                                id,
+                                role: "tool",
+                                text: thought,
+                                threadId: runThreadId,
+                                streamId: done ? undefined : id,
+                                detail: { kind: "reasoning", builtin: true, status: done ? "completed" : "running" },
+                            };
+                            if (latest.some((entry) => entry.id === id)) return latest.map((entry) => (entry.id === id ? item : entry));
+                            // Keep the thought above the reply it led to.
+                            const reply = latest.findIndex((entry) => `${entry.id}-reasoning` === id);
+                            return reply < 0 ? [...latest, item] : [...latest.slice(0, reply), item, ...latest.slice(reply)];
+                        });
+                    },
                     onToolFinish: (itemId, patch) => {
+                        const io = patch.detail as { arguments?: unknown; result?: unknown } | undefined;
+                        if (io) saveAgentToolIo(itemId, io.arguments, io.result);
                         patchThread((latest) =>
                             latest.map((item) => {
                                 if (item.id !== itemId) return item;
@@ -990,7 +1044,7 @@ export function BuiltinAgentPanel() {
                     waiting: false,
                     connectError: errText,
                     activity: t("agent.status.failed"),
-                    ...(draft.prompt || draft.attachments.length ? {} : { prompt: text, attachments: files }),
+                    ...(draft.prompt || draft.attachments.length ? {} : { prompt: text, attachments: files, canvasReferences: mentions }),
                 });
             }
             message.error(errText);
@@ -1135,6 +1189,26 @@ export function BuiltinAgentPanel() {
                         pendingApprovals={[]}
                         sending={activeBusy}
                         waiting={activeBusy}
+                        liveStatus={
+                            activeProgress
+                                ? {
+                                      startedAt: activeProgress.startedAt,
+                                      preview: activeProgress.preview,
+                                      active: activeProgress.phase !== "waiting",
+                                      text:
+                                          activeProgress.phase === "preparing"
+                                              ? t("agent.builtin.progress.preparing", { tool: toolName(activeProgress.tool || "") })
+                                              : t(`agent.builtin.progress.${activeProgress.phase}`),
+                                      detail:
+                                          activeProgress.phase !== "preparing"
+                                              ? undefined
+                                              : [
+                                                    activeProgress.items ? t("agent.builtin.progress.items", { count: activeProgress.items }) : "",
+                                                    activeProgress.chars ? t("agent.builtin.progress.chars", { count: activeProgress.chars }) : "",
+                                                ].filter(Boolean).join(" · "),
+                                  }
+                                : undefined
+                        }
                         retryStatus={
                             activeRetry
                                 ? {
@@ -1164,10 +1238,11 @@ export function BuiltinAgentPanel() {
                     >
                         {workspaceMode === "editor" ? <AgentFileChangesBar projectId={projectId} theme={theme} /> : null}
                         <div
-                            className="overflow-hidden rounded-2xl border"
+                            className="rounded-2xl border"
                             style={{ borderColor: theme.node.stroke, background: theme.toolbar.panel }}
                         >
                             <AgentChatComposer
+                                nodeMentions={workspaceMode === "editor" ? "off" : "nodes"}
                                 prompt={prompt}
                                 attachments={attachments.map(({ id, name, url, type }) => ({ id, name, url, type }))}
                                 disabled={!ready}
@@ -1176,7 +1251,7 @@ export function BuiltinAgentPanel() {
                                     ready
                                         ? workspaceMode === "editor"
                                             ? t("agent.panel.placeholderWork")
-                                            : t("agent.panel.placeholderBuiltinMention")
+                                            : t(hasCanvas ? "agent.panel.placeholderNodeMention" : "agent.panel.placeholderBuiltinMention")
                                         : t("agent.connect.configureAiFirst")
                                 }
                                 theme={theme}

@@ -11,6 +11,7 @@ import {
 } from "@canvas/services/usage-meter";
 import { buildApiUrl, resolveModelRequestConfig, type AiConfig } from "@canvas/stores/use-config-store";
 import { agentHttpError } from "./agent-request-retry";
+import { reasoningPiece, type AgentStreamObserver } from "./agent-stream-progress";
 import {
     requestAnthropicMessages,
     toAnthropicTools,
@@ -53,6 +54,8 @@ type StreamState = {
     usage?: TokenUsage | null;
     error?: string;
     finishReason?: string;
+    reasoning?: string;
+    observer?: AgentStreamObserver;
 };
 
 export type BuiltinAgentToolChoice = "auto" | "required";
@@ -62,7 +65,7 @@ export async function requestBuiltinAgentChatTurn(
     messages: BuiltinAgentChatMessage[],
     tools: BuiltinAgentToolDefinition[],
     onDelta: (text: string) => void,
-    options?: { signal?: AbortSignal; toolChoice?: BuiltinAgentToolChoice; maxTokens?: number },
+    options?: { signal?: AbortSignal; toolChoice?: BuiltinAgentToolChoice; maxTokens?: number; observer?: AgentStreamObserver },
 ): Promise<BuiltinAgentChatTurn> {
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
     const toolChoice = options?.toolChoice === "required" ? "required" : "auto";
@@ -76,7 +79,7 @@ export async function requestBuiltinAgentChatTurn(
                 messages as AnthropicChatMessage[],
                 toAnthropicTools(tools),
                 onDelta,
-                { signal: options?.signal, toolChoice, maxTokens: options?.maxTokens },
+                { signal: options?.signal, toolChoice, maxTokens: options?.maxTokens, observer: options?.observer },
             );
             turn = {
                 content: anthropicTurn.content,
@@ -120,10 +123,13 @@ export async function requestBuiltinAgentChatTurn(
             if (!response.body) {
                 const payload = (await response.json()) as Record<string, unknown>;
                 turn = parseNonStreamPayload(payload);
+                const first = Array.isArray(payload.choices) && isRecord(payload.choices[0]) ? payload.choices[0] : undefined;
+                const thought = isRecord(first?.message) ? reasoningPiece(first.message) : "";
+                if (thought) options?.observer?.onReasoning?.(thought);
             } else {
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
-                const state: StreamState = { buffer: "", text: "", toolCalls: new Map() };
+                const state: StreamState = { buffer: "", text: "", toolCalls: new Map(), observer: options?.observer };
                 for (;;) {
                     const { done, value } = await reader.read();
                     if (done) break;
@@ -302,6 +308,11 @@ function consumeBlock(block: string, state: StreamState, onDelta: (text: string)
         if (typeof choice.finish_reason === "string" && choice.finish_reason) state.finishReason = choice.finish_reason;
         const delta = isRecord(choice.delta) ? choice.delta : undefined;
         const message = isRecord(choice.message) ? choice.message : undefined;
+        const thought = state.observer?.onReasoning ? reasoningPiece(delta || message) : "";
+        if (thought) {
+            state.reasoning = (state.reasoning || "") + thought;
+            state.observer?.onReasoning?.(state.reasoning);
+        }
         const piece =
             (delta && typeof delta.content === "string" ? delta.content : "") ||
             (message && typeof message.content === "string" ? message.content : "");
@@ -336,6 +347,7 @@ function consumeBlock(block: string, state: StreamState, onDelta: (text: string)
                 if (argPiece) current.arguments += argPiece;
             }
             state.toolCalls.set(index, current);
+            if (current.name) state.observer?.onToolProgress?.(current.name, current.arguments);
         }
     }
 }

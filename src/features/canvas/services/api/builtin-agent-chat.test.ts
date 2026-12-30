@@ -141,3 +141,23 @@ describe("requestBuiltinAgentChatTurn output ceiling", () => {
         ).rejects.toThrow(OUTPUT_TRUNCATED);
     });
 });
+
+describe("requestBuiltinAgentChatTurn progress", () => {
+    it("reports reasoning and tool argument progress without mixing them into content", async () => {
+        const call = (fn: Record<string, string>) => jsonStream({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: fn }] } }] });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+            jsonStream({ choices: [{ delta: { reasoning_content: "想" } }] }),
+            jsonStream({ choices: [{ delta: { reasoning: "一下" } }] }),
+            delta("好"),
+            call({ name: "t", arguments: "{" }),
+            call({ arguments: "}" }),
+            DONE,
+        ])));
+        const onReasoning = vi.fn();
+        const onToolProgress = vi.fn();
+        const turn = await requestBuiltinAgentChatTurn(config, [{ role: "user", content: "hi" }], [], () => {}, { observer: { onReasoning, onToolProgress } });
+        expect(turn.content).toBe("好");
+        expect(onReasoning).toHaveBeenLastCalledWith("想一下");
+        expect(onToolProgress).toHaveBeenLastCalledWith("t", "{}");
+    });
+});

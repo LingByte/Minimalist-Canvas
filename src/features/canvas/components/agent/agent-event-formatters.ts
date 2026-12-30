@@ -337,6 +337,7 @@ const toolTranslationKeys: Record<string, string> = {
     canvas_update_node_prompts: "updateNodePrompts",
     canvas_get_state: "readCanvas",
     read_attachment: "readAttachment",
+    canvas_read_nodes: "readNodes",
     canvas_get_selection: "readSelection",
     canvas_export_snapshot: "exportSnapshot",
     canvas_create_node: "createNode",

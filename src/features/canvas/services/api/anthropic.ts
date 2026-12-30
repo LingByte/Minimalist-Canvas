@@ -1,3 +1,4 @@
+import type { AgentStreamObserver } from "@canvas/services/api/agent-stream-progress";
 import { agentHttpError } from "@canvas/services/api/agent-request-retry";
 import { buildApiUrl } from "@canvas/stores/use-config-store";
 import { parseProviderUsage, type TokenUsage } from "@canvas/services/usage-meter";
@@ -50,6 +51,8 @@ type StreamState = {
     toolCalls: Map<number, AnthropicChatToolCall>;
     usage?: TokenUsage | null;
     error?: string;
+    reasoning?: string;
+    observer?: AgentStreamObserver;
 };
 
 export function anthropicHeaders(apiKey: string, extra?: Record<string, string>) {
@@ -106,7 +109,7 @@ export async function requestAnthropicMessages(
     messages: AnthropicChatMessage[],
     tools: AnthropicToolDefinition[],
     onDelta?: (text: string) => void,
-    options?: { signal?: AbortSignal; systemPrompt?: string; maxTokens?: number; toolChoice?: "auto" | "required" },
+    options?: { signal?: AbortSignal; systemPrompt?: string; maxTokens?: number; toolChoice?: "auto" | "required"; observer?: AgentStreamObserver },
 ): Promise<AnthropicChatTurn> {
     const response = await postAnthropicMessages(config, messages, tools, options);
     if (!response.ok) throw agentHttpError(await readFetchError(response), response.status);
@@ -117,7 +120,7 @@ export async function requestAnthropicMessages(
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    const state: StreamState = { buffer: "", text: "", toolCalls: new Map() };
+    const state: StreamState = { buffer: "", text: "", toolCalls: new Map(), observer: options?.observer };
     for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -332,6 +335,7 @@ function consumeBlock(block: string, state: StreamState, onDelta?: (text: string
                 name: typeof contentBlock.name === "string" ? contentBlock.name : "",
                 arguments: "",
             });
+            if (typeof contentBlock.name === "string") state.observer?.onToolProgress?.(contentBlock.name, "");
         }
         return;
     }
@@ -343,11 +347,17 @@ function consumeBlock(block: string, state: StreamState, onDelta?: (text: string
             onDelta?.(state.text);
             return;
         }
+        if (delta.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
+            state.reasoning = (state.reasoning || "") + delta.thinking;
+            state.observer?.onReasoning?.(state.reasoning);
+            return;
+        }
         if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
             const index = typeof event.index === "number" ? event.index : 0;
             const current = state.toolCalls.get(index) || { id: `call_${index}`, name: "", arguments: "" };
             current.arguments += delta.partial_json;
             state.toolCalls.set(index, current);
+            if (current.name) state.observer?.onToolProgress?.(current.name, current.arguments);
         }
         return;
     }

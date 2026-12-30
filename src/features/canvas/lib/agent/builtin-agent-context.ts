@@ -8,15 +8,62 @@ const MAX_TEXT_CHARS = 180;
 const MAX_STORYBOARD_ROWS = 12;
 const MAX_SHOT_PLOT_CHARS = 96;
 
+const MAX_PAGE_SIZE = 100;
+const MAX_CONNECTIONS = 80;
+const MAX_INDEX_NODES = 400;
+const READ_BUDGET = 30_000;
+const MEDIA_TYPES = new Set<string>([CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio]);
+
+export type CanvasQuery = {
+    selectionOnly?: boolean;
+    limit?: number;
+    offset?: number;
+    nodeType?: string;
+    query?: string;
+    emptyPrompt?: boolean;
+    nodeIds?: string[];
+    /** Put selected nodes first and append a light index of the rest. */
+    overview?: boolean;
+};
+
+const rawPrompt = (node: CanvasNodeData) => String(node.metadata?.composerContent || node.metadata?.prompt || "");
+const rawContent = (node: CanvasNodeData) => {
+    const content = String(node.metadata?.content || "");
+    // Media payloads and data URLs are useless to the model.
+    return MEDIA_TYPES.has(node.type) || content.startsWith("data:") ? "" : content;
+};
+
 /** Compact canvas snapshot for system prompt / tool results (keeps token budget under control). */
-export function compactCanvasSnapshot(snapshot: CanvasAgentSnapshot | null | undefined, options?: { selectionOnly?: boolean; limit?: number }) {
+export function compactCanvasSnapshot(snapshot: CanvasAgentSnapshot | null | undefined, options: CanvasQuery = {}) {
     if (!snapshot) return { available: false as const, reason: "Canvas is not open" };
-    const limit = options?.limit ?? MAX_NODE_SUMMARY;
+    const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(options.limit || MAX_NODE_SUMMARY)));
+    const offset = Math.max(0, Math.floor(options.offset || 0));
     const selected = new Set(snapshot.selectedNodeIds || []);
-    const sourceNodes = options?.selectionOnly
-        ? snapshot.nodes.filter((node) => selected.has(node.id))
-        : snapshot.nodes;
-    const nodes = sourceNodes.slice(0, limit).map(compactNode);
+    const ids = options.nodeIds?.length ? new Set(options.nodeIds) : null;
+    const type = (options.nodeType || "").trim().toLowerCase();
+    const query = (options.query || "").trim().toLowerCase();
+    const filtered = Boolean(options.selectionOnly || ids || type || query || options.emptyPrompt);
+    let sourceNodes = snapshot.nodes.filter(
+        (node) =>
+            (!options.selectionOnly || selected.has(node.id)) &&
+            (!ids || ids.has(node.id)) &&
+            (!type || node.type.toLowerCase() === type) &&
+            (!options.emptyPrompt || !rawPrompt(node).trim()) &&
+            (!query || `${node.title || ""}\n${rawPrompt(node)}\n${rawContent(node)}`.toLowerCase().includes(query)),
+    );
+    const large = sourceNodes.length > limit;
+    if (options.overview && large && selected.size) {
+        sourceNodes = [...sourceNodes.filter((node) => selected.has(node.id)), ...sourceNodes.filter((node) => !selected.has(node.id))];
+    }
+    const page = sourceNodes.slice(offset, offset + limit);
+    const end = offset + page.length;
+    const truncated = end < sourceNodes.length;
+    const pageIds = new Set(page.map((node) => node.id));
+    const connections =
+        filtered || large ? snapshot.connections.filter((conn) => pageIds.has(conn.fromNodeId) || pageIds.has(conn.toNodeId)) : snapshot.connections;
+    const typeCounts: Record<string, number> = {};
+    for (const node of snapshot.nodes) typeCounts[node.type] = (typeCounts[node.type] || 0) + 1;
+    const rest = options.overview && truncated ? sourceNodes.slice(end, end + MAX_INDEX_NODES) : [];
     return {
         available: true as const,
         projectId: snapshot.projectId,
@@ -25,13 +72,71 @@ export function compactCanvasSnapshot(snapshot: CanvasAgentSnapshot | null | und
         connectionCount: snapshot.connections.length,
         selectedNodeIds: snapshot.selectedNodeIds,
         viewport: snapshot.viewport,
-        truncated: sourceNodes.length > limit,
-        nodes,
-        connections: snapshot.connections.slice(0, 80).map((conn) => ({
+        truncated,
+        ...(large || filtered || offset
+            ? {
+                  typeCounts,
+                  matchedCount: sourceNodes.length,
+                  offset,
+                  ...(truncated
+                      ? {
+                            nextOffset: options.overview ? undefined : end,
+                            hint: options.overview
+                                ? "Only part of the canvas is detailed here. Use canvas_get_state with nodeType/query/emptyPrompt/offset to find any node yourself."
+                                : `More nodes match. Call again with the same filters and offset=${end}.`,
+                        }
+                      : {}),
+              }
+            : {}),
+        nodes: page.map(compactNode),
+        ...(rest.length
+            ? {
+                  otherNodes: rest.map((node) => ({
+                      id: node.id,
+                      type: node.type,
+                      title: node.title,
+                      ...(rawPrompt(node).trim() ? { hasPrompt: true } : {}),
+                  })),
+              }
+            : {}),
+        connections: connections.slice(0, MAX_CONNECTIONS).map((conn) => ({
             id: conn.id,
             from: conn.fromNodeId,
             to: conn.toNodeId,
         })),
+        ...(connections.length > MAX_CONNECTIONS ? { connectionsTruncated: true } : {}),
+    };
+}
+
+/** Full text of specific nodes, sharing one character budget per call. */
+export function readCanvasNodes(snapshot: CanvasAgentSnapshot, nodeIds: string[], offset = 0) {
+    const byId = new Map(snapshot.nodes.map((node) => [node.id, node]));
+    const found = [...new Set(nodeIds)].map((id) => byId.get(id)).filter((node): node is CanvasNodeData => Boolean(node));
+    const start = Math.max(0, Math.floor(offset || 0));
+    const budget = Math.max(1000, Math.floor(READ_BUDGET / Math.max(1, found.length)));
+    const slice = (value: string) => ({ text: value.slice(start, start + budget), totalChars: value.length });
+    return {
+        nodes: found.map((node) => {
+            const meta = node.metadata || {};
+            const prompt = rawPrompt(node);
+            const content = rawContent(node);
+            const longest = Math.max(prompt.length, content.length);
+            return {
+                id: node.id,
+                type: node.type,
+                title: node.title,
+                status: meta.status,
+                model: meta.model,
+                prompt: slice(prompt).text,
+                ...(content && content !== prompt ? { content: slice(content).text } : {}),
+                ...(MEDIA_TYPES.has(node.type) ? { hasMedia: Boolean(meta.content) } : {}),
+                ...(node.type === CanvasNodeType.Script ? { storyboardRows: normalizeStoryboard(meta.storyboard).rows } : {}),
+                ...(longest > start + budget ? { totalChars: longest, nextOffset: start + budget } : {}),
+                upstream: snapshot.connections.filter((conn) => conn.toNodeId === node.id).map((conn) => conn.fromNodeId),
+                downstream: snapshot.connections.filter((conn) => conn.fromNodeId === node.id).map((conn) => conn.toNodeId),
+            };
+        }),
+        missing: nodeIds.filter((id) => !byId.has(id)),
     };
 }
 
@@ -51,7 +156,7 @@ export function buildBuiltinAgentSystemPrompt(
     if (options?.workspaceMode === "editor") {
         return buildCreativeEditorSystemPrompt(options, skillPrompt);
     }
-    const state = compactCanvasSnapshot(snapshot);
+    const state = compactCanvasSnapshot(snapshot, { overview: true });
     return [
         "You are 至简画布, the built-in script / storyboard harness agent inside Minimalist Canvas.",
         "Default mission: turn user ideas into structured screenplays on the canvas, then optional image/video generation.",
@@ -73,11 +178,14 @@ export function buildBuiltinAgentSystemPrompt(
         "- Fill plotDescription with concrete shot action, dialogue hints, and camera intent.",
         "- For shot images: add image nodes with metadata.prompt (or composerContent) derived from the shot plot, connect Script→Image, set row.imageNodeId, then run_generation on those image node ids.",
         "- If the user only asks to create an image/video/audio/text node (empty placeholder), call canvas_apply_ops with add_node only. Do NOT call run_generation unless they explicitly ask to generate content.",
-        "- To fill / rewrite / optimize prompts on EXISTING nodes: MUST call canvas_update_node_prompts with real nodeIds from canvas_get_state. Prefer one batch items[] covering all target nodes.",
+        "- To fill / rewrite / optimize prompts on EXISTING nodes: MUST call canvas_update_node_prompts with real nodeIds from canvas_get_state. Batch target nodes in items[].",
+        "- Write in small batches: at most 15 nodes per canvas_update_node_prompts or canvas_apply_ops call, and only one such call per response. Wait for its result, then continue with the next batch until every target is done. Do not stop early or ask for confirmation between batches. Use update_plan to show progress on large jobs.",
         "- Do not claim prompts were updated unless canvas_update_node_prompts / canvas_apply_ops returned updated node ids.",
         "- Prefer placing new nodes near the current viewport center when position is unspecified.",
         "- Never invent node IDs; call canvas_get_state first when unsure.",
         "- canvas_get_state / apply_ops return compact summaries (including storyboard row digests), not raw media payloads.",
+        "- Large canvases are paged. Find nodes yourself with canvas_get_state filters (nodeType, query, emptyPrompt, nodeIds) and follow nextOffset until you have them all. Never ask the user to select nodes just because a list was truncated.",
+        "- Use canvas_get_selection when the user refers to selected nodes. Excerpts are cut at 180 characters; call canvas_read_nodes before summarizing or rewriting existing text.",
         "- After tools succeed, summarize ONLY what the tool results show (updated/skipped counts and node titles). Never invent success.",
         "- In user-facing replies, refer to nodes by title. Do not show internal node ids unless the user explicitly asks for them.",
         "",
@@ -142,7 +250,7 @@ function buildCreativeEditorSystemPrompt(options: BuiltinAgentPromptOptions, ski
 function compactNode(node: CanvasNodeData) {
     const metadata = node.metadata || {};
     const prompt = truncate(String(metadata.composerContent || metadata.prompt || ""), MAX_TEXT_CHARS);
-    const content = truncate(String(metadata.content || ""), MAX_TEXT_CHARS);
+    const content = truncate(rawContent(node), MAX_TEXT_CHARS);
     const base = {
         id: node.id,
         type: node.type,
@@ -157,6 +265,7 @@ function compactNode(node: CanvasNodeData) {
         workflowKind: metadata.workflowKind,
         prompt: prompt || undefined,
         content: content && content !== prompt ? content : undefined,
+        hasMedia: MEDIA_TYPES.has(node.type) ? Boolean(metadata.content) : undefined,
         // Legacy alias so older skills still see a text excerpt.
         text: prompt || content || undefined,
     };

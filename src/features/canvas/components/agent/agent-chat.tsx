@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { summarizeCanvasAgentOps } from "@canvas/lib/canvas/canvas-agent-ops";
 import { useAgentStore, type AgentChatItem, type AgentPendingApproval, type AgentPendingToolCall, type AgentTokenUsage } from "@canvas/stores/use-agent-store";
-import { AgentApprovalCard, AgentChatMessage, AgentCommandGroup, AgentPendingToolCard, AgentToolCard, AgentWorkingMessage } from "./agent-chat-message";
+import { AgentApprovalCard, AgentChatMessage, AgentCommandGroup, AgentLiveStatus, AgentPendingToolCard, AgentToolCard, AgentWorkingMessage } from "./agent-chat-message";
 import { agentMessageToChatMessage, currentPlanMessage, isPlanMessage, latestPlanMessage, toolCallDetail, toolName, workingActivity } from "./agent-event-formatters";
 import { AgentScrollToBottom } from "./agent-scroll-to-bottom";
 
@@ -23,6 +23,7 @@ export function AgentChatTimeline({
     onApprovalDecision,
     emptyState,
     retryStatus,
+    liveStatus,
 }: {
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     pendingTool: AgentPendingToolCall | null;
@@ -34,6 +35,7 @@ export function AgentChatTimeline({
     onApprovalDecision: (approval: AgentPendingApproval, decision: "accept" | "acceptForSession" | "decline") => void;
     emptyState?: ReactNode;
     retryStatus?: { key: string; text: string; detail?: string };
+    liveStatus?: { text: string; detail?: string; preview?: string; startedAt: number; active: boolean };
 }) {
     const { t } = useTranslation();
     const messages = useAgentStore((state) => state.messages);
@@ -49,13 +51,15 @@ export function AgentChatTimeline({
     const lastToolRunning = (() => {
         const last = [...messages].reverse().find((item) => item.role === "tool");
         if (!last?.detail || typeof last.detail !== "object") return false;
+        if ((last.detail as { builtin?: boolean }).builtin) return false;
         const status = String((last.detail as { status?: unknown }).status || "").toLowerCase();
         return ["inprogress", "in_progress", "running", "started", "pending"].includes(status);
     })();
     const showBootstrap = Boolean(bootstrapStatus && !messages.some((message) => message.role === "user" || message.role === "assistant"));
     // One waiting indicator only — never stack a compact typing chip + "正在思考".
     const retrying = Boolean(retryStatus && (sending || waiting) && !showBootstrap);
-    const showWorking = retrying || ((sending || waiting || showBootstrap) && !streaming && !pendingTool && !pendingApprovals.length && !lastToolRunning);
+    const showLive = Boolean(liveStatus && (sending || waiting) && !retrying && !lastToolRunning && (liveStatus.active || streaming));
+    const showWorking = !showLive && (retrying || ((sending || waiting || showBootstrap) && !streaming && !pendingTool && !pendingApprovals.length && !lastToolRunning));
     const working = showBootstrap ? bootstrapStatus! : retrying ? retryStatus! : workingActivity(messages.at(-1));
     const updateScrollState = useCallback(() => {
         const list = listRef.current;
@@ -107,6 +111,7 @@ export function AgentChatTimeline({
                         />
                     ) : null}
                     {pendingApprovals.map((approval) => <AgentApprovalCard key={approval.requestId} approval={approval} theme={theme} onDecision={(decision) => onApprovalDecision(approval, decision)} />)}
+                    {showLive && liveStatus ? <AgentLiveStatus text={liveStatus.text} detail={liveStatus.detail} preview={liveStatus.preview} startedAt={liveStatus.startedAt} theme={theme} /> : null}
                     {showWorking ? (
                         <AgentWorkingMessage text={working.text} detail={"detail" in working && typeof working.detail === "string" ? working.detail : undefined} status={showBootstrap ? bootstrapStatus?.status : undefined} mcpStatuses={showBootstrap ? Object.entries(mcpStartupStatuses).map(([name, item]) => ({ name, ...item })) : []} activityKey={working.key} theme={theme} />
                     ) : null}
