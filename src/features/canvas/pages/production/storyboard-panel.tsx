@@ -1,24 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Input, InputNumber, Progress, Select } from "antd";
-import { Clapperboard, LoaderCircle, Sparkles, Video } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { App, Button, Checkbox, Input, InputNumber, Modal, Progress, Select } from "antd";
+import { Clapperboard, LoaderCircle, Plus, Sparkles, Square, Trash2, Video } from "lucide-react";
+import { nanoid } from "nanoid";
 import { useTranslation } from "react-i18next";
 
 import { splitEpisodes } from "@canvas/lib/scripts/episode-parse";
-import { checkShotVideo, submitShotVideo, VideoJobError } from "@canvas/lib/production/generation";
+import { resolvedShotAssetImageRef } from "@canvas/lib/production/asset-variants";
+import { submitShotVideo } from "@canvas/lib/production/generation";
+import { resolveProductionReferenceUrl } from "@canvas/lib/production/production-media";
 import {
     productionClipSeconds,
-    resolvedAssetImageUrl,
     segmentVideoPrompt,
     shotReferences,
     snapshotShotReferenceIds,
 } from "@canvas/lib/production/prompts";
-import { planEpisodeShots, replaceEpisodeShots } from "@canvas/lib/production/storyboard-plan";
-import type { ProductionPanelProps, ProductionShot, VideoJob } from "@canvas/lib/production/types";
+import {
+    clampEpisodeMaxShots,
+    DEFAULT_EPISODE_MAX_SHOTS,
+    ensureMaxShotsByEpisode,
+    episodeMaxShots,
+} from "@canvas/lib/production/storyboard-shots";
+import type { EditAspect, ProductionPanelProps, ProductionShot, VideoJob } from "@canvas/lib/production/types";
 import { resolveBoundSkills } from "@canvas/lib/skill-slots/resolve";
-import { cn } from "@canvas/lib/utils";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@canvas/stores/use-config-store";
+import { useProductionStoryboardJobsStore } from "@canvas/stores/use-production-storyboard-jobs-store";
 import { useSkillSlotStore } from "@canvas/stores/use-skill-slot-store";
+import { ProductionImage, ProductionVideo } from "./production-media";
 
 type StoryboardPanelProps = ProductionPanelProps & {
     scriptContent: string;
@@ -26,11 +34,19 @@ type StoryboardPanelProps = ProductionPanelProps & {
     videoModel: string;
 };
 
-const POLL_INTERVAL_MS = 2500;
+function missingVideoShots(shots: ProductionShot[], videoJobs: VideoJob[], episodes?: number[]) {
+    const wanted = episodes ? new Set(episodes) : null;
+    return shots.filter(
+        (shot) =>
+            (!wanted || wanted.has(shot.episode)) &&
+            shot.takes.length === 0 &&
+            !videoJobs.some((job) => job.targets.some((target) => target.shotId === shot.id)),
+    );
+}
 
 export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
     const { t } = useTranslation();
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const config = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
@@ -43,9 +59,25 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
     );
     const episodes = useMemo(() => splitEpisodes(props.scriptContent), [props.scriptContent]);
     const [episode, setEpisode] = useState(episodes[0]?.number || 1);
-    const [selectedId, setSelectedId] = useState<string | null>(null);
-    const [planStream, setPlanStream] = useState("");
-    const pollingRef = useRef<Set<string>>(new Set());
+    const [shotCountEditorOpen, setShotCountEditorOpen] = useState(false);
+    const [shotCountDraft, setShotCountDraft] = useState<Record<string, number>>({});
+    const [shotCountAll, setShotCountAll] = useState(DEFAULT_EPISODE_MAX_SHOTS);
+    const [batchAutofillOpen, setBatchAutofillOpen] = useState(false);
+    const [batchAutofillEpisodes, setBatchAutofillEpisodes] = useState<number[]>([]);
+
+    const planJob = useProductionStoryboardJobsStore((state) => state.plans[props.scriptId]);
+    const autofillJob = useProductionStoryboardJobsStore((state) => state.autofills[props.scriptId]);
+    const videoProgress = useProductionStoryboardJobsStore((state) => state.videoProgress);
+    const runStoryboardPlan = useProductionStoryboardJobsStore((state) => state.runStoryboardPlan);
+    const stopStoryboardPlan = useProductionStoryboardJobsStore((state) => state.stopStoryboardPlan);
+    const runVideoAutofill = useProductionStoryboardJobsStore((state) => state.runVideoAutofill);
+    const stopVideoAutofill = useProductionStoryboardJobsStore((state) => state.stopVideoAutofill);
+    const ensureVideoPolling = useProductionStoryboardJobsStore((state) => state.ensureVideoPolling);
+
+    const maxShots = episodeMaxShots(props.state, episode);
+    const clipSeconds = productionClipSeconds(props.videoModel);
+    const planning = planJob?.status === "running";
+    const autofilling = autofillJob?.status === "running";
 
     useEffect(() => {
         void loadSkills();
@@ -57,13 +89,29 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         }
     }, [episode, episodes]);
 
+    useEffect(() => {
+        if (!episodes.length) return;
+        props.update((current) => {
+            const next = ensureMaxShotsByEpisode(
+                current,
+                episodes.map((item) => item.number),
+            );
+            if (!next) return current;
+            return { ...current, maxShotsByEpisode: next, maxShots: current.maxShots || DEFAULT_EPISODE_MAX_SHOTS };
+        });
+    }, [episodes, props.update]);
+
+    useEffect(() => {
+        if ((props.state.videoJobs || []).length) ensureVideoPolling(props.scriptId, config);
+    }, [config, ensureVideoPolling, props.scriptId, props.state.videoJobs]);
+
     const episodeShots = useMemo(
         () => props.state.shots.filter((shot) => shot.episode === episode),
         [episode, props.state.shots],
     );
-    const selected = episodeShots.find((shot) => shot.id === selectedId) || episodeShots[0] || null;
     const videoJobs = props.state.videoJobs || [];
-    const videoJobIds = videoJobs.map((job) => job.task.id).join("|");
+    const episodeMissing = missingVideoShots(props.state.shots, videoJobs, [episode]);
+    const anyMissing = missingVideoShots(props.state.shots, videoJobs).length > 0;
 
     const ensureModel = (model: string) => {
         if (!model || !isAiConfigReady(config, model)) {
@@ -74,34 +122,158 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         return true;
     };
 
-    const planEpisode = async () => {
+    const textsByEpisode = () =>
+        Object.fromEntries(episodes.map((item) => [item.number, item.text])) as Record<number, string>;
+
+    const startPlan = async (targets: number[]) => {
         if (!ensureModel(props.textModel)) return;
+        if (!targets.length) return;
+        void props.flushSave?.();
+        void runStoryboardPlan({
+            scriptId: props.scriptId,
+            episodes: targets,
+            texts: textsByEpisode(),
+            config,
+            model: props.textModel,
+            videoModel: props.videoModel,
+            skills: storyboardSkills,
+        }).then((result) => {
+            if (result.status === "stopped") {
+                message.info(t("productionStudio.storyboard.planStopped", { done: result.done }));
+                return;
+            }
+            if (result.failed && result.done) {
+                message.warning(
+                    t("productionStudio.storyboard.planPartial", { done: result.done, failed: result.failed }),
+                );
+                return;
+            }
+            if (result.failed) {
+                message.error(result.error || t("productionStudio.taskFailed"));
+                return;
+            }
+            message.success(t("productionStudio.storyboard.planAllDone", { count: result.done }));
+        });
+        message.success(t("productionStudio.storyboard.planStarted", { count: targets.length }));
+    };
+
+    const confirmPlan = (targets: number[]) => {
+        const existing = props.state.shots.filter((shot) => targets.includes(shot.episode));
+        const hasVideos = existing.some((shot) => shot.takes.some((take) => take.url?.trim() || take.storageKey?.trim()));
+        if (existing.length && hasVideos) {
+            modal.confirm({
+                title:
+                    targets.length > 1
+                        ? t("productionStudio.storyboard.replaceMany")
+                        : t("productionStudio.storyboard.replaceOne"),
+                content: t("productionStudio.storyboard.replaceHint"),
+                okText: t("productionStudio.storyboard.replan"),
+                cancelText: t("common.cancel"),
+                onOk: () => startPlan(targets),
+            });
+            return;
+        }
+        void startPlan(targets);
+    };
+
+    const planEpisode = () => {
         const text = episodes.find((item) => item.number === episode)?.text || "";
         if (!text.trim()) {
             message.error(t("productionStudio.storyboard.emptyEpisode"));
             return;
         }
-        await props.track(`plan:${episode}`, async () => {
-            const planned = await planEpisodeShots({
-                config,
-                model: props.textModel,
-                episode,
-                text,
-                state: { ...props.state, textModel: props.textModel, videoModel: props.videoModel },
-                skills: storyboardSkills,
-                onDelta: setPlanStream,
-            });
-            props.update((state) => ({
-                ...state,
-                shots: replaceEpisodeShots(state.shots, episode, planned),
-            }));
-            setPlanStream("");
-            setSelectedId(planned[0]?.id || null);
-            message.success(t("productionStudio.storyboard.planned", { count: planned.length }));
-        });
+        confirmPlan([episode]);
     };
 
-    /** Submit only — polling runs via the effect below so the task shows under the shot. */
+    const planAllEpisodes = () => {
+        const planned = new Set(props.state.shots.map((shot) => shot.episode));
+        const targets = episodes.map((item) => item.number).filter((item) => !planned.has(item));
+        if (!targets.length) {
+            message.info(t("productionStudio.storyboard.allPlanned"));
+            return;
+        }
+        const empty = targets.filter((item) => !(episodes.find((row) => row.number === item)?.text || "").trim());
+        if (empty.length === targets.length) {
+            message.error(t("productionStudio.storyboard.emptyEpisode"));
+            return;
+        }
+        confirmPlan(targets);
+    };
+
+    const openShotCountEditor = () => {
+        const draft: Record<string, number> = {};
+        for (const item of episodes) {
+            draft[String(item.number)] = episodeMaxShots(props.state, item.number);
+        }
+        setShotCountDraft(draft);
+        setShotCountAll(maxShots);
+        setShotCountEditorOpen(true);
+    };
+
+    const saveShotCountEditor = () => {
+        props.update((current) => {
+            const next = { ...current.maxShotsByEpisode };
+            for (const item of episodes) {
+                const key = String(item.number);
+                next[key] = clampEpisodeMaxShots(shotCountDraft[key] ?? episodeMaxShots(current, item.number));
+            }
+            return { ...current, maxShotsByEpisode: next };
+        });
+        setShotCountEditorOpen(false);
+    };
+
+    const addClip = () => {
+        const shot: ProductionShot = {
+            id: nanoid(10),
+            episode,
+            scene: "",
+            characters: [],
+            prompt: "",
+            subtitle: "",
+            duration: clipSeconds,
+            takes: [],
+            trimIn: 0,
+            include: true,
+        };
+        props.update((state) => ({
+            ...state,
+            shots: [...state.shots, shot].sort((a, b) => a.episode - b.episode),
+        }));
+    };
+
+    const startAutofill = (targets: number[]) => {
+        if (!ensureModel(props.videoModel)) return;
+        const missing = missingVideoShots(props.state.shots, videoJobs, targets);
+        if (!missing.length) {
+            message.info(t("productionStudio.storyboard.noMissingVideos"));
+            return;
+        }
+        void props.flushSave?.();
+        void runVideoAutofill({
+            scriptId: props.scriptId,
+            episodes: targets,
+            config,
+            model: props.videoModel,
+        }).then((result) => {
+            if (result.status === "stopped") {
+                message.info(t("productionStudio.storyboard.autofillStopped", { done: result.done, total: result.total }));
+                return;
+            }
+            if (result.failed) {
+                message.warning(
+                    t("productionStudio.storyboard.autofillPartial", {
+                        done: result.done,
+                        total: result.total,
+                        failed: result.failed,
+                    }),
+                );
+                return;
+            }
+            message.success(t("productionStudio.storyboard.autofillDone", { count: result.done }));
+        });
+        message.success(t("productionStudio.storyboard.autofillStarted", { count: missing.length }));
+    };
+
     const generateVideo = async (shot: ProductionShot) => {
         if (!ensureModel(props.videoModel)) return;
         if (videoJobs.some((job) => job.targets.some((target) => target.shotId === shot.id))) {
@@ -109,7 +281,19 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
             return;
         }
         const refs = shotReferences([shot], props.state.assets);
-        const urls = refs.map((asset) => resolvedAssetImageUrl(asset)).filter(Boolean);
+        const urls = (
+            await Promise.all(
+                refs.map(async (asset) => {
+                    const ref = resolvedShotAssetImageRef(asset, shot);
+                    if (!ref.url) return "";
+                    try {
+                        return await resolveProductionReferenceUrl(ref.storageKey, ref.url);
+                    } catch {
+                        return ref.url;
+                    }
+                }),
+            )
+        ).filter(Boolean);
         if (!urls.length) {
             message.warning(t("productionStudio.storyboard.needAssetImages"));
         }
@@ -156,241 +340,423 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                 videoJobs: [...(state.videoJobs || []), job],
             }));
             void props.flushSave?.();
+            ensureVideoPolling(props.scriptId, config);
             message.success(t("productionStudio.storyboard.videoSubmitted"));
         });
     };
 
-    // Poll persisted videoJobs: show progress under the shot until done/failed.
-    useEffect(() => {
-        if (!videoJobs.length) return;
-        let cancelled = false;
-
-        const pollOne = async (job: VideoJob) => {
-            const taskId = job.task.id;
-            if (pollingRef.current.has(taskId)) return;
-            pollingRef.current.add(taskId);
-            try {
-                const shotId = job.targets[0]?.shotId;
-                const shot = props.state.shots.find((item) => item.id === shotId);
-                const logTitle = shot ? `E${shot.episode} ${shot.scene || shot.id}`.trim() : taskId;
-                const check = await checkShotVideo(
-                    config,
-                    job.task,
-                    job.createdAt,
-                    props.state.edit.aspect,
-                    props.state.edit.resolution,
-                    { title: logTitle, prompt: shot?.videoPrompt || shot?.prompt || "" },
-                );
-                if (cancelled) return;
-                if (check.status === "pending") {
-                    props.jobProgress[taskId] = check.progress || 0;
-                    return;
-                }
-                props.update((state) => ({
-                    ...state,
-                    shots: state.shots.map((item) => {
-                        if (item.id !== shotId) return item;
-                        const takes = [...item.takes, check.take];
-                        return {
-                            ...item,
-                            takes,
-                            picked: takes.length - 1,
-                            include: true,
-                        };
-                    }),
-                    videoJobs: (state.videoJobs || []).filter((item) => item.task.id !== taskId),
-                }));
-                void props.flushSave?.();
-                message.success(t("productionStudio.storyboard.videoDone"));
-            } catch (error) {
-                if (cancelled) return;
-                if ((error as { name?: string })?.name === "AbortError") return;
-                if (error instanceof VideoJobError) {
-                    props.update((state) => ({
-                        ...state,
-                        videoJobs: (state.videoJobs || []).filter((item) => item.task.id !== taskId),
-                    }));
-                    void props.flushSave?.();
-                    message.error(error.message);
-                    return;
-                }
-                // Transient network blips — keep the job and retry next tick.
-            } finally {
-                pollingRef.current.delete(taskId);
-            }
-        };
-
-        const tick = () => {
-            for (const job of videoJobs) {
-                void pollOne(job);
-            }
-        };
-        tick();
-        const timer = window.setInterval(tick, POLL_INTERVAL_MS);
-        return () => {
-            cancelled = true;
-            window.clearInterval(timer);
-        };
-    }, [config, videoJobIds]);
-
     const jobForShot = (shotId: string) => videoJobs.find((job) => job.targets.some((target) => target.shotId === shotId));
 
+    const assembledVideoPrompt = (shot: ProductionShot) => {
+        const refs = shotReferences([shot], props.state.assets);
+        return segmentVideoPrompt({
+            shots: [shot],
+            references: refs,
+            assets: props.state.assets,
+            style: props.state.style,
+            rules: props.state.videoRules || "",
+            background: props.state.background || "",
+            aspect: props.state.edit.aspect,
+            resolution: props.state.edit.resolution,
+        });
+    };
+
     return (
-        <div className="flex h-full min-h-0 flex-col gap-3 lg:flex-row">
-            <aside className="flex w-full shrink-0 flex-col gap-3 lg:w-64">
-                <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-stone-500">{t("productionStudio.storyboard.episode")}</div>
+        <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 rounded-2xl border border-stone-200/80 p-3 dark:border-stone-700/80">
+                <div className="flex flex-wrap items-center gap-2">
                     <Select
-                        className="w-full"
+                        className="w-36"
+                        aria-label={t("productionStudio.storyboard.episode")}
                         value={episode}
                         options={(episodes.length ? episodes : [{ number: 1, title: "", text: "" }]).map((item) => ({
                             value: item.number,
-                            label: t("scriptsLibrary.episodes.item", { n: item.number }),
+                            label:
+                                planning && planJob?.episodes.includes(item.number)
+                                    ? t("productionStudio.storyboard.episodePlanning", { n: item.number })
+                                    : t("scriptsLibrary.episodes.item", { n: item.number }),
                         }))}
                         onChange={setEpisode}
+                    />
+                    <span className="text-xs text-stone-500">{t("productionStudio.storyboard.shotCount")}</span>
+                    <InputNumber
+                        min={1}
+                        max={40}
+                        className="w-20"
+                        value={maxShots}
+                        aria-label={t("productionStudio.storyboard.shotCount")}
+                        onChange={(value) =>
+                            props.update((state) => ({
+                                ...state,
+                                maxShotsByEpisode: {
+                                    ...state.maxShotsByEpisode,
+                                    [String(episode)]: clampEpisodeMaxShots(value ?? DEFAULT_EPISODE_MAX_SHOTS),
+                                },
+                            }))
+                        }
+                    />
+                    <Button onClick={openShotCountEditor}>{t("productionStudio.storyboard.setShotCounts")}</Button>
+                    <Select
+                        className="w-36"
+                        value={props.state.edit.aspect}
+                        aria-label={t("productionStudio.storyboard.aspect")}
+                        options={[
+                            { value: "16:9", label: t("productionStudio.storyboard.landscape") },
+                            { value: "9:16", label: t("productionStudio.storyboard.portrait") },
+                        ]}
+                        onChange={(aspect: EditAspect) =>
+                            props.update((state) => ({ ...state, edit: { ...state.edit, aspect } }))
+                        }
+                    />
+                    <Select
+                        className="w-28"
+                        value={props.state.edit.resolution ?? "720p"}
+                        aria-label={t("productionStudio.storyboard.resolution")}
+                        options={[
+                            { value: "720p", label: "720p" },
+                            { value: "1080p", label: "1080p" },
+                        ]}
+                        onChange={(resolution: "720p" | "1080p") =>
+                            props.update((state) => ({ ...state, edit: { ...state.edit, resolution } }))
+                        }
                     />
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <Button
                         type="primary"
                         icon={<Sparkles className="size-3.5" />}
-                        loading={props.busy.has(`plan:${episode}`)}
-                        onClick={() => void planEpisode()}
+                        loading={planning && planJob?.currentEpisode === episode}
+                        disabled={planning}
+                        onClick={planEpisode}
                     >
-                        {t("productionStudio.storyboard.plan")}
+                        {episodeShots.length ? t("productionStudio.storyboard.replan") : t("productionStudio.storyboard.plan")}
                     </Button>
-                    <InputNumber
-                        min={1}
-                        max={40}
-                        value={props.state.maxShots || 8}
-                        onChange={(value) =>
-                            props.update((state) => ({
-                                ...state,
-                                maxShots: Math.max(1, Math.min(40, Number(value) || 8)),
-                            }))
-                        }
-                    />
-                </div>
-                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-2xl border border-stone-200/80 p-2 dark:border-stone-700/80">
-                    {episodeShots.length ? (
-                        episodeShots.map((shot, index) => (
-                            <button
-                                key={shot.id}
-                                type="button"
-                                className={cn("mc-episode-nav-item", selected?.id === shot.id && "is-active")}
-                                onClick={() => setSelectedId(shot.id)}
-                            >
-                                <Clapperboard className="size-3.5 shrink-0" />
-                                <span className="min-w-0 flex-1 truncate font-medium">
-                                    #{index + 1} {shot.scene || t("productionStudio.storyboard.untitledShot")}
-                                </span>
-                                {jobForShot(shot.id) ? (
-                                    <LoaderCircle className="size-3.5 shrink-0 animate-spin opacity-70" />
-                                ) : shot.takes.length ? (
-                                    <span className="text-xs opacity-70">▶</span>
-                                ) : null}
-                            </button>
-                        ))
-                    ) : (
-                        <p className="px-2 py-6 text-center text-xs text-stone-500">{t("productionStudio.storyboard.emptyShots")}</p>
-                    )}
-                </div>
-            </aside>
-
-            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-stone-200/80 bg-white/70 p-4 dark:border-stone-700/80 dark:bg-stone-900/40">
-                {props.busy.has(`plan:${episode}`) && planStream ? (
-                    <pre className="mb-4 max-h-40 overflow-auto whitespace-pre-wrap rounded-xl border border-dashed border-stone-300 p-3 text-xs text-stone-500 dark:border-stone-600">
-                        {planStream}
-                    </pre>
-                ) : null}
-
-                {selected ? (
-                    <div className="space-y-4">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div>
-                                <div className="text-lg font-semibold">{selected.scene || t("productionStudio.storyboard.untitledShot")}</div>
-                                <div className="text-xs text-stone-500">
-                                    {t("productionStudio.storyboard.duration", { seconds: selected.duration })}
-                                    {selected.characters.length ? ` · ${selected.characters.join("、")}` : ""}
-                                </div>
-                            </div>
-                            <Button
-                                type="primary"
-                                icon={
-                                    props.busy.has(`video-submit:${selected.id}`) ? (
-                                        <LoaderCircle className="size-3.5 animate-spin" />
-                                    ) : (
-                                        <Video className="size-3.5" />
-                                    )
-                                }
-                                loading={props.busy.has(`video-submit:${selected.id}`)}
-                                disabled={Boolean(jobForShot(selected.id))}
-                                onClick={() => void generateVideo(selected)}
-                            >
-                                {t("productionStudio.storyboard.generateVideo")}
-                            </Button>
-                        </div>
-                        <div className="space-y-1.5">
-                            <div className="text-xs font-medium text-stone-500">{t("productionStudio.storyboard.scene")}</div>
-                            <Input
-                                value={selected.scene}
-                                onChange={(event) =>
-                                    props.update((state) => ({
-                                        ...state,
-                                        shots: state.shots.map((item) =>
-                                            item.id === selected.id ? { ...item, scene: event.target.value } : item,
-                                        ),
-                                    }))
-                                }
-                            />
-                        </div>
-                        <div className="space-y-1.5">
-                            <div className="text-xs font-medium text-stone-500">{t("productionStudio.storyboard.prompt")}</div>
-                            <Input.TextArea
-                                rows={10}
-                                value={selected.prompt}
-                                onChange={(event) =>
-                                    props.update((state) => ({
-                                        ...state,
-                                        shots: state.shots.map((item) =>
-                                            item.id === selected.id ? { ...item, prompt: event.target.value } : item,
-                                        ),
-                                    }))
-                                }
-                            />
-                        </div>
-
-                        {(() => {
-                            const job = jobForShot(selected.id);
-                            if (!job) return null;
-                            const progress = Number(props.jobProgress[job.task.id] || 0);
-                            return (
-                                <div className="space-y-2 rounded-xl border border-stone-200/80 bg-stone-50/80 p-3 dark:border-stone-700/80 dark:bg-stone-950/40">
-                                    <div className="flex items-center justify-between gap-2 text-sm">
-                                        <span className="inline-flex items-center gap-1.5 font-medium">
-                                            <LoaderCircle className="size-3.5 animate-spin" />
-                                            {t("productionStudio.storyboard.videoPolling")}
-                                        </span>
-                                        <span className="font-mono text-xs text-stone-500">#{job.task.id}</span>
-                                    </div>
-                                    <Progress percent={progress} size="small" status="active" />
-                                    <p className="text-xs text-stone-500">{t("productionStudio.storyboard.videoPollingHint")}</p>
-                                </div>
+                    <Button icon={<Clapperboard className="size-3.5" />} disabled={planning} onClick={planAllEpisodes}>
+                        {t("productionStudio.storyboard.planAll")}
+                    </Button>
+                    {planning ? (
+                        <Button icon={<Square className="size-3.5" />} onClick={() => stopStoryboardPlan(props.scriptId)}>
+                            {t("productionStudio.storyboard.stopPlan")}
+                        </Button>
+                    ) : null}
+                    <Button icon={<Plus className="size-3.5" />} onClick={addClip}>
+                        {t("productionStudio.storyboard.addClip", { seconds: clipSeconds })}
+                    </Button>
+                    <Button
+                        icon={<Video className="size-3.5" />}
+                        loading={autofilling && Boolean(autofillJob?.episodes.includes(episode))}
+                        disabled={!episodeMissing.length || autofilling}
+                        onClick={() => startAutofill([episode])}
+                    >
+                        {t("productionStudio.storyboard.autofillEpisode")}
+                    </Button>
+                    <Button
+                        icon={<Video className="size-3.5" />}
+                        disabled={!anyMissing || autofilling}
+                        onClick={() => {
+                            const numbers = episodes.map((item) => item.number).filter((number) =>
+                                missingVideoShots(props.state.shots, videoJobs, [number]).length,
                             );
-                        })()}
+                            setBatchAutofillEpisodes(numbers);
+                            setBatchAutofillOpen(true);
+                        }}
+                    >
+                        {t("productionStudio.storyboard.autofillBatch")}
+                    </Button>
+                    {autofilling ? (
+                        <Button icon={<Square className="size-3.5" />} onClick={() => stopVideoAutofill(props.scriptId)}>
+                            {t("productionStudio.storyboard.stopAutofill")}
+                        </Button>
+                    ) : null}
+                </div>
+                {planning ? (
+                    <p className="text-xs text-stone-500">
+                        {t("productionStudio.storyboard.planningProgress", {
+                            done: planJob?.done || 0,
+                            total: planJob?.episodes.length || 0,
+                            episode: planJob?.currentEpisode || episode,
+                        })}
+                    </p>
+                ) : null}
+                {autofilling ? (
+                    <p className="text-xs text-stone-500">
+                        {t("productionStudio.storyboard.autofillProgress", {
+                            done: autofillJob?.done || 0,
+                            total: autofillJob?.total || 0,
+                            failed: autofillJob?.failed || 0,
+                        })}
+                    </p>
+                ) : null}
+            </div>
 
-                        {selected.takes[selected.picked ?? selected.takes.length - 1] ? (
-                            <video
-                                className="max-h-80 w-full rounded-xl bg-black"
-                                src={selected.takes[selected.picked ?? selected.takes.length - 1]?.url}
-                                controls
-                            />
-                        ) : null}
-                    </div>
+            {planning && planJob?.stream ? (
+                <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-2xl border border-dashed border-stone-300 p-3 text-xs text-stone-500 dark:border-stone-600">
+                    {planJob.stream}
+                </pre>
+            ) : null}
+
+            <div className="space-y-3">
+                {episodeShots.length ? (
+                    episodeShots.map((shot, index) => {
+                        const job = jobForShot(shot.id);
+                        const picked = shot.picked ?? shot.takes.length - 1;
+                        const take = shot.takes[picked];
+                        const refs = shotReferences([shot], props.state.assets);
+                        const progress = job ? Number(videoProgress[job.task.id] || props.jobProgress[job.task.id] || 0) : 0;
+                        return (
+                            <article
+                                key={shot.id}
+                                className="grid gap-3 rounded-2xl border border-stone-200/80 bg-white/70 p-3 dark:border-stone-700/80 dark:bg-stone-900/40 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]"
+                            >
+                                <div className="flex min-w-0 flex-col gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-stone-800 font-mono text-xs text-white dark:bg-stone-200 dark:text-stone-900">
+                                            {String(index + 1).padStart(2, "0")}
+                                        </span>
+                                        <Input
+                                            className="min-w-0 flex-1"
+                                            value={shot.scene}
+                                            placeholder={t("productionStudio.storyboard.scene")}
+                                            onChange={(event) =>
+                                                props.update((state) => ({
+                                                    ...state,
+                                                    shots: state.shots.map((item) =>
+                                                        item.id === shot.id ? { ...item, scene: event.target.value } : item,
+                                                    ),
+                                                }))
+                                            }
+                                        />
+                                        <span className="rounded-md bg-stone-100 px-2 py-1 text-xs text-stone-500 dark:bg-stone-800">
+                                            {t("productionStudio.storyboard.duration", { seconds: shot.duration })}
+                                        </span>
+                                        <Button
+                                            danger
+                                            size="small"
+                                            icon={<Trash2 className="size-3.5" />}
+                                            onClick={() => {
+                                                props.update((state) => ({
+                                                    ...state,
+                                                    shots: state.shots.filter((item) => item.id !== shot.id),
+                                                    videoJobs: (state.videoJobs || []).filter(
+                                                        (item) => !item.targets.some((target) => target.shotId === shot.id),
+                                                    ),
+                                                }));
+                                            }}
+                                        />
+                                    </div>
+                                    {shot.characters.length ? (
+                                        <p className="text-xs text-stone-500">{shot.characters.join("、")}</p>
+                                    ) : null}
+                                    <Input.TextArea
+                                        rows={3}
+                                        value={shot.prompt}
+                                        placeholder={t("productionStudio.storyboard.prompt")}
+                                        onChange={(event) =>
+                                            props.update((state) => ({
+                                                ...state,
+                                                shots: state.shots.map((item) =>
+                                                    item.id === shot.id ? { ...item, prompt: event.target.value } : item,
+                                                ),
+                                            }))
+                                        }
+                                    />
+                                    <div className="text-xs font-medium text-stone-500">{t("productionStudio.storyboard.videoPrompt")}</div>
+                                    <Input.TextArea
+                                        rows={6}
+                                        className="font-mono text-xs"
+                                        value={shot.videoPrompt?.trim() ? shot.videoPrompt : assembledVideoPrompt(shot)}
+                                        onChange={(event) =>
+                                            props.update((state) => ({
+                                                ...state,
+                                                shots: state.shots.map((item) =>
+                                                    item.id === shot.id ? { ...item, videoPrompt: event.target.value } : item,
+                                                ),
+                                            }))
+                                        }
+                                    />
+                                    <div className="space-y-1.5">
+                                        <div className="text-xs font-medium text-stone-500">
+                                            {t("productionStudio.storyboard.references")} · {refs.length}
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                            {refs.map((asset) => {
+                                                const ref = resolvedShotAssetImageRef(asset, shot);
+                                                return (
+                                                    <div key={asset.id} className="w-16">
+                                                        <div className="flex h-16 items-center justify-center overflow-hidden rounded-md border border-stone-200 bg-stone-50 dark:border-stone-700 dark:bg-stone-950/40">
+                                                            {ref.url ? (
+                                                                <ProductionImage
+                                                                    storageKey={ref.storageKey}
+                                                                    url={ref.url}
+                                                                    alt={asset.name}
+                                                                    className="h-16 w-16"
+                                                                    preview
+                                                                />
+                                                            ) : null}
+                                                        </div>
+                                                        <p className="mt-0.5 truncate text-[10px] text-stone-500">{asset.name}</p>
+                                                    </div>
+                                                );
+                                            })}
+                                            {!refs.length ? (
+                                                <p className="text-xs text-stone-500">{t("productionStudio.storyboard.noReferences")}</p>
+                                            ) : null}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex flex-col gap-2">
+                                    <div className="text-xs font-medium text-stone-500">{t("productionStudio.storyboard.video")}</div>
+                                    <ProductionVideo
+                                        storageKey={take?.storageKey}
+                                        url={take?.url}
+                                        emptyLabel={t("productionStudio.storyboard.noVideo")}
+                                        loading={Boolean(job)}
+                                        loadingLabel={t("productionStudio.storyboard.videoPolling")}
+                                    />
+                                    {job ? (
+                                        <div className="space-y-1">
+                                            <Progress percent={progress} size="small" status="active" />
+                                            <p className="text-xs text-stone-500">{t("productionStudio.storyboard.videoPollingHint")}</p>
+                                        </div>
+                                    ) : null}
+                                    {shot.takes.length > 1 ? (
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {shot.takes.map((_, takeIndex) => (
+                                                <Button
+                                                    key={`${shot.id}-${takeIndex}`}
+                                                    size="small"
+                                                    type={picked === takeIndex ? "primary" : "default"}
+                                                    onClick={() =>
+                                                        props.update((state) => ({
+                                                            ...state,
+                                                            shots: state.shots.map((item) =>
+                                                                item.id === shot.id ? { ...item, picked: takeIndex } : item,
+                                                            ),
+                                                        }))
+                                                    }
+                                                >
+                                                    {t("productionStudio.storyboard.take", { n: takeIndex + 1 })}
+                                                </Button>
+                                            ))}
+                                        </div>
+                                    ) : null}
+                                    <Button
+                                        type={take ? "default" : "primary"}
+                                        icon={
+                                            props.busy.has(`video-submit:${shot.id}`) ? (
+                                                <LoaderCircle className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Video className="size-3.5" />
+                                            )
+                                        }
+                                        loading={props.busy.has(`video-submit:${shot.id}`)}
+                                        disabled={Boolean(job)}
+                                        onClick={() => void generateVideo(shot)}
+                                    >
+                                        {t("productionStudio.storyboard.generateVideo")}
+                                    </Button>
+                                </div>
+                            </article>
+                        );
+                    })
                 ) : (
-                    <p className="py-16 text-center text-sm text-stone-500">{t("productionStudio.storyboard.pickShot")}</p>
+                    <p className="py-16 text-center text-sm text-stone-500">{t("productionStudio.storyboard.emptyShots")}</p>
                 )}
             </div>
+
+            <Modal
+                open={shotCountEditorOpen}
+                title={t("productionStudio.storyboard.setShotCountsTitle")}
+                okText={t("productionStudio.save")}
+                cancelText={t("common.cancel")}
+                onOk={saveShotCountEditor}
+                onCancel={() => setShotCountEditorOpen(false)}
+            >
+                <div className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm text-stone-500">{t("productionStudio.storyboard.applyAll")}</span>
+                        <InputNumber
+                            min={1}
+                            max={40}
+                            className="w-20"
+                            value={shotCountAll}
+                            onChange={(value) => setShotCountAll(clampEpisodeMaxShots(value ?? DEFAULT_EPISODE_MAX_SHOTS))}
+                        />
+                        <Button
+                            onClick={() => {
+                                const next: Record<string, number> = {};
+                                const count = clampEpisodeMaxShots(shotCountAll);
+                                for (const item of episodes) next[String(item.number)] = count;
+                                setShotCountDraft(next);
+                            }}
+                        >
+                            {t("productionStudio.storyboard.apply")}
+                        </Button>
+                    </div>
+                    <div className="grid max-h-80 grid-cols-2 gap-2 overflow-y-auto">
+                        {episodes.map((item) => (
+                            <label
+                                key={item.number}
+                                className="flex items-center justify-between gap-2 rounded-md border border-stone-200 px-2 py-1.5 text-sm dark:border-stone-700"
+                            >
+                                <span>{t("scriptsLibrary.episodes.item", { n: item.number })}</span>
+                                <InputNumber
+                                    min={1}
+                                    max={40}
+                                    className="w-20"
+                                    value={shotCountDraft[String(item.number)] ?? episodeMaxShots(props.state, item.number)}
+                                    onChange={(value) =>
+                                        setShotCountDraft((current) => ({
+                                            ...current,
+                                            [String(item.number)]: clampEpisodeMaxShots(value ?? DEFAULT_EPISODE_MAX_SHOTS),
+                                        }))
+                                    }
+                                />
+                            </label>
+                        ))}
+                    </div>
+                </div>
+            </Modal>
+
+            <Modal
+                open={batchAutofillOpen}
+                title={t("productionStudio.storyboard.autofillBatchTitle")}
+                okText={t("productionStudio.storyboard.autofillBatchStart")}
+                cancelText={t("common.cancel")}
+                onOk={() => {
+                    startAutofill(batchAutofillEpisodes);
+                    setBatchAutofillOpen(false);
+                }}
+                onCancel={() => setBatchAutofillOpen(false)}
+            >
+                <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">
+                    {episodes.map((item) => {
+                        const missing = missingVideoShots(props.state.shots, videoJobs, [item.number]).length;
+                        return (
+                            <label key={item.number} className="flex items-center justify-between gap-2 text-sm">
+                                <Checkbox
+                                    checked={batchAutofillEpisodes.includes(item.number)}
+                                    disabled={!missing}
+                                    onChange={(event) =>
+                                        setBatchAutofillEpisodes((current) =>
+                                            event.target.checked
+                                                ? [...current, item.number]
+                                                : current.filter((number) => number !== item.number),
+                                        )
+                                    }
+                                >
+                                    {t("scriptsLibrary.episodes.item", { n: item.number })}
+                                </Checkbox>
+                                <span className="text-xs text-stone-500">
+                                    {missing
+                                        ? t("productionStudio.storyboard.missingClips", { count: missing })
+                                        : t("productionStudio.storyboard.noMissingVideos")}
+                                </span>
+                            </label>
+                        );
+                    })}
+                </div>
+            </Modal>
         </div>
     );
 }

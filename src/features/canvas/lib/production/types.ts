@@ -4,8 +4,36 @@ export type ProductionTab = "assets" | "storyboard" | "assemble";
 
 export type ProductionAssetKind = "character" | "scene" | "prop";
 
+/** Day/night plates or outfit A/B looks under one asset card. */
+export type AssetVariantSlot = "default" | "day" | "night" | "outfit_a" | "outfit_b";
+
+export type ProductionAssetVariant = {
+    id: string;
+    slot: AssetVariantSlot;
+    /** UI label, e.g. 日 / 夜 / 服装A */
+    label: string;
+    prompt: string;
+    evidence?: string;
+    episodeHint?: string;
+    candidates: string[];
+    candidateStorageKeys?: string[];
+    imageUrl?: string;
+    imageStorageKey?: string;
+    adoptedImageUrl?: string;
+    adoptedStorageKey?: string;
+    localAssetId?: string;
+};
+
 /** Standalone image prompt written by a bound breakdown skill; used as-is when present. */
 type BreakdownImagePrompt = { imagePrompt?: string };
+
+/** Second look only when change is necessary, obvious, and explicitly written. */
+export type BreakdownOutfit = {
+    label: string;
+    styling: string;
+    evidence: string;
+    episodes: number[];
+};
 
 export type BreakdownCharacter = BreakdownImagePrompt & {
     name: string;
@@ -14,6 +42,7 @@ export type BreakdownCharacter = BreakdownImagePrompt & {
     styling: string;
     voice?: string;
     episodes: number[];
+    outfits?: BreakdownOutfit[];
 };
 
 export type BreakdownScene = BreakdownImagePrompt & {
@@ -46,9 +75,18 @@ export type ProductionAsset = {
     ratio?: string;
     voice?: string;
     candidates: string[];
+    candidateStorageKeys?: string[];
     imageUrl?: string;
+    imageStorageKey?: string;
     adoptedImageUrl?: string;
+    adoptedStorageKey?: string;
     localAssetId?: string;
+    /**
+     * Day/night or outfit looks. Legacy saves omit this — helpers wrap the
+     * root image fields into a single variant on read.
+     */
+    variants?: ProductionAssetVariant[];
+    selectedVariantId?: string;
 };
 
 export type ShotTake = {
@@ -98,6 +136,8 @@ export type ProductionState = {
     videoModel: string;
     textModel: string;
     maxShots?: number;
+    /** Per-episode fixed shot count. Keys are episode numbers. */
+    maxShotsByEpisode?: Record<string, number>;
     breakdown?: ScriptBreakdown;
     assets: ProductionAsset[];
     shots: ProductionShot[];

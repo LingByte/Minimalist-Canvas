@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { App, Input, Spin } from "antd";
-import { ArrowRight, Clapperboard, Film, Images, Search } from "lucide-react";
+import { App, Button, Input, Spin } from "antd";
+import { ArrowRight, Clapperboard, Film, FolderOpen, Images, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { productionStats } from "@canvas/lib/production/defaults";
+import { openProductionFolder, openProductionsFolder } from "@canvas/lib/production/production-folder";
 import type { ProductionStats } from "@canvas/lib/production/types";
+import { isTauri } from "@canvas/services/fs-store";
 import { peekProductionState } from "@canvas/stores/use-production-store";
 import { useScriptStore } from "@canvas/stores/use-script-store";
 import { EmptyState } from "@canvas/components/ui/empty-state";
@@ -75,9 +77,26 @@ export default function ProductionPage() {
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-800 dark:text-stone-100">
             <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:py-8">
                 <div className="mx-auto max-w-5xl space-y-6">
-                    <div>
-                        <h1 className="text-2xl font-semibold tracking-tight">{t("productionStudio.title")}</h1>
-                        <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{t("productionStudio.subtitle")}</p>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <h1 className="text-2xl font-semibold tracking-tight">{t("productionStudio.title")}</h1>
+                            <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{t("productionStudio.subtitle")}</p>
+                            {isTauri() ? (
+                                <p className="mt-1 text-xs text-stone-400">{t("productionStudio.folderHint")}</p>
+                            ) : null}
+                        </div>
+                        {isTauri() ? (
+                            <Button
+                                icon={<FolderOpen className="size-3.5" />}
+                                onClick={() => {
+                                    void openProductionsFolder().catch((error) => {
+                                        message.error(error instanceof Error ? error.message : t("productionStudio.openFolderFailed"));
+                                    });
+                                }}
+                            >
+                                {t("productionStudio.openProductionsFolder")}
+                            </Button>
+                        ) : null}
                     </div>
 
                     <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -132,33 +151,46 @@ export default function ProductionPage() {
                                 const stats = statsById[script.id] || productionStats(null);
                                 return (
                                     <li key={script.id}>
-                                        <button
-                                            type="button"
-                                            className="group flex h-full min-h-[9rem] w-full flex-col gap-3 rounded-2xl border border-stone-200/80 bg-white/80 p-4 text-left transition hover:border-stone-300 dark:border-stone-700/80 dark:bg-stone-900/50 dark:hover:border-stone-600"
-                                            onClick={() => navigate(`/production/${script.id}`)}
-                                        >
-                                            <span className="flex size-10 items-center justify-center rounded-xl bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300">
-                                                <Clapperboard className="size-5" />
-                                            </span>
-                                            <span className="min-w-0 space-y-1">
-                                                <span className="line-clamp-2 block text-base font-semibold leading-snug">
-                                                    {script.title}
+                                        <div className="group flex h-full min-h-[9rem] w-full flex-col gap-3 rounded-2xl border border-stone-200/80 bg-white/80 p-4 text-left transition hover:border-stone-300 dark:border-stone-700/80 dark:bg-stone-900/50 dark:hover:border-stone-600">
+                                            <button type="button" className="flex flex-1 flex-col gap-3 text-left" onClick={() => navigate(`/production/${script.id}`)}>
+                                                <span className="flex size-10 items-center justify-center rounded-xl bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300">
+                                                    <Clapperboard className="size-5" />
                                                 </span>
-                                                <span className="block text-xs text-stone-500">
-                                                    {formatUpdatedAt(script.updatedAt)} · {t(`scriptsLibrary.sources.${script.source}`)}
+                                                <span className="min-w-0 space-y-1">
+                                                    <span className="line-clamp-2 block text-base font-semibold leading-snug">
+                                                        {script.title}
+                                                    </span>
+                                                    <span className="block text-xs text-stone-500">
+                                                        {formatUpdatedAt(script.updatedAt)} · {t(`scriptsLibrary.sources.${script.source}`)}
+                                                    </span>
+                                                    <span className="block text-xs text-stone-500">
+                                                        {t("productionStudio.cardStats", {
+                                                            assets: `${stats.assetReady}/${stats.assetTotal}`,
+                                                            shots: `${stats.shotReady}/${stats.shotTotal}`,
+                                                        })}
+                                                    </span>
                                                 </span>
-                                                <span className="block text-xs text-stone-500">
-                                                    {t("productionStudio.cardStats", {
-                                                        assets: `${stats.assetReady}/${stats.assetTotal}`,
-                                                        shots: `${stats.shotReady}/${stats.shotTotal}`,
-                                                    })}
+                                                <span className="mt-auto flex items-center justify-end gap-1 pt-1 text-xs font-medium text-stone-500 group-hover:text-stone-800 dark:group-hover:text-stone-100">
+                                                    {t("productionStudio.open")}
+                                                    <ArrowRight className="size-3.5" />
                                                 </span>
-                                            </span>
-                                            <span className="mt-auto flex items-center justify-end gap-1 pt-1 text-xs font-medium text-stone-500 group-hover:text-stone-800 dark:group-hover:text-stone-100">
-                                                {t("productionStudio.open")}
-                                                <ArrowRight className="size-3.5" />
-                                            </span>
-                                        </button>
+                                            </button>
+                                            {isTauri() ? (
+                                                <Button
+                                                    size="small"
+                                                    icon={<FolderOpen className="size-3.5" />}
+                                                    onClick={() => {
+                                                        void openProductionFolder(script.id).catch((error) => {
+                                                            message.error(
+                                                                error instanceof Error ? error.message : t("productionStudio.openFolderFailed"),
+                                                            );
+                                                        });
+                                                    }}
+                                                >
+                                                    {t("productionStudio.openFolder")}
+                                                </Button>
+                                            ) : null}
+                                        </div>
                                     </li>
                                 );
                             })}

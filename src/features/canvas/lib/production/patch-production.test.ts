@@ -77,4 +77,15 @@ describe("patchProductionAssetImage", () => {
         expect(getProduction).not.toHaveBeenCalled();
         expect(liveState?.assets[0]?.imageUrl).toBe("https://x/b.png");
     });
+
+    it("stores the local storage key with a generated image", async () => {
+        const { patchProductionAssetImage } = await import("./patch-production");
+        liveScriptId = "s1";
+        liveState = { assets: [{ id: "a1", candidates: [] }] };
+
+        await patchProductionAssetImage("s1", "a1", "https://x/c.png", undefined, "image:c");
+
+        expect(liveState?.assets[0]?.imageUrl).toBe("https://x/c.png");
+        expect((liveState?.assets[0] as { imageStorageKey?: string } | undefined)?.imageStorageKey).toBe("image:c");
+    });
 });

@@ -101,8 +101,20 @@ export const useAssetStore = create<AssetStore>()(
             cleanupImages: (extra) => {
                 window.setTimeout(async () => {
                     const { useCanvasStore } = await import("@canvas/stores/canvas/use-canvas-store");
-                    await cleanupUnusedImages({ assets: get().assets, projects: useCanvasStore.getState().projects, extra });
-                    await cleanupUnusedMedia({ assets: get().assets, projects: useCanvasStore.getState().projects, extra });
+                    const { listProductionRecords } = await import("@canvas/lib/production/repository");
+                    const productions = await listProductionRecords().catch(() => []);
+                    await cleanupUnusedImages({
+                        assets: get().assets,
+                        projects: useCanvasStore.getState().projects,
+                        productions,
+                        extra,
+                    });
+                    await cleanupUnusedMedia({
+                        assets: get().assets,
+                        projects: useCanvasStore.getState().projects,
+                        productions,
+                        extra,
+                    });
                 }, 0);
             },
         }),

@@ -4,9 +4,11 @@ import { Download, Film } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { exportAssembledVideo, includedShotTakes } from "@canvas/lib/production/assemble-export";
-import type { ProductionPanelProps } from "@canvas/lib/production/types";
+import { productionTakeBytes, resolveProductionVideoUrl } from "@canvas/lib/production/production-media";
+import type { ProductionPanelProps, ShotTake } from "@canvas/lib/production/types";
 import { isTauri } from "@canvas/services/fs-store";
 import { EmptyState } from "@canvas/components/ui/empty-state";
+import { ProductionVideo } from "./production-media";
 
 export function ProductionAssemblePanel(props: ProductionPanelProps) {
     const { t } = useTranslation();
@@ -16,10 +18,13 @@ export function ProductionAssemblePanel(props: ProductionPanelProps) {
     const [exporting, setExporting] = useState(false);
     const [exportHint, setExportHint] = useState("");
 
-    const downloadTake = async (url: string, name: string) => {
+    const downloadTake = async (take: ShotTake, name: string) => {
         try {
-            const response = await fetch(url);
-            const blob = await response.blob();
+            const local = await productionTakeBytes(take);
+            const src = local ? URL.createObjectURL(local) : await resolveProductionVideoUrl(take.storageKey, take.url);
+            const response = await fetch(src);
+            const blob = local || (await response.blob());
+            if (local) URL.revokeObjectURL(src);
             const objectUrl = URL.createObjectURL(blob);
             const anchor = document.createElement("a");
             anchor.href = objectUrl;
@@ -133,14 +138,20 @@ export function ProductionAssemblePanel(props: ProductionPanelProps) {
                                     {take ? (
                                         <Button
                                             icon={<Download className="size-3.5" />}
-                                            onClick={() => void downloadTake(take.url, `ep${shot.episode}-shot${index + 1}`)}
+                                            onClick={() => void downloadTake(take, `ep${shot.episode}-shot${index + 1}`)}
                                         >
                                             {t("productionStudio.assemble.download")}
                                         </Button>
                                     ) : null}
                                 </div>
                             </div>
-                            {take ? <video className="max-h-64 w-full rounded-xl bg-black" src={take.url} controls /> : null}
+                            {take ? (
+                                <ProductionVideo
+                                    storageKey={take.storageKey}
+                                    url={take.url}
+                                    emptyLabel={t("productionStudio.storyboard.noVideo")}
+                                />
+                            ) : null}
                             {shot.takes.length > 1 ? (
                                 <div className="mt-3 flex flex-wrap gap-2">
                                     {shot.takes.map((item, takeIndex) => (

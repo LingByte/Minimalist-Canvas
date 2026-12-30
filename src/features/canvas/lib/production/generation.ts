@@ -18,14 +18,14 @@ import {
     syncProductionImageGenerationAsset,
     syncProductionVideoGenerationAsset,
 } from "@canvas/services/generation-asset-sync";
-import { uploadImage } from "@canvas/services/image-storage";
 import type { AiConfig } from "@canvas/stores/use-config-store";
 import type { ReferenceImage } from "@canvas/types/image";
 
+import { persistProductionImage, persistProductionVideo } from "./production-media";
 import { productionClipSeconds, videoFrameSize } from "./prompts";
 import type { EditAspect, ShotTake } from "./types";
 
-export const ASSET_IMAGE_CONCURRENCY = 1;
+export const ASSET_IMAGE_CONCURRENCY = 5;
 export const VIDEO_JOB_DEADLINE_SECONDS = 60 * 60;
 
 export class VideoJobError extends Error {}
@@ -104,7 +104,7 @@ export async function generateAssetImage(params: {
         mode: "production",
         count: 1,
         images: refs.map((item) => item.url).filter((url): url is string => Boolean(url)),
-        ratio: size === "1792x1024" ? "16:9" : size === "1024x1024" ? "1:1" : "9:16",
+        ratio: size === "1024x1792" ? "9:16" : size === "1024x1024" ? "1:1" : "16:9",
     });
 
     try {
@@ -118,11 +118,11 @@ export async function generateAssetImage(params: {
         let url = dataUrl;
         let storageKey: string | undefined;
         try {
-            const uploaded = await uploadImage(dataUrl);
-            url = uploaded.url || dataUrl;
-            storageKey = uploaded.storageKey;
+            const persisted = await persistProductionImage(dataUrl);
+            url = persisted.url || dataUrl;
+            storageKey = persisted.storageKey;
         } catch {
-            // Keep the inline data URL when cloud upload is unavailable.
+            // Keep the inline data URL when local save / cloud upload is unavailable.
         }
         await ignoreLogError(() =>
             syncProductionImageGenerationAsset({
@@ -266,7 +266,13 @@ export async function checkShotVideo(
         return { status: "pending", progress: state.progress };
     }
     if (state.result?.url) {
-        const take: ShotTake = { url: state.result.url, storageKey: "", taskId: task.id };
+        let take: ShotTake = { url: state.result.url, storageKey: "", taskId: task.id };
+        try {
+            const persisted = await persistProductionVideo(state.result.url);
+            take = { url: persisted.url, storageKey: persisted.storageKey, taskId: task.id };
+        } catch {
+            // Keep the upstream URL if local persist fails; the editor can retry later.
+        }
         await ignoreLogError(() =>
             syncProductionVideoGenerationAsset({
                 clientId: logClientId,
@@ -283,8 +289,13 @@ export async function checkShotVideo(
         return { status: "done", take };
     }
     if (state.result?.blob) {
-        const url = URL.createObjectURL(state.result.blob);
-        const take: ShotTake = { url, storageKey: "", taskId: task.id };
+        let take: ShotTake;
+        try {
+            const persisted = await persistProductionVideo(state.result.blob);
+            take = { url: persisted.url, storageKey: persisted.storageKey, taskId: task.id };
+        } catch {
+            take = { url: URL.createObjectURL(state.result.blob), storageKey: "", taskId: task.id };
+        }
         await ignoreLogError(() =>
             syncProductionVideoGenerationAsset({
                 clientId: logClientId,
@@ -293,7 +304,8 @@ export async function checkShotVideo(
                 model: task.model,
                 taskId: task.id,
                 status: "success",
-                url,
+                url: take.url,
+                storageKey: take.storageKey || undefined,
                 config: logConfig,
             }),
         );

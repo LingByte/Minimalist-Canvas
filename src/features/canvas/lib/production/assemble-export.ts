@@ -7,7 +7,9 @@ import { nanoid } from "nanoid";
 
 import { isTauri, storageRoot } from "@canvas/services/fs-store";
 
-import type { ProductionShot } from "./types";
+import { getMediaBlob } from "@canvas/services/file-storage";
+
+import type { ProductionShot, ShotTake } from "./types";
 
 export type AssembleExportProgress = {
     phase: "ensureFfmpeg" | "downloadClips" | "pickOutput" | "concat" | "done";
@@ -15,7 +17,12 @@ export type AssembleExportProgress = {
     total?: number;
 };
 
-async function fetchClipBytes(url: string): Promise<Uint8Array> {
+async function fetchClipBytes(take: ShotTake): Promise<Uint8Array> {
+    if (take.storageKey) {
+        const blob = await getMediaBlob(take.storageKey);
+        if (blob) return new Uint8Array(await blob.arrayBuffer());
+    }
+    const url = take.url;
     if (/^https?:\/\//i.test(url)) {
         const response = await tauriFetch(url);
         if (!response.ok) throw new Error(`Failed to download clip (${response.status})`);
@@ -65,7 +72,7 @@ export async function exportAssembledVideo(params: {
     try {
         params.onProgress?.({ phase: "downloadClips", current: 0, total: clips.length });
         for (let index = 0; index < clips.length; index += 1) {
-            const bytes = await fetchClipBytes(clips[index].take.url);
+            const bytes = await fetchClipBytes(clips[index].take);
             const path = await join(workRoot, `clip-${String(index + 1).padStart(3, "0")}.mp4`);
             await writeFile(path, bytes);
             inputPaths.push(path);

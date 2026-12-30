@@ -27,7 +27,7 @@ describe("overseas asset breakdown skill", () => {
         expect(skillCategory(skill)).toBe("short-drama");
     });
 
-    it("sends the full skill and keeps English prompts on the asset cards", async () => {
+    it("sends the full skill and builds Chinese 16:9 sheet prompts", async () => {
         const imagePrompt = "full-body front character reference, a man in a denim jacket";
         ask.mockResolvedValueOnce(
             JSON.stringify({ characters: [{ name: "Jack", role: "男主", appearance: "北美", styling: "牛仔外套", voice: "青年男生，中音，利落，语速中等", imagePrompt, episodes: [1] }] }),
@@ -39,7 +39,12 @@ describe("overseas asset breakdown skill", () => {
         expect(sent(1)[1]).toContain("牛仔外套");
         expect(result.characters).toHaveLength(1);
         expect(result.characters[0].episodes).toEqual([1, 3]);
-        expect(syncAssetsFromBreakdown(result, [], DEFAULT_STYLE)[0].prompt).toBe(imagePrompt);
+        const prompt = syncAssetsFromBreakdown(result, [], DEFAULT_STYLE)[0].prompt;
+        expect(prompt).toContain("角色设定图：Jack");
+        expect(prompt).toContain("横屏16:9");
+        expect(prompt).toContain("四视图定妆（一张脸部细节图加三个全身三视图）");
+        expect(prompt).not.toBe(imagePrompt);
+        expect(syncAssetsFromBreakdown(result, [], DEFAULT_STYLE)[0].ratio).toBe("16:9");
     });
 
     it("leaves the default breakdown unchanged", async () => {

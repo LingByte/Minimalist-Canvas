@@ -1,12 +1,24 @@
+import { ensureAssetVariants, resolvedAssetImageUrl } from "./asset-variants";
 import { isLegacyProductionStyle } from "./assets-from-breakdown";
 import {
     DEFAULT_STYLE,
     DEFAULT_VIDEO_RULES,
 } from "./prompts";
+import { DEFAULT_EPISODE_MAX_SHOTS, migrateLegacyMaxShots } from "./storyboard-shots";
 import type { ProductionState, ProductionStats, ScriptBreakdown } from "./types";
 
 export function emptyBreakdown(): ScriptBreakdown {
     return { characters: [], scenes: [], props: [] };
+}
+
+/** True when a production record still has breakdown, assets, or shots worth keeping. */
+export function productionStateHasContent(state: Pick<ProductionState, "assets" | "shots" | "breakdown"> | null | undefined) {
+    if (!state) return false;
+    if ((state.assets?.length || 0) > 0 || (state.shots?.length || 0) > 0) return true;
+    const breakdown = state.breakdown;
+    return Boolean(
+        (breakdown?.characters?.length || 0) + (breakdown?.scenes?.length || 0) + (breakdown?.props?.length || 0),
+    );
 }
 
 export function createEmptyProductionState(partial?: Partial<ProductionState>): ProductionState {
@@ -26,7 +38,7 @@ export function createEmptyProductionState(partial?: Partial<ProductionState>): 
         imageModel: "",
         videoModel: "",
         textModel: "",
-        maxShots: 8,
+        maxShots: DEFAULT_EPISODE_MAX_SHOTS,
         breakdown: emptyBreakdown(),
         assets: [],
         shots: [],
@@ -52,7 +64,19 @@ export function normalizeProductionState(raw: unknown): ProductionState | null {
         imageModel: typeof row.imageModel === "string" ? row.imageModel : "",
         videoModel: typeof row.videoModel === "string" ? row.videoModel : "",
         textModel: typeof row.textModel === "string" ? row.textModel : "",
-        maxShots: typeof row.maxShots === "number" && row.maxShots > 0 ? Math.min(40, row.maxShots) : 8,
+        maxShots: migrateLegacyMaxShots(
+            typeof row.maxShots === "number" ? row.maxShots : undefined,
+            Array.isArray(row.shots) ? row.shots.length : 0,
+            Boolean(row.maxShotsByEpisode && Object.keys(row.maxShotsByEpisode).length),
+        ),
+        maxShotsByEpisode:
+            row.maxShotsByEpisode && typeof row.maxShotsByEpisode === "object"
+                ? Object.fromEntries(
+                      Object.entries(row.maxShotsByEpisode)
+                          .map(([key, value]) => [key, migrateLegacyMaxShots(Number(value), 1, true)])
+                          .filter(([, value]) => Number(value) > 0),
+                  )
+                : undefined,
         breakdown:
             row.breakdown && typeof row.breakdown === "object"
                 ? {
@@ -61,7 +85,7 @@ export function normalizeProductionState(raw: unknown): ProductionState | null {
                       props: Array.isArray(row.breakdown.props) ? row.breakdown.props : [],
                   }
                 : emptyBreakdown(),
-        assets: Array.isArray(row.assets) ? row.assets : [],
+        assets: Array.isArray(row.assets) ? row.assets.map((asset) => ensureAssetVariants(asset)) : [],
         shots: Array.isArray(row.shots) ? row.shots : [],
         videoJobs: Array.isArray(row.videoJobs) ? row.videoJobs : [],
         edit: {
@@ -78,7 +102,7 @@ export function productionStats(state: ProductionState | null | undefined): Prod
     const shots = state?.shots || [];
     return {
         assetTotal: assets.length,
-        assetReady: assets.filter((asset) => Boolean(asset.imageUrl || asset.adoptedImageUrl)).length,
+        assetReady: assets.filter((asset) => Boolean(resolvedAssetImageUrl(asset))).length,
         shotTotal: shots.length,
         shotReady: shots.filter((shot) => (shot.takes?.length || 0) > 0).length,
     };

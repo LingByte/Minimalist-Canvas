@@ -41,6 +41,15 @@ describe("regression: zh/en i18n parity", () => {
             expect(wmEn.has(key), `missing en ${key}`).toBe(true);
         }
 
+        const studioZh = leafKeys((zh as { productionStudio: unknown }).productionStudio, "productionStudio");
+        const studioEn = new Set(leafKeys((en as { productionStudio: unknown }).productionStudio, "productionStudio"));
+        for (const key of studioZh) {
+            expect(studioEn.has(key), `missing en ${key}`).toBe(true);
+        }
+        for (const key of studioEn) {
+            expect(studioZh.includes(key), `missing zh ${key}`).toBe(true);
+        }
+
         for (const key of [
             "home.productName",
             "home.aerisTagline",

@@ -1,6 +1,7 @@
 import type { BuiltinSkill } from "@canvas/lib/agent/builtin-skills";
 import { buildGenerationConfig } from "@canvas/lib/canvas/canvas-generation-helpers";
 import { skillInstructionBlock } from "@canvas/lib/skill-slots/resolve";
+import { agentErrorMessage, isRetryableAgentError } from "@canvas/services/api/agent-request-retry";
 import { requestImageQuestion, type AiTextMessage } from "@canvas/services/api/image";
 import type { AiConfig } from "@canvas/stores/use-config-store";
 import { nanoid } from "nanoid";
@@ -14,6 +15,7 @@ import {
     storyboardPrompt,
     storyboardSystemPrompt,
 } from "./prompts";
+import { episodeMaxShots } from "./storyboard-shots";
 import type { ProductionAsset, ProductionShot, ProductionState } from "./types";
 
 type PlannedShot = {
@@ -26,6 +28,31 @@ type PlannedShot = {
     subtitle?: string;
 };
 
+export const STORYBOARD_PLAN_MAX_ATTEMPTS = 3;
+const PLAN_RETRY_BASE_MS = 800;
+
+function isAbortError(error: unknown) {
+    return Boolean(error && typeof error === "object" && (error as { name?: string }).name === "AbortError");
+}
+
+function wait(ms: number, signal?: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new DOMException("Aborted", "AbortError"));
+            return;
+        }
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
 export async function planEpisodeShots(params: {
     config: AiConfig;
     model: string;
@@ -35,9 +62,11 @@ export async function planEpisodeShots(params: {
     skills?: BuiltinSkill[];
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
+    onRetry?: (attempt: number) => void;
+    retryDelayMs?: number;
 }): Promise<ProductionShot[]> {
     const clipSeconds = productionClipSeconds(params.state.videoModel || params.model);
-    const maxShots = Math.max(1, Math.min(40, params.state.maxShots || 8));
+    const maxShots = episodeMaxShots(params.state, params.episode);
     const config = buildGenerationConfig(
         { ...params.config, textModel: params.model, model: params.model },
         undefined,
@@ -59,15 +88,31 @@ export async function planEpisodeShots(params: {
             content: bound ? `${storyboardBoundOutput(clipSeconds)}\n\n${userBody}` : userBody,
         },
     ];
-    const raw = await requestImageQuestion(config, messages, (delta) => params.onDelta?.(delta), {
-        signal: params.signal,
-    });
-    const parsed = parseJsonReply<PlannedShot[]>(raw);
-    if (!Array.isArray(parsed)) throw new Error("storyboard plan is not an array");
-    return parsed
-        .slice(0, maxShots)
-        .map((item) => plannedToShot(item, params.episode, clipSeconds, params.state.assets))
-        .filter((shot) => shot.prompt.trim() || shot.scene.trim());
+
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= STORYBOARD_PLAN_MAX_ATTEMPTS; attempt += 1) {
+        if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        try {
+            const raw = await requestImageQuestion(config, messages, (delta) => params.onDelta?.(delta), {
+                signal: params.signal,
+            });
+            const parsed = parseJsonReply<PlannedShot[]>(raw);
+            if (!Array.isArray(parsed)) throw new Error("storyboard plan is not an array");
+            return parsed
+                .slice(0, maxShots)
+                .map((item) => plannedToShot(item, params.episode, clipSeconds, params.state.assets))
+                .filter((shot) => shot.prompt.trim() || shot.scene.trim());
+        } catch (error) {
+            lastError = error;
+            if (isAbortError(error) || attempt >= STORYBOARD_PLAN_MAX_ATTEMPTS) throw error;
+            const retryable = isRetryableAgentError(error) || /json|array|parse/i.test(agentErrorMessage(error));
+            if (!retryable) throw error;
+            params.onRetry?.(attempt + 1);
+            params.onDelta?.("");
+            await wait((params.retryDelayMs ?? PLAN_RETRY_BASE_MS) * 2 ** (attempt - 1), params.signal);
+        }
+    }
+    throw lastError instanceof Error ? lastError : new Error(agentErrorMessage(lastError) || "storyboard plan failed");
 }
 
 function plannedToShot(

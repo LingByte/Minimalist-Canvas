@@ -224,7 +224,11 @@ function fsCollection(name: string, mode: StoreMode, gated: boolean): KvStore & 
                 }
                 const file = entryFileName(key);
                 const text = mode === "raw" ? String(value) : JSON.stringify(value);
-                await writeText(await joinPath(dir, file), text);
+                const path = await joinPath(dir, file);
+                const tmp = `${path}.tmp`;
+                await writeText(tmp, text);
+                const { rename } = await fs();
+                await rename(tmp, path);
                 await persistEntry(key, file, undefined, encoder.encode(text).byteLength);
                 return value;
             });

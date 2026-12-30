@@ -4,8 +4,13 @@ import { buildGenerationConfig } from "@canvas/lib/canvas/canvas-generation-help
 import { joinEpisodes, splitEpisodes } from "@canvas/lib/scripts/episode-parse";
 import { skillInstructionBlock } from "@canvas/lib/skill-slots/resolve";
 import { requestImageQuestion, type AiTextMessage } from "@canvas/services/api/image";
+import {
+    agentErrorMessage,
+    isRetryableAgentError,
+} from "@canvas/services/api/agent-request-retry";
 import type { AiConfig } from "@canvas/stores/use-config-store";
 
+import { clampCharacterOutfits } from "./asset-variants";
 import { OVERSEAS_EPISODES_PER_PASS, overseasBreakdownPrompt } from "./overseas-breakdown";
 import { parseJsonReply } from "./parse-json";
 import { SCREENWRITER_SYSTEM, breakdownPrompt } from "./prompts";
@@ -17,6 +22,10 @@ import type {
 } from "./types";
 
 const EPISODES_PER_PASS = 5;
+export const BREAKDOWN_MAX_ATTEMPTS = 3;
+const BREAKDOWN_RETRY_BASE_MS = 800;
+const JSON_REPAIR =
+    "只输出一个合法 JSON 对象，不要 markdown，不要解释。字段：characters、scenes、props。";
 
 function breakdownKey(value: string) {
     return value
@@ -51,6 +60,14 @@ function mergeInto<T extends { episodes: number[] }>(list: T[], incoming: unknow
             const existingFields = existing as Record<string, unknown>;
             for (const [field, value] of Object.entries(incomingFields)) {
                 if (field === "episodes") continue;
+                if (field === "outfits") {
+                    const incomingOutfits = clampCharacterOutfits(value as BreakdownCharacter["outfits"]);
+                    const currentOutfits = clampCharacterOutfits(existingFields.outfits as BreakdownCharacter["outfits"]);
+                    if (incomingOutfits.length >= 2 && currentOutfits.length < 2) {
+                        existingFields.outfits = incomingOutfits;
+                    }
+                    continue;
+                }
                 if (typeof value !== "string" || !value.trim()) continue;
                 const current = existingFields[field];
                 if (typeof current === "string" && current.trim()) continue;
@@ -97,6 +114,79 @@ async function askText(input: {
     return requestImageQuestion(config, messages, (delta) => input.onDelta?.(delta), { signal: input.signal });
 }
 
+function wait(ms: number, signal?: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new DOMException("Aborted", "AbortError"));
+            return;
+        }
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
+function isAbortError(error: unknown) {
+    return Boolean(error && typeof error === "object" && (error as { name?: string }).name === "AbortError");
+}
+
+async function askBreakdownBatch(input: {
+    config: AiConfig;
+    model: string;
+    system: string;
+    user: string;
+    signal?: AbortSignal;
+    onDelta?: (text: string) => void;
+}): Promise<Partial<ScriptBreakdown>> {
+    const ask = (user: string) =>
+        askText({
+            config: input.config,
+            model: input.model,
+            system: input.system,
+            user,
+            signal: input.signal,
+            onDelta: input.onDelta,
+        });
+    const raw = await ask(input.user);
+    try {
+        return parseJsonReply<Partial<ScriptBreakdown>>(raw);
+    } catch {
+        const repaired = await ask(`${input.user}\n\n${JSON_REPAIR}`);
+        return parseJsonReply<Partial<ScriptBreakdown>>(repaired);
+    }
+}
+
+async function retryBreakdownBatch<T>(
+    call: () => Promise<T>,
+    options: {
+        signal?: AbortSignal;
+        retryDelayMs?: number;
+        onRetry?: (attempt: number, error: unknown) => void;
+    } = {},
+): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= BREAKDOWN_MAX_ATTEMPTS; attempt += 1) {
+        if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        try {
+            return await call();
+        } catch (error) {
+            lastError = error;
+            if (isAbortError(error) || !isRetryableAgentError(error) || attempt >= BREAKDOWN_MAX_ATTEMPTS) {
+                throw error;
+            }
+            options.onRetry?.(attempt + 1, error);
+            await wait((options.retryDelayMs ?? BREAKDOWN_RETRY_BASE_MS) * 2 ** (attempt - 1), options.signal);
+        }
+    }
+    throw lastError instanceof Error ? lastError : new Error(agentErrorMessage(lastError) || "breakdown failed");
+}
+
 /** Run asset breakdown over a full script (batched by episode). */
 export async function runScriptBreakdown(params: {
     content: string;
@@ -107,6 +197,8 @@ export async function runScriptBreakdown(params: {
     onProgress?: (label: string) => void;
     onStream?: (text: string) => void;
     onPartial?: (result: ScriptBreakdown) => void;
+    onRetry?: (info: { from: number; to: number; attempt: number; error: string }) => void;
+    retryDelayMs?: number;
 }): Promise<ScriptBreakdown> {
     const episodes = splitEpisodes(params.content.trim());
     const result: ScriptBreakdown = { characters: [], scenes: [], props: [] };
@@ -121,20 +213,33 @@ export async function runScriptBreakdown(params: {
     const system = skillBlock ? `${SCREENWRITER_SYSTEM}\n\n${skillBlock}` : SCREENWRITER_SYSTEM;
     for (let start = 0; start < episodes.length; start += perPass) {
         const batch = episodes.slice(start, start + perPass);
-        params.onProgress?.(`breakdown:${batch[0]?.number}-${batch.at(-1)?.number}`);
+        const from = batch[0]?.number ?? 0;
+        const to = batch.at(-1)?.number ?? from;
+        params.onProgress?.(`breakdown:${from}-${to}`);
         params.onStream?.("");
-        const raw = await askText({
-            config: params.config,
-            model: params.model,
-            system,
-            user: buildPrompt({
-                script: joinEpisodes(batch),
-                known: result,
-            }),
-            signal: params.signal,
-            onDelta: (text) => params.onStream?.(text),
-        });
-        const parsed = parseJsonReply<Partial<ScriptBreakdown>>(raw);
+        const parsed = await retryBreakdownBatch(
+            () =>
+                askBreakdownBatch({
+                    config: params.config,
+                    model: params.model,
+                    system,
+                    user: buildPrompt({
+                        script: joinEpisodes(batch),
+                        known: result,
+                    }),
+                    signal: params.signal,
+                    onDelta: (text) => params.onStream?.(text),
+                }),
+            {
+                signal: params.signal,
+                retryDelayMs: params.retryDelayMs,
+                onRetry: (attempt, error) => {
+                    params.onProgress?.(`breakdown-retry:${from}-${to}:${attempt}`);
+                    params.onRetry?.({ from, to, attempt, error: agentErrorMessage(error) });
+                    params.onStream?.("");
+                },
+            },
+        );
         if (overseas) dropUnknownStubs(parsed, result);
         mergeInto<BreakdownCharacter>(result.characters, parsed.characters, (item) => breakdownKey(String(item.name ?? "")));
         mergeInto<BreakdownScene>(result.scenes, parsed.scenes, (item) =>

@@ -1,17 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Segmented, Spin } from "antd";
-import { ArrowLeft, Check, LoaderCircle, Save } from "lucide-react";
+import { ArrowLeft, Check, FolderOpen, LoaderCircle, Save } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
 import { ModelPicker } from "@canvas/components/model-picker";
-import { needsCinematicPromptMigration, syncAssetsFromBreakdown } from "@canvas/lib/production/assets-from-breakdown";
+import {
+    hydrateProductionAssets,
+    needsCinematicPromptMigration,
+    needsVariantHydration,
+    syncAssetsFromBreakdown,
+} from "@canvas/lib/production/assets-from-breakdown";
 import { emptyBreakdown } from "@canvas/lib/production/defaults";
+import { openProductionFolder } from "@canvas/lib/production/production-folder";
 import { DEFAULT_STYLE } from "@canvas/lib/production/prompts";
+import { isTauri } from "@canvas/services/fs-store";
+import {
+    mergePersistedProductionMedia,
+    persistProductionStateMedia,
+    productionMediaNeedsPersist,
+} from "@canvas/lib/production/production-media";
 import type { ProductionTab } from "@canvas/lib/production/types";
 import { selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@canvas/stores/use-config-store";
 import { useProductionJobsStore } from "@canvas/stores/use-production-jobs-store";
+import { useProductionStoryboardJobsStore } from "@canvas/stores/use-production-storyboard-jobs-store";
 import { useProductionStore } from "@canvas/stores/use-production-store";
 import { useScriptStore } from "@canvas/stores/use-script-store";
 import { ProductionAssemblePanel } from "./assemble-panel";
@@ -36,13 +49,18 @@ export default function ProductionEditorPage() {
     const flushAndReset = useProductionStore((state) => state.flushAndReset);
     const state = useProductionStore((state) => state.state);
     const loading = useProductionStore((state) => state.loading);
+    const loadError = useProductionStore((state) => state.error);
     const saving = useProductionStore((state) => state.saving);
     const dirty = useProductionStore((state) => state.dirty);
     // useShallow: runningKeys builds a new array each call; Object.is would infinite-loop.
     const backgroundImageKeys = useProductionJobsStore(
         useShallow((store) => store.runningKeys(scriptId)),
     );
-    const backgroundImageCount = backgroundImageKeys.length;
+    const backgroundStoryboardKeys = useProductionStoryboardJobsStore(
+        useShallow((store) => store.runningKeys(scriptId)),
+    );
+    const ensureVideoPolling = useProductionStoryboardJobsStore((store) => store.ensureVideoPolling);
+    const backgroundJobCount = backgroundImageKeys.length + backgroundStoryboardKeys.length;
 
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
@@ -85,22 +103,32 @@ export default function ProductionEditorPage() {
                 const imageModel = loaded.imageModel || config.imageModel || imageModels[0] || "";
                 const videoModel = loaded.videoModel || config.videoModel || videoModels[0] || "";
                 const migrateSheets = needsCinematicPromptMigration(loaded);
+                const migrateVariants = needsVariantHydration(loaded.assets);
                 if (
                     textModel !== loaded.textModel ||
                     imageModel !== loaded.imageModel ||
                     videoModel !== loaded.videoModel ||
-                    migrateSheets
+                    migrateSheets ||
+                    migrateVariants
                 ) {
                     updateProduction((current) => {
                         const style = migrateSheets ? DEFAULT_STYLE : current.style || DEFAULT_STYLE;
-                        const assets = migrateSheets
-                            ? syncAssetsFromBreakdown(
-                                  current.breakdown || emptyBreakdown(),
-                                  current.assets,
-                                  style,
-                                  { refreshUntouched: true },
-                              )
-                            : current.assets;
+                        let assets = current.assets;
+                        if (migrateSheets) {
+                            assets = syncAssetsFromBreakdown(
+                                current.breakdown || emptyBreakdown(),
+                                current.assets,
+                                style,
+                                { refreshUntouched: true, refreshAutoSheets: true },
+                            );
+                        }
+                        if (migrateVariants || migrateSheets) {
+                            assets = hydrateProductionAssets({
+                                ...current,
+                                style,
+                                assets,
+                            });
+                        }
                         return {
                             ...current,
                             textModel,
@@ -111,15 +139,23 @@ export default function ProductionEditorPage() {
                         };
                     });
                 }
+                const snapshot = useProductionStore.getState().state || loaded;
+                if (productionMediaNeedsPersist(snapshot)) {
+                    void persistProductionStateMedia(snapshot)
+                        .then((persisted) => {
+                            if (cancelled) return;
+                            updateProduction((current) => mergePersistedProductionMedia(current, persisted));
+                        })
+                        .catch(() => undefined);
+                }
             } catch (error) {
                 if (cancelled) return;
                 message.error(error instanceof Error ? error.message : t("productionStudio.loadFailed"));
-                setMissing(true);
             }
         })();
         return () => {
             cancelled = true;
-            // Flush dirty edits, but keep in-flight image jobs alive in the jobs store.
+            // Flush dirty edits, but keep in-flight image/storyboard jobs alive in the jobs stores.
             void flushAndReset();
         };
     }, [
@@ -154,10 +190,15 @@ export default function ProductionEditorPage() {
     );
 
     const busy = useMemo(
-        () => new Set([...busyKeys, ...backgroundImageKeys]),
-        [backgroundImageKeys, busyKeys],
+        () => new Set([...busyKeys, ...backgroundImageKeys, ...backgroundStoryboardKeys]),
+        [backgroundImageKeys, backgroundStoryboardKeys, busyKeys],
     );
-    const busyTotal = busyKeys.length + backgroundImageCount;
+    const busyTotal = busyKeys.length + backgroundJobCount;
+
+    useEffect(() => {
+        if (!scriptId || !(state?.videoJobs || []).length) return;
+        ensureVideoPolling(scriptId, config);
+    }, [config, ensureVideoPolling, scriptId, state?.videoJobs]);
 
     const syncProgress = useCallback((next: Record<string, number>) => {
         jobProgressRef.current = next;
@@ -191,6 +232,16 @@ export default function ProductionEditorPage() {
     }
 
     if (loading || !state) {
+        if (!loading && loadError) {
+            return (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-4">
+                    <p className="text-sm text-stone-500">{loadError || t("productionStudio.loadFailed")}</p>
+                    <Button icon={<ArrowLeft className="size-3.5" />} onClick={() => navigate("/production")}>
+                        {t("productionStudio.back")}
+                    </Button>
+                </div>
+            );
+        }
         return (
             <div className="flex h-full items-center justify-center">
                 <Spin />
@@ -237,6 +288,18 @@ export default function ProductionEditorPage() {
                         label: t(`productionStudio.tabs.${item}`),
                     }))}
                 />
+                {isTauri() ? (
+                    <Button
+                        icon={<FolderOpen className="size-3.5" />}
+                        onClick={() => {
+                            void openProductionFolder(scriptId, state).catch((error) => {
+                                message.error(error instanceof Error ? error.message : t("productionStudio.openFolderFailed"));
+                            });
+                        }}
+                    >
+                        {t("productionStudio.openFolder")}
+                    </Button>
+                ) : null}
                 <Button icon={<Save className="size-3.5" />} loading={saving} onClick={() => void saveProduction()}>
                     {t("productionStudio.save")}
                 </Button>
@@ -278,7 +341,7 @@ export default function ProductionEditorPage() {
                 </div>
             </div>
 
-            <main className="min-h-0 flex-1 px-4 py-4 sm:px-6">
+            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
                 {tab === "assets" ? (
                     <ProductionAssetsPanel
                         {...panelProps}

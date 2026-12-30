@@ -193,6 +193,17 @@ export async function cleanupUnusedImages(usedData: unknown) {
 export function collectImageStorageKeys(value: unknown, keys = new Set<string>()) {
     if (!value || typeof value !== "object") return keys;
     if ("storageKey" in value && typeof value.storageKey === "string" && value.storageKey.startsWith("image:")) keys.add(value.storageKey);
+    if ("imageStorageKey" in value && typeof value.imageStorageKey === "string" && value.imageStorageKey.startsWith("image:")) {
+        keys.add(value.imageStorageKey);
+    }
+    if ("adoptedStorageKey" in value && typeof value.adoptedStorageKey === "string" && value.adoptedStorageKey.startsWith("image:")) {
+        keys.add(value.adoptedStorageKey);
+    }
+    if ("candidateStorageKeys" in value && Array.isArray(value.candidateStorageKeys)) {
+        for (const key of value.candidateStorageKeys) {
+            if (typeof key === "string" && key.startsWith("image:")) keys.add(key);
+        }
+    }
     Object.values(value).forEach((item) => (Array.isArray(item) ? item.forEach((child) => collectImageStorageKeys(child, keys)) : collectImageStorageKeys(item, keys)));
     return keys;
 }

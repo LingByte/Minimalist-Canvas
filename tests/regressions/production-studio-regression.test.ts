@@ -39,7 +39,14 @@ describe("regression: production studio", () => {
             expect(locale).toContain("production:");
             expect(locale).toContain("openProduction:");
             expect(locale).toContain("runBreakdown:");
+            expect(locale).toContain("drawAll:");
             expect(locale).toContain("generateVideo:");
+            expect(locale).toContain("planAll:");
+            expect(locale).toContain("setShotCounts:");
+            expect(locale).toContain("autofillBatch:");
+            expect(locale).toContain("openFolder:");
+            expect(locale).toContain("openProductionsFolder:");
+            expect(locale).toContain("folderHint:");
         }
     });
 
@@ -55,11 +62,30 @@ describe("regression: production studio", () => {
 
         const breakdown = read("src/features/canvas/lib/production/breakdown.ts");
         expect(breakdown).toContain("runScriptBreakdown");
+        expect(breakdown).toContain("retryBreakdownBatch");
+        expect(breakdown).toContain("BREAKDOWN_MAX_ATTEMPTS");
+
+        const imageApi = read("src/features/canvas/services/api/image.ts");
+        expect(imageApi).toContain("apiFetch(aiApiUrl(config, \"/chat/completions\")");
+        expect(imageApi).toContain("streamInterrupted");
+        const desktopFetch = read("src/features/canvas/services/api/desktop-fetch.ts");
+        expect(desktopFetch).toContain("@tauri-apps/plugin-http");
+
+        const variants = read("src/features/canvas/lib/production/asset-variants.ts");
+        expect(variants).toContain("buildSceneAssetFromGroup");
+        expect(variants).toContain("day");
+        expect(variants).toContain("night");
+
+        const batch = read("src/features/canvas/lib/production/asset-image-batch.ts");
+        expect(batch).toContain("ASSET_IMAGE_BATCH_CONCURRENCY = 5");
+        expect(batch).toContain("ASSET_IMAGE_START_INTERVAL_MS = 450");
     });
 
     it("keeps asset image jobs durable across editor unmount", () => {
         const jobs = read("src/features/canvas/stores/use-production-jobs-store.ts");
         expect(jobs).toContain("enqueueAssetImage");
+        expect(jobs).toContain("runAssetImageBatch");
+        expect(jobs).toContain("productionAssetImageGate");
         expect(jobs).toContain("patchProductionAssetImage");
 
         const patch = read("src/features/canvas/lib/production/patch-production.ts");
@@ -72,7 +98,14 @@ describe("regression: production studio", () => {
 
         const assets = read("src/features/canvas/pages/production/assets-panel.tsx");
         expect(assets).toContain("enqueueAssetImage");
+        expect(assets).toContain("runAssetImageBatch");
+        expect(assets).toContain("productionStudio.assets.drawAll");
         expect(assets).not.toContain("generateAssetImage({");
+        expect(assets).toContain("productionStudio.assets.counts");
+        expect(assets).toContain("generateAllPlates");
+        expect(assets).toContain("removeVariantCandidate");
+        expect(assets).toContain("pruneVariantCandidates");
+        expect(assets).toContain("productionStudio.assets.clearCandidates");
 
         const editor = read("src/features/canvas/pages/production/editor.tsx");
         expect(editor).toContain("useShallow");
@@ -83,6 +116,28 @@ describe("regression: production studio", () => {
         expect(store).toContain("persistNow");
         expect(store).toContain("commitLive");
         expect(store).toContain("enqueueProductionWrite");
+        expect(store).toContain("state: null");
+
+        const repository = read("src/features/canvas/lib/production/repository.ts");
+        expect(repository).toContain("productionStateHasContent");
+        expect(repository).toContain("production record unreadable");
+        expect(repository).toContain("syncProductionFolder");
+
+        const folder = read("src/features/canvas/lib/production/production-folder.ts");
+        expect(folder).toContain('PRODUCTIONS_DIR = "productions"');
+        expect(folder).toContain("productionFolderName");
+        expect(folder).toContain("资产/人物");
+        expect(folder).toContain("分镜/第");
+        expect(folder).toContain("openProductionFolder");
+        expect(editor).toContain("openProductionFolder");
+        expect(editor).toContain("productionStudio.openFolder");
+        expect(folder).toContain("openProductionsFolder");
+
+        const list = read("src/features/canvas/pages/production/index.tsx");
+        expect(list).toContain("openProductionsFolder");
+        expect(list).toContain("openProductionFolder");
+        expect(list).toContain("productionStudio.openProductionsFolder");
+        expect(list).toContain("productionStudio.openFolder");
     });
 
     it("wires assemble ffmpeg export and media video fallback", () => {
@@ -103,6 +158,24 @@ describe("regression: production studio", () => {
         expect(storyboard).toContain("videoSubmitted");
         expect(storyboard).toContain("videoPolling");
         expect(storyboard).toContain("videoJobs");
+        expect(storyboard).toContain("planAllEpisodes");
+        expect(storyboard).toContain("runStoryboardPlan");
+        expect(storyboard).toContain("setShotCounts");
+        expect(storyboard).toContain("runVideoAutofill");
+        expect(storyboard).not.toContain("maxShots || 8");
+
+        const shots = read("src/features/canvas/lib/production/storyboard-shots.ts");
+        expect(shots).toContain("DEFAULT_EPISODE_MAX_SHOTS = 2");
+
+        const plan = read("src/features/canvas/lib/production/storyboard-plan.ts");
+        expect(plan).toContain("episodeMaxShots");
+        expect(plan).toContain("STORYBOARD_PLAN_MAX_ATTEMPTS");
+
+        const jobs = read("src/features/canvas/stores/use-production-storyboard-jobs-store.ts");
+        expect(jobs).toContain("runStoryboardPlan");
+        expect(jobs).toContain("runVideoAutofill");
+        expect(jobs).toContain("ensureVideoPolling");
+        expect(jobs).toContain("patchProductionState");
 
         const video = read("src/features/canvas/services/api/video.ts");
         expect(video).toContain('"/media/generate"');

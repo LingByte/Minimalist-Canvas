@@ -35,8 +35,8 @@ function clearSaveTimer() {
 }
 
 async function writeLiveSnapshot(): Promise<void> {
-    const { scriptId, state } = useProductionStore.getState();
-    if (!scriptId || !state) return;
+    const { scriptId, state, loading } = useProductionStore.getState();
+    if (!scriptId || !state || loading) return;
     // Capture ids up front; state may keep changing while we await.
     const key = scriptId;
     await enqueueProductionWrite(key, async () => {
@@ -84,12 +84,13 @@ export const useProductionStore = create<ProductionStore>((set, get) => ({
                 return record.state;
             } catch (error) {
                 if (get().scriptId !== key) return createEmptyProductionState(seed);
+                // Keep the editor empty instead of installing a blank snapshot that could later be saved.
                 set({
                     loading: false,
                     error: error instanceof Error ? error.message : String(error),
-                    state: createEmptyProductionState(seed),
+                    state: null,
                 });
-                return get().state!;
+                throw error instanceof Error ? error : new Error(String(error));
             }
         });
     },

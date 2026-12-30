@@ -8,10 +8,57 @@ import type {
     ScriptBreakdown,
 } from "./types";
 
-const CHARACTER_VISUAL_RULES =
-  '竖屏9:16全身正面定妆，纯白背景，正视镜头，自然站立双手自然垂落不持道具，无截断，面部柔光均匀无阴影无痣，表情自然放松，高颜值高气质有记忆点，不要国徽国旗党徽等公职/国家符号'
-const SCENE_VISUAL_RULES =
-  '横屏16:9全景空镜，正常视角，电影级布光，白天自然光，色调统一，实拍电影质感，无人物，小物件勿抢构图，去除国徽党徽等公职标志'
+export const DEFAULT_ASSET_RATIO = '16:9'
+export const ASSET_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const
+export type AssetRatio = (typeof ASSET_RATIOS)[number]
+
+export function normalizeAssetRatio(ratio?: string): AssetRatio {
+  return (ASSET_RATIOS as readonly string[]).includes(ratio || '') ? (ratio as AssetRatio) : DEFAULT_ASSET_RATIO
+}
+
+export function assetRatioPhrase(ratio?: string): string {
+  const value = normalizeAssetRatio(ratio)
+  if (value === '1:1') return '方形1:1'
+  if (value === '3:4') return '竖屏3:4'
+  if (value === '4:3') return '横屏4:3'
+  if (value === '9:16') return '竖屏9:16'
+  return '横屏16:9'
+}
+
+export const CHARACTER_SHEET_SHOT =
+  '四视图定妆（一张脸部细节图加三个全身三视图）'
+
+const ASSET_RATIO_SEP = String.raw`\s*[:：xX×/]\s*`
+const ASSET_RATIO_NUM = String.raw`(?:1${ASSET_RATIO_SEP}1|3${ASSET_RATIO_SEP}4|4${ASSET_RATIO_SEP}3|9${ASSET_RATIO_SEP}16|16${ASSET_RATIO_SEP}9)`
+const ASSET_RATIO_COMPACT = String.raw`(?:竖屏|横屏)\s*(?:916|169|43|34)|方形\s*11`
+
+function assetRatioMentionPattern(): RegExp {
+  return new RegExp(
+    String.raw`(?:(?:竖屏|横屏|方形|竖版|横版)\s*)?${ASSET_RATIO_NUM}|${ASSET_RATIO_COMPACT}`,
+    'g'
+  )
+}
+
+/** Rewrite ratio mentions in a sheet prompt onto the chosen asset ratio. */
+export function lockPromptRatio(prompt: string, ratio?: string): string {
+  if (!prompt) return prompt
+  return prompt.replaceAll(assetRatioMentionPattern(), assetRatioPhrase(ratio))
+}
+
+export function characterVisualRules(): string {
+  return `横屏16:9${CHARACTER_SHEET_SHOT}，纯白背景，正视镜头，自然站立双手自然垂落不持道具，无截断，面部柔光均匀无阴影无痣，表情自然放松，高颜值高气质有记忆点，不要国徽国旗党徽等公职/国家符号`
+}
+
+export function sceneVisualRules(plate: 'day' | 'night'): string {
+  if (plate === 'night') {
+    return '横屏16:9全景空镜，正常视角，电影级布光，夜间灯光与阴影，色调统一，实拍电影质感，无人物，保持与日版同一空间结构与陈设，小物件勿抢构图，去除国徽党徽等公职标志'
+  }
+  return '横屏16:9全景空镜，正常视角，电影级布光，白天自然光，色调统一，实拍电影质感，无人物，小物件勿抢构图，去除国徽党徽等公职标志'
+}
+
+const CHARACTER_VISUAL_RULES = characterVisualRules()
+const SCENE_VISUAL_RULES = sceneVisualRules('day')
+const SCENE_NIGHT_VISUAL_RULES = sceneVisualRules('night')
 
 export const DEFAULT_STYLE =
   '电影级写实画面，注重光影氛围与细节，质感逼真。4K超高清，画面丝滑流畅'
@@ -48,14 +95,11 @@ const join = (...parts: (string | undefined)[]) =>
     .filter(Boolean)
     .join('，')
 
-function standalonePrompt(item: { imagePrompt?: string }) {
-  return typeof item.imagePrompt === 'string' ? item.imagePrompt.trim() : ''
-}
-
 // Reference sheets keep a neutral background so the image works as a
-// consistency reference for every later shot.
+// consistency reference for every later shot. Draw prompts stay on the
+// Chinese sheet template even when an overseas skill also wrote imagePrompt.
 export function characterPrompt(item: BreakdownCharacter, style: string) {
-  return standalonePrompt(item) || join(
+  return join(
     style,
     `角色设定图：${item.name}`,
     item.role,
@@ -66,25 +110,29 @@ export function characterPrompt(item: BreakdownCharacter, style: string) {
   )
 }
 
+function isNightSceneTime(time: string | undefined) {
+  return /夜|晚上|夜里|夜晚|凌晨|午夜|night|evening|dusk/i.test(time || '')
+}
+
 export function scenePrompt(item: BreakdownScene, style: string) {
-  return standalonePrompt(item) || join(
+  return join(
     style,
     `场景设定图：${item.location}`,
     item.interior,
     item.time,
     item.description,
     item.lighting,
-    SCENE_VISUAL_RULES,
+    isNightSceneTime(item.time) ? SCENE_NIGHT_VISUAL_RULES : SCENE_VISUAL_RULES,
     '无文字水印'
   )
 }
 
 export function propPrompt(item: BreakdownProp, style: string) {
-  return standalonePrompt(item) || join(
+  return join(
     style,
     `道具设定图：${item.name}`,
     item.description,
-    '单件物品居中，纯色背景，无文字'
+    '横屏16:9单件物品居中，纯色背景，无文字'
   )
 }
 
@@ -98,7 +146,7 @@ export function storyboardSystemPrompt(clipSeconds = CLIP_DURATION_SECONDS) {
 规则：
 1. 只输出 JSON 数组，不要解释或 Markdown。
 2. 每个元素字段：
-   - scene：场次头，格式必须是「编号 日/夜 内/外 场景名」，例如「37-1 日 内 周家餐厅」或「1-1 夜 内 狭小出租屋」。编号取剧本场次；场景名必须能对应给定场景资产名。
+   - scene：场次头，格式必须是「编号 日/夜 内/外 场景名」，例如「37-1 日 内 周家餐厅」或「1-1 夜 内 狭小出租屋」。编号必须写成「当前集数-本集场次序号」：正在拆第 60 集时必须写 60-1、60-2，禁止写成 1-1。场景名必须能对应给定场景资产名。
    - characters：本段出场人物名数组（用资产名）。
    - prompt：本段正文，严格按「可表演剧本」写法，禁止时间轴分镜（禁止「0-3秒」「特写推近：」这类写法）。
      · 有台词行：人物名（括号里写可见动作+语气）：{完整原句台词}/
@@ -122,7 +170,7 @@ export function storyboardBoundOutput(clipSeconds = CLIP_DURATION_SECONDS) {
   const seconds = Math.max(1, Math.round(clipSeconds))
   return `本步骤不要先出大纲，不要等待确认，不要输出五列表格。按已绑定分镜技能的时长、台词和镜头规则，直接输出 JSON 数组，不要 Markdown。
 每个视频编号恰好 ${seconds} 秒。字段：
-- scene：场次头，「编号 日/夜 内/外 场景名」，场景名对应给定场景资产
+- scene：场次头，「编号 日/夜 内/外 场景名」。编号必须是「当前集数-本集场次序号」，第 60 集写 60-1，禁止写成 1-1。场景名对应给定场景资产
 - characters：出场人物名数组，用资产名
 - prompt：可表演剧本体。有台词行：人物名（可见动作+语气）：{完整原句台词}/ ；无台词行：人物名+可见动作/
   每行末尾有「/」，台词放在半角 {} 里，不改字、不合并。不要写「0-3秒」「特写推近：」这类时间轴。
@@ -159,6 +207,7 @@ export function storyboardPrompt(params: {
 ${voiceBlock}
 
 请把第 ${params.episode} 集拆成不超过 ${params.maxShots} 个视频编号。
+每个 scene 的编号必须以 ${params.episode}- 开头，例如「${params.episode}-1 日 外 场景名」。禁止沿用 1-1 这种别集编号。
 每个编号固定 ${seconds} 秒；prompt 必须是「人物（动作/语气）：{台词}/」剧本体，禁止「0-3秒全景俯拍」这类时间轴描写：
 
 ${params.text}`
@@ -197,10 +246,31 @@ function aspectRule(aspect: EditAspect, resolution?: string): string {
   return `画面比例：9:16 竖屏，${frame} 构图，本项目所有镜头一律 9:16。严禁横屏、严禁 1:1、严禁上下或左右加黑边。构图按竖屏安排，人物不要贴边，头顶留出空间。`
 }
 
-/** Prefer adopted image, then selected imageUrl (mirrors backend resolvedImageURL). */
+function resolvedVariantUrl(
+  variant: Pick<NonNullable<ProductionAsset['variants']>[number], 'imageUrl' | 'adoptedImageUrl' | 'candidates'>
+) {
+  const adopted = variant.adoptedImageUrl?.trim()
+  if (adopted) return adopted
+  const selected = variant.imageUrl?.trim()
+  if (selected) return selected
+  const first = variant.candidates?.find((url) => url?.trim())
+  return first?.trim() ?? ''
+}
+
+/** Prefer adopted image, then selected imageUrl, then any day/night or outfit plate. */
 export function resolvedAssetImageUrl(
-  asset: Pick<ProductionAsset, 'imageUrl' | 'adoptedImageUrl' | 'candidates'>
+  asset: Pick<ProductionAsset, 'imageUrl' | 'adoptedImageUrl' | 'candidates' | 'variants' | 'selectedVariantId'>
 ): string {
+  const variants = asset.variants
+  if (variants?.length) {
+    const selected = variants.find((item) => item.id === asset.selectedVariantId) ?? variants[0]
+    const fromSelected = selected ? resolvedVariantUrl(selected) : ''
+    if (fromSelected) return fromSelected
+    for (const variant of variants) {
+      const url = resolvedVariantUrl(variant)
+      if (url) return url
+    }
+  }
   const adopted = asset.adoptedImageUrl?.trim()
   if (adopted) return adopted
   const selected = asset.imageUrl?.trim()
@@ -589,6 +659,10 @@ export function breakdownPrompt(input: {
                 styling: "发型、服装款式与颜色、妆面、配饰、随身物品",
                 voice: "性别、年龄感、音色、语速与口音",
                 episodes: [1, 2],
+                outfits: [
+                    { label: "服装A", styling: "造型A", evidence: "剧本依据", episodes: [1] },
+                    { label: "服装B", styling: "造型B", evidence: "剧本依据", episodes: [5] },
+                ],
             },
         ],
         scenes: [
@@ -617,8 +691,9 @@ export function breakdownPrompt(input: {
 - 角色别名合并为同一人；不提取「众人」等群体。
 - 已知条目已由系统保留：本批输出「本批新发现」以及「本批再次出现的已知条目」（同名合并 episodes）。
 
-【角色】appearance 只写稳定相貌体型气质，styling 写服装配饰；禁止点名明星；不要国徽国旗党徽。
-【场景】按「地点 + 时段」区分；description / lighting 写清空间与光线，纯背景不含人物。
+【角色】appearance 只写稳定相貌体型气质，styling 写默认服装配饰；禁止点名明星；不要国徽国旗党徽。
+换装 outfits：仅当服装变化同时满足「必要、明显、文中明确提及」三项时，才输出恰好 2 条 outfits。情绪变化、微调配饰不要拆套；不确定时不要输出 outfits。每条须带 evidence 与 episodes。
+【场景】按「地点 + 时段」区分；同一地点若有日/夜戏都写清 time；制作端会为每地点生成日/夜两版设定图。description / lighting 写清空间与光线，纯背景不含人物。
 【道具】宁缺毋滥，只提取推动剧情且需要特写或反复出现的关键道具；description 只写外观。
 
 【输出】
