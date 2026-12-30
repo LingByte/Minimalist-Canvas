@@ -188,6 +188,7 @@ export function buildBuiltinAgentSystemPrompt(
         "- Use canvas_get_selection when the user refers to selected nodes. Excerpts are cut at 180 characters; call canvas_read_nodes before summarizing or rewriting existing text.",
         "- After tools succeed, summarize ONLY what the tool results show (updated/skipped counts and node titles). Never invent success.",
         "- In user-facing replies, refer to nodes by title. Do not show internal node ids unless the user explicitly asks for them.",
+        "- Stay on the current canvas. Never navigate, never call site_navigate, and never leave this page. For canvas image/video work, update node models/prompts and run_generation. Use workbench_* only when the user explicitly asks to generate in the image/video studio; those tools must not switch pages.",
         "",
         "Keep replies concise. Do not open with a generic capability list unless the user asks what you can do.",
         skillPrompt ? `\nActive skill instructions:\n${skillPrompt}` : "",

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 
+import { WorkbenchAgentHost } from "@canvas/components/agent/workbench-agent-host";
 import { AppTopNav } from "@canvas/components/layout/app-top-nav";
 import { CanvasToolsSidebar } from "@canvas/components/layout/canvas-tools-sidebar";
 import { navigationTools, navigationToolActive } from "@canvas/constant/navigation-tools";
@@ -74,6 +75,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                     <ConfigOnboardingTour />
                 </Suspense>
             ) : null}
+            <WorkbenchAgentHost />
             <Suspense fallback={null}>
                 <OvernightDaemonRoot />
             </Suspense>

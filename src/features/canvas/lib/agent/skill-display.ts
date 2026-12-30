@@ -64,7 +64,7 @@ export function canvasSkillRuntimeNote(skillName: string) {
     }
     const extra =
         skillName === "character-refs"
-            ? "- Prefer workbench_image_generate or canvas image nodes for pictures. Do not configure ComfyUI / OpenAI unless the user provided those credentials."
+            ? "- Prefer canvas image nodes for pictures. workbench_image_generate may run in the background and must not switch pages. Do not configure ComfyUI / OpenAI unless the user provided those credentials."
             : skillName === "novel-storyboard"
               ? "- When the user wants shots on the canvas, write them into a Script node storyboard."
               : "";

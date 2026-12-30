@@ -178,7 +178,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             type: "function",
             function: {
                 name: "workbench_image_generate",
-                description: "Configure and optionally start image generation in the workbench.",
+                description: "Configure and optionally start image generation in the workbench without leaving the current page. On an open canvas, prefer updating image nodes and run_generation instead.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -204,7 +204,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             type: "function",
             function: {
                 name: "workbench_video_generate",
-                description: "Configure and optionally start video generation in the workbench.",
+                description: "Configure and optionally start video generation in the workbench without leaving the current page. On an open canvas, prefer updating video nodes and run_generation instead.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -404,7 +404,7 @@ export type BuiltinAgentToolRuntimeContext = {
 export async function runBuiltinAgentTool(
     name: string,
     args: Record<string, unknown>,
-    navigate: NavigateFunction,
+    _navigate: NavigateFunction,
     canvasContextOverride?: AgentCanvasContext | null,
     runtime?: BuiltinAgentToolRuntimeContext,
 ): Promise<unknown> {
@@ -622,7 +622,7 @@ export async function runBuiltinAgentTool(
         }
         default:
             if (isMcpToolName(name)) return callMcpTool(name, args);
-            if (isSiteTool(name)) return runSiteTool(name as SiteToolName, args, navigate, { canvasSnapshot: canvasContext?.snapshot ?? null });
+            if (isSiteTool(name)) return runSiteTool(name as SiteToolName, args, { canvasSnapshot: canvasContext?.snapshot ?? null });
             throw new Error(i18n.t("agent.siteTools.unknownTool", { name }));
     }
 }

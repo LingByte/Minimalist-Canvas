@@ -1,5 +1,3 @@
-import type { NavigateFunction } from "react-router-dom";
-
 import i18n from "@canvas/i18n";
 import { fetchPrompts } from "@canvas/services/api/prompts";
 import { uploadImage } from "@canvas/services/image-storage";
@@ -53,7 +51,7 @@ type SiteToolContext = { canvasSnapshot?: CanvasAgentSnapshot | null };
 type GenerationStatus = "idle" | "queued" | "running" | "succeeded" | "failed";
 type GenerationStatusItem = { id: string; source: "canvas" | "image" | "video"; status: GenerationStatus; kind?: string; title?: string; prompt?: string; projectId?: string; createdAt?: string; updatedAt?: string; successCount?: number; failCount?: number; error?: string };
 
-export async function runSiteTool(name: SiteToolName, input: SiteToolInput, navigate: NavigateFunction, context: SiteToolContext = {}): Promise<unknown> {
+export async function runSiteTool(name: SiteToolName, input: SiteToolInput, context: SiteToolContext = {}): Promise<unknown> {
     switch (name) {
         case "canvas_list_projects":
             return listCanvasProjects(input);
@@ -62,11 +60,11 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, navi
         case "workbench_image_get_config":
             return getImageConfig();
         case "workbench_image_generate":
-            return runImageWorkbench(input, navigate);
+            return runImageWorkbench(input);
         case "workbench_video_get_config":
             return getVideoConfig();
         case "workbench_video_generate":
-            return runVideoWorkbench(input, navigate);
+            return runVideoWorkbench(input);
         case "prompts_search":
             return searchPrompts(input);
         case "assets_list":
@@ -157,7 +155,7 @@ function getImageConfig() {
     };
 }
 
-function runImageWorkbench(input: SiteToolInput, navigate: NavigateFunction) {
+function runImageWorkbench(input: SiteToolInput) {
     const configStore = useConfigStore.getState();
     const applied: Record<string, unknown> = {};
     if (typeof input.model === "string" && input.model.trim()) {
@@ -180,9 +178,8 @@ function runImageWorkbench(input: SiteToolInput, navigate: NavigateFunction) {
     }
     const prompt = typeof input.prompt === "string" ? input.prompt : undefined;
     const run = input.run !== false;
-    navigate("/image");
     const taskId = useWorkbenchAgentStore.getState().dispatchImage({ prompt, run });
-    return { ok: true, navigated: "/image", prompt, run, taskId, applied, note: siteText(run ? "imageGenerationStarted" : "imageConfigApplied") };
+    return { ok: true, prompt, run, taskId, applied, note: siteText(run ? "imageGenerationStarted" : "imageConfigApplied") };
 }
 
 function getVideoConfig() {
@@ -205,7 +202,7 @@ function getVideoConfig() {
     };
 }
 
-function runVideoWorkbench(input: SiteToolInput, navigate: NavigateFunction) {
+function runVideoWorkbench(input: SiteToolInput) {
     const configStore = useConfigStore.getState();
     const applied: Record<string, unknown> = {};
     if (typeof input.model === "string" && input.model.trim()) {
@@ -235,9 +232,8 @@ function runVideoWorkbench(input: SiteToolInput, navigate: NavigateFunction) {
     }
     const prompt = typeof input.prompt === "string" ? input.prompt : undefined;
     const run = input.run !== false;
-    navigate("/video");
     const taskId = useWorkbenchAgentStore.getState().dispatchVideo({ prompt, run });
-    return { ok: true, navigated: "/video", prompt, run, taskId, applied, note: siteText(run ? "videoGenerationStarted" : "videoConfigApplied") };
+    return { ok: true, prompt, run, taskId, applied, note: siteText(run ? "videoGenerationStarted" : "videoConfigApplied") };
 }
 
 async function searchPrompts(input: SiteToolInput) {
