@@ -1,8 +1,9 @@
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Button, Dropdown, Tooltip } from "antd";
-import { ArrowUp, Check, ChevronUp, Cpu, FileText, Gauge, Hand, LoaderCircle, Paperclip, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronUp, FileText, Gauge, Hand, LoaderCircle, Paperclip, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { ModelIcon } from "@canvas/components/model-icon";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@canvas/components/ui/select";
 import { canvasThemes } from "@canvas/lib/canvas-theme";
 import { useAgentStore, type AgentModel, type AgentPermissionMode, type AgentReasoningEffort } from "@canvas/stores/use-agent-store";
@@ -205,13 +206,14 @@ function AgentModelOnlyControl({ models, model, onModelChange }: { models: Agent
                         className="h-7 max-w-[10.5rem] min-w-0 justify-start gap-1.5 rounded-full border border-black/10 bg-black/[0.03] px-2.5 text-[11px] font-medium shadow-none hover:bg-black/5 focus:ring-0 dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/10"
                         aria-label={t("agent.composer.selectModel", { model: label })}
                     >
-                        <Cpu className="size-3 shrink-0 opacity-70" />
+                        <ModelIcon model={current.model} className="size-3.5" />
                         <span className="min-w-0 flex-1 truncate text-left">{label}</span>
                         <ChevronUp className="size-3 shrink-0 opacity-50" />
                     </SelectTrigger>
                     <SelectContent data-canvas-no-zoom position="popper" side="top" align="start" sideOffset={6} className="z-[1200] w-64 rounded-xl border border-border/70 bg-popover p-1 shadow-xl">
                         {models.map((item) => (
                             <SelectItem key={item.model} value={item.model}>
+                                <ModelIcon model={item.model} />
                                 {item.displayName || item.model}
                             </SelectItem>
                         ))}
@@ -238,12 +240,12 @@ function AgentModelControls({ models, model, reasoningEffort, onModelChange, onR
                             className="h-7 max-w-[10.5rem] min-w-0 justify-start gap-1.5 rounded-full border border-black/10 bg-black/[0.03] px-2.5 text-[11px] font-medium shadow-none hover:bg-black/5 focus:ring-0 dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/10"
                             aria-label={t("agent.composer.selectModel", { model: current.displayName || current.model })}
                         >
-                            <Cpu className="size-3 shrink-0 opacity-70" />
+                            <ModelIcon model={current.model} className="size-3.5" />
                             <span className="min-w-0 flex-1 truncate text-left">{current.displayName || current.model}</span>
                             <ChevronUp className="size-3 shrink-0 opacity-50" />
                         </SelectTrigger>
                         <SelectContent data-canvas-no-zoom position="popper" side="top" align="start" sideOffset={6} className="z-[1200] w-64 rounded-xl border border-border/70 bg-popover p-1 shadow-xl">
-                            {models.map((item) => <SelectItem key={item.model} value={item.model}>{item.displayName || item.model}</SelectItem>)}
+                            {models.map((item) => <SelectItem key={item.model} value={item.model}><ModelIcon model={item.model} />{item.displayName || item.model}</SelectItem>)}
                         </SelectContent>
                     </Select>
                 </span>

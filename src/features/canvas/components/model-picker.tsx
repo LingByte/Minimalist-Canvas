@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Cpu, Search } from "lucide-react";
+import { Check, ChevronDown, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import i18n from "@canvas/i18n";
 import { cn } from "@canvas/lib/utils";
 import { modelDescriptionOf, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@canvas/stores/use-config-store";
-import { SmartImage } from "@/components/smart-image";
+import { ModelIcon } from "@canvas/components/model-icon";
 
 type ModelPickerProps = {
     config: AiConfig;
@@ -185,27 +185,11 @@ function ModelLabel({ config, model }: { config: AiConfig; model: string }) {
     const description = modelDescriptionOf(config, model);
     return (
         <span className="flex min-w-0 flex-1 items-start gap-2 overflow-hidden">
-            <ModelIcon model={model} />
+            <ModelIcon model={model} className="mt-0.5 size-4" />
             <span className="min-w-0 flex-1">
                 <span className="block break-words leading-snug">{modelOptionLabel(config, model)}</span>
                 {description ? <span className="mt-0.5 block break-words text-xs font-normal leading-snug text-stone-400 dark:text-stone-500">{description}</span> : null}
             </span>
         </span>
     );
-}
-
-function ModelIcon({ model }: { model: string }) {
-    const icon = resolveModelIcon(modelOptionName(model));
-    return icon ? <SmartImage src={icon} alt="" className="size-4 shrink-0 dark:invert" fallbackIconClassName="size-3" /> : <Cpu className="size-4 shrink-0 opacity-70" />;
-}
-
-function resolveModelIcon(model: string) {
-    const name = model.toLowerCase();
-    if (name.includes("claude") || name.includes("anthropic")) return "/icons/icons/anthropic_icon_svg.svg";
-    if (name.includes("gemini") || name.includes("google")) return "/icons/gemini.svg";
-    if (name.includes("gpt") || name.includes("openai")) return "/icons/openai.svg";
-    if (name.includes("grok")) return "/icons/grok.svg";
-    if (name.includes("deepseek")) return "/icons/deepseek.svg";
-    if (name.includes("glm")) return "/icons/glm.svg";
-    return "";
 }
