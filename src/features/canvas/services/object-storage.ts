@@ -12,7 +12,7 @@ const QIHUO_UPLOAD_URL = 'https://imageproxy.zhongzhuan.chat/api/upload'
 /** Client-side cap for 七猴图床 video uploads. */
 export const QIHUO_MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 /** Client-side cap for canvas image uploads (七猴图床). */
-export const QIHUO_MAX_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024
+export const QIHUO_MAX_IMAGE_UPLOAD_BYTES = 30 * 1024 * 1024
 
 /** Hard client-side upload cap for our object-storage path (admin / audio fallback). */
 export const MAX_CANVAS_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -40,7 +40,7 @@ export function assertCanvasUploadSize(size: number, backendLimit = 0): void {
   )
 }
 
-/** Throws with an image-specific hint when over 8MB (七猴) or the BYO backend limit, videos over 50MB, audio over 20MB. */
+/** Throws with an image-specific hint when over 30MB (七猴) or the BYO backend limit, videos over 50MB, audio over 20MB. */
 export function assertCanvasMediaUploadSize(
   size: number,
   mimeType: string,
@@ -49,7 +49,7 @@ export function assertCanvasMediaUploadSize(
 ): void {
   const mime = canonicalizeContentType(mimeType, filename)
   if (mime.startsWith('image/')) {
-    // BYO cloud storage can take larger images; 七猴 fallback stays at 8MB.
+    // BYO cloud storage can take larger images; 七猴 fallback stays at 30MB.
     const limit =
       backendLimit > 0
         ? Math.min(backendLimit, MAX_CANVAS_UPLOAD_BYTES)
