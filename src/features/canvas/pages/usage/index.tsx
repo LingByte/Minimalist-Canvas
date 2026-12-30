@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { App, Button, Drawer, Popconfirm, Segmented, Spin, Table, Tag, Tooltip } from "antd";
-import { BarChart3, Image as ImageIcon, Mic, RefreshCw, Sparkles, Trash2, Type, Video } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Database, Image as ImageIcon, Info, Mic, Pencil, RefreshCw, Sparkles, Trash2, Type, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { SectionPageLayout } from "@/components/layout";
@@ -45,6 +45,84 @@ function capabilityIcon(capability: UsageCapability) {
     if (capability === "video") return Video;
     if (capability === "audio") return Mic;
     return Type;
+}
+
+function TokenMeterCell({
+    row,
+    locale,
+    t,
+}: {
+    row: UsageEvent;
+    locale?: string;
+    t: (key: string, opts?: Record<string, unknown>) => string;
+}) {
+    const input = row.inputTokens || 0;
+    const output = row.outputTokens || 0;
+    const cacheRead = row.cacheReadTokens || 0;
+    const cacheWrite = row.cacheWriteTokens || 0;
+    const total = row.totalTokens || input + output + cacheRead + cacheWrite;
+    const hasTokens = Boolean(input || output || cacheRead || cacheWrite || row.totalTokens);
+    if (!hasTokens) return <span>—</span>;
+    const cacheVisible = Boolean(cacheRead || cacheWrite);
+    const detail = (
+        <div className="min-w-[168px] space-y-1.5 py-0.5 text-xs">
+            <div className="font-medium text-white">{t("usage.tokenDetail.title")}</div>
+            <div className="flex items-center justify-between gap-6 text-stone-300">
+                <span>{t("usage.tokenDetail.input")}</span>
+                <span className="tabular-nums text-white">{formatNumber(input, locale)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-6 text-stone-300">
+                <span>{t("usage.tokenDetail.output")}</span>
+                <span className="tabular-nums text-white">{formatNumber(output, locale)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-6 text-stone-300">
+                <span>{t("usage.tokenDetail.cacheWrite")}</span>
+                <span className="tabular-nums text-white">{formatNumber(cacheWrite, locale)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-6 text-stone-300">
+                <span>{t("usage.tokenDetail.cacheRead")}</span>
+                <span className="tabular-nums text-white">{formatNumber(cacheRead, locale)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-6 border-t border-white/10 pt-1.5 font-medium">
+                <span className="text-stone-200">{t("usage.tokenDetail.total")}</span>
+                <span className="tabular-nums text-sky-400">{formatNumber(total, locale)}</span>
+            </div>
+        </div>
+    );
+    return (
+        <Tooltip title={detail} color="#111827" placement="topRight" trigger={["hover", "click"]}>
+            <div className="inline-flex cursor-default flex-col gap-0.5 tabular-nums">
+                <div className="flex items-center gap-2 text-[13px] leading-5">
+                    <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+                        <ArrowDown className="size-3.5" />
+                        {formatNumber(input, locale)}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 text-violet-600 dark:text-violet-400">
+                        <ArrowUp className="size-3.5" />
+                        {formatNumber(output, locale)}
+                    </span>
+                    <Info className="size-3.5 text-stone-400" />
+                    {row.tokensEstimated ? <span className="text-[11px] text-stone-400">{t("usage.estimated")}</span> : null}
+                </div>
+                {cacheVisible ? (
+                    <div className="flex items-center gap-2 text-[12px] leading-4">
+                        {cacheRead ? (
+                            <span className="inline-flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
+                                <Database className="size-3" />
+                                {formatNumber(cacheRead, locale)}
+                            </span>
+                        ) : null}
+                        {cacheWrite ? (
+                            <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
+                                <Pencil className="size-3" />
+                                {formatNumber(cacheWrite, locale)}
+                            </span>
+                        ) : null}
+                    </div>
+                ) : null}
+            </div>
+        </Tooltip>
+    );
 }
 
 function CapabilityTag({ capability, t }: { capability: UsageCapability; t: (key: string, opts?: Record<string, unknown>) => string }) {
@@ -730,6 +808,7 @@ export default function UsagePage() {
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState<UsageSummary | null>(null);
     const [detail, setDetail] = useState<UsageEvent | null>(null);
+    const [recentCapability, setRecentCapability] = useState<"all" | UsageCapability>("all");
 
     const refresh = useCallback(async () => {
         setLoading(true);
@@ -783,14 +862,24 @@ export default function UsagePage() {
         return slices;
     }, [summary, t]);
 
+    const recentRows = useMemo(() => {
+        const rows = summary?.recent || [];
+        if (recentCapability === "all") return rows;
+        return rows.filter((row) => row.capability === recentCapability);
+    }, [recentCapability, summary]);
+
     const recentColumns = useMemo(
         () => [
             {
                 title: t("usage.columns.time"),
                 dataIndex: "createdAt",
                 key: "createdAt",
-                width: 156,
-                render: (value: number) => new Date(value).toLocaleString(toIntlLocale(locale), { hour12: false }),
+                width: 188,
+                render: (value: number) => (
+                    <span className="whitespace-nowrap tabular-nums">
+                        {new Date(value).toLocaleString(toIntlLocale(locale), { hour12: false })}
+                    </span>
+                ),
             },
             {
                 title: t("usage.columns.capability"),
@@ -822,15 +911,19 @@ export default function UsagePage() {
             {
                 title: t("usage.columns.meter"),
                 key: "meter",
-                width: 110,
+                width: 168,
                 render: (_: unknown, row: UsageEvent) => {
-                    if (row.capability === "text") {
-                        const tokens = row.totalTokens || 0;
-                        return tokens ? `${formatTokens(tokens, locale)}${row.tokensEstimated ? ` · ${t("usage.estimated")}` : ""}` : "—";
-                    }
+                    if (row.capability === "text") return <TokenMeterCell row={row} locale={locale} t={t} />;
                     if (row.units == null) return "—";
                     return t(`usage.units.${row.capability}`, { count: formatNumber(row.units, locale) });
                 },
+            },
+            {
+                title: t("usage.columns.duration"),
+                dataIndex: "durationMs",
+                key: "durationMs",
+                width: 88,
+                render: (value: number | undefined) => <span className="whitespace-nowrap tabular-nums">{formatDuration(value)}</span>,
             },
             {
                 title: t("usage.columns.status"),
@@ -889,14 +982,6 @@ export default function UsagePage() {
             </SectionPageLayout.Actions>
             <SectionPageLayout.Content>
                 <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="m-0 text-sm text-stone-500">{t("usage.subtitle")}</p>
-                        {summary ? (
-                            <Tooltip title={t("usage.storageHint")}>
-                                <Tag className="m-0">{t(`usage.storage.${summary.storage}`)}</Tag>
-                            </Tooltip>
-                        ) : null}
-                    </div>
                     <Segmented
                         value={tab}
                         onChange={(value) => setTab(value as TabKey)}
@@ -1040,23 +1125,50 @@ export default function UsagePage() {
                                             width: 120,
                                             render: (value: number, row) => (value ? t(`usage.units.${row.capability}`, { count: formatNumber(value, locale) }) : "—"),
                                         },
+                                        {
+                                            title: t("usage.avgDuration"),
+                                            dataIndex: "avgDurationMs",
+                                            width: 120,
+                                            render: (value: number, row) => (
+                                                <Tooltip title={row.maxDurationMs ? `${t("usage.columns.duration")} ${formatDuration(row.maxDurationMs)}` : undefined}>
+                                                    <span className="whitespace-nowrap tabular-nums">{value ? formatDuration(value) : "—"}</span>
+                                                </Tooltip>
+                                            ),
+                                        },
                                     ]}
                                 />
                             </div>
                         </div>
                     ) : (
-                        <div className="overflow-hidden rounded-2xl border border-stone-200 dark:border-stone-800">
-                            <Table
-                                rowKey="id"
-                                pagination={{
-                                    pageSize: 20,
-                                    showSizeChanger: true,
-                                    pageSizeOptions: [10, 20, 50, 100],
-                                    showTotal: (total) => t("usage.recentTotal", { count: formatNumber(total, locale) }),
-                                }}
-                                dataSource={summary.recent}
-                                columns={recentColumns}
-                            />
+                        <div className="space-y-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs text-stone-500">{t("usage.filterCapability")}</span>
+                                <Segmented
+                                    value={recentCapability}
+                                    onChange={(value) => setRecentCapability(value as "all" | UsageCapability)}
+                                    options={[
+                                        { label: t("usage.filterAll"), value: "all" },
+                                        { label: t("usage.capabilityShort.text"), value: "text" },
+                                        { label: t("usage.capabilityShort.image"), value: "image" },
+                                        { label: t("usage.capabilityShort.video"), value: "video" },
+                                        { label: t("usage.capabilityShort.audio"), value: "audio" },
+                                    ]}
+                                />
+                            </div>
+                            <div className="overflow-hidden rounded-2xl border border-stone-200 dark:border-stone-800">
+                                <Table
+                                    rowKey="id"
+                                    scroll={{ x: 1080 }}
+                                    pagination={{
+                                        pageSize: 20,
+                                        showSizeChanger: true,
+                                        pageSizeOptions: [10, 20, 50, 100],
+                                        showTotal: (total) => t("usage.recentTotal", { count: formatNumber(total, locale) }),
+                                    }}
+                                    dataSource={recentRows}
+                                    columns={recentColumns}
+                                />
+                            </div>
                         </div>
                     )}
                 </div>
@@ -1099,30 +1211,15 @@ export default function UsagePage() {
                                 <span className="tabular-nums">{formatDuration(detail.durationMs)}</span>
                                 <span className="text-stone-500">{t("usage.columns.meter")}</span>
                                 <span className="tabular-nums">
-                                    {detail.capability === "text"
-                                        ? detail.totalTokens
-                                            ? `${formatTokens(detail.totalTokens, locale)}${detail.tokensEstimated ? ` · ${t("usage.estimated")}` : ""}`
-                                            : "—"
-                                        : detail.units != null
-                                          ? t(`usage.units.${detail.capability}`, { count: formatNumber(detail.units, locale) })
-                                          : "—"}
+                                    {detail.capability === "text" ? (
+                                        <TokenMeterCell row={detail} locale={locale} t={t} />
+                                    ) : detail.units != null ? (
+                                        t(`usage.units.${detail.capability}`, { count: formatNumber(detail.units, locale) })
+                                    ) : (
+                                        "—"
+                                    )}
                                 </span>
                             </div>
-
-                            {detail.capability === "text" &&
-                            (detail.inputTokens || detail.outputTokens || detail.cacheReadTokens || detail.cacheWriteTokens) ? (
-                                <div className="rounded-xl border border-stone-200 px-3 py-2 tabular-nums text-xs text-stone-600 dark:border-stone-800 dark:text-stone-300">
-                                    {t("usage.charts.tokenInput")} {formatTokens(detail.inputTokens || 0, locale)}
-                                    {" · "}
-                                    {t("usage.charts.tokenOutput")} {formatTokens(detail.outputTokens || 0, locale)}
-                                    {detail.cacheWriteTokens
-                                        ? ` · ${t("usage.charts.tokenCacheWrite")} ${formatTokens(detail.cacheWriteTokens, locale)}`
-                                        : ""}
-                                    {detail.cacheReadTokens
-                                        ? ` · ${t("usage.charts.tokenCacheRead")} ${formatTokens(detail.cacheReadTokens, locale)}`
-                                        : ""}
-                                </div>
-                            ) : null}
 
                             {detail.request?.params ? (
                                 <div>

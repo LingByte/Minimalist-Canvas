@@ -847,7 +847,6 @@ export default {
     },
     usage: {
         title: "Usage",
-        subtitle: "Locally recorded LLM / image / video / audio calls with tokens and other meters.",
         refresh: "Refresh",
         clear: "Clear",
         clearConfirm: "Clear all local usage records? This cannot be undone.",
@@ -860,6 +859,17 @@ export default {
         recentTotal: "{{count}} total",
         capability: { text: "LLM", image: "Image", video: "Video", audio: "Audio" },
         capabilityShort: { text: "Text", image: "Image", video: "Video", audio: "Audio" },
+        filterAll: "All",
+        filterCapability: "Type",
+        tokenDetail: {
+            title: "Token details",
+            input: "Input tokens",
+            output: "Output tokens",
+            cacheWrite: "Cache write",
+            cacheRead: "Cache read tokens",
+            total: "Total tokens",
+        },
+        avgDuration: "Avg duration",
         status: { success: "Success", failed: "Failed" },
         stats: {
             totalCalls: "Total calls",
@@ -904,8 +914,6 @@ export default {
             error: "Error",
             empty: "No path/body was stored for this event (likely recorded before this update).",
         },
-        storage: { filesystem: "Local file ledger", indexeddb: "Browser IndexedDB" },
-        storageHint: "Usage events live in the local kvStore (desktop JSON under app data, web IndexedDB) — not SQLite.",
         origin: { canvas: "Canvas", workbench: "Workbench", agent: "Agent", optimize: "Prompt optimize", config: "Config", other: "Other" },
         charts: {
             dailyTrend: "Daily trend",

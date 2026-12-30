@@ -849,7 +849,6 @@ export default {
     },
     usage: {
         title: "用量统计",
-        subtitle: "本地记录文本 / 图片 / 视频 / 音频调用次数与 token 等计量。",
         refresh: "刷新",
         clear: "清空",
         clearConfirm: "清空本地用量记录？此操作不可撤销。",
@@ -862,6 +861,17 @@ export default {
         recentTotal: "共 {{count}} 条",
         capability: { text: "大语言模型", image: "图片", video: "视频", audio: "音频" },
         capabilityShort: { text: "文本", image: "图片", video: "视频", audio: "音频" },
+        filterAll: "全部",
+        filterCapability: "类型",
+        tokenDetail: {
+            title: "Token 明细",
+            input: "输入 Token",
+            output: "输出 Token",
+            cacheWrite: "缓存创建",
+            cacheRead: "缓存读取 Token",
+            total: "总 Token",
+        },
+        avgDuration: "平均耗时",
         status: { success: "成功", failed: "失败" },
         stats: {
             totalCalls: "总调用",
@@ -906,8 +916,6 @@ export default {
             error: "错误信息",
             empty: "这条记录没有保存请求路径/正文（可能是升级前产生的）。",
         },
-        storage: { filesystem: "本地文件账本", indexeddb: "浏览器 IndexedDB" },
-        storageHint: "用量事件存在本机 kvStore（桌面端写入应用数据目录 JSON，网页端用 IndexedDB），不是 SQLite。",
         origin: { canvas: "画布", workbench: "工作台", agent: "Agent", optimize: "优化提示词", config: "配置", other: "其他" },
         charts: {
             dailyTrend: "每日趋势",

@@ -132,6 +132,8 @@ export type UsageSummary = {
         units: number;
         success: number;
         failed: number;
+        avgDurationMs: number;
+        maxDurationMs: number;
     }>;
     /** Continuous day series (empty days included for charts). */
     daily: UsageDailyPoint[];
@@ -477,7 +479,8 @@ export async function summarizeUsage(range: UsageDateRange = "30d"): Promise<Usa
         video: emptyCapabilityBucket(),
         audio: emptyCapabilityBucket(),
     };
-    const modelMap = new Map<string, UsageSummary["byModel"][number]>();
+    type ModelBucket = UsageSummary["byModel"][number] & { durationTotalMs: number; durationSamples: number };
+    const modelMap = new Map<string, ModelBucket>();
     const originMap = new Map<UsageOrigin, { origin: UsageOrigin; calls: number; totalTokens: number }>();
     const dailyMap = new Map<string, UsageDailyPoint>();
     const heatmapMatrix: Array<Array<{ weight: number; calls: number; totalTokens: number }>> = Array.from(
@@ -527,6 +530,10 @@ export async function summarizeUsage(range: UsageDateRange = "30d"): Promise<Usa
             units: 0,
             success: 0,
             failed: 0,
+            avgDurationMs: 0,
+            maxDurationMs: 0,
+            durationTotalMs: 0,
+            durationSamples: 0,
         };
         if (event.status === "success") modelRow.success += 1;
         else modelRow.failed += 1;
@@ -534,6 +541,11 @@ export async function summarizeUsage(range: UsageDateRange = "30d"): Promise<Usa
             modelRow.calls += 1;
             modelRow.totalTokens += event.totalTokens || 0;
             modelRow.units += event.units || 0;
+        }
+        if (event.durationMs != null && event.durationMs >= 0) {
+            modelRow.durationTotalMs += event.durationMs;
+            modelRow.durationSamples += 1;
+            modelRow.maxDurationMs = Math.max(modelRow.maxDurationMs, event.durationMs);
         }
         modelMap.set(modelKey, modelRow);
 
@@ -600,7 +612,19 @@ export async function summarizeUsage(range: UsageDateRange = "30d"): Promise<Usa
         tokenComposition,
         byCapability,
         byOrigin: [...originMap.values()].sort((a, b) => b.calls - a.calls),
-        byModel: [...modelMap.values()].sort((a, b) => b.calls - a.calls || b.totalTokens - a.totalTokens),
+        byModel: [...modelMap.values()]
+            .map((row) => ({
+                model: row.model,
+                capability: row.capability,
+                calls: row.calls,
+                totalTokens: row.totalTokens,
+                units: row.units,
+                success: row.success,
+                failed: row.failed,
+                avgDurationMs: row.durationSamples ? Math.round(row.durationTotalMs / row.durationSamples) : 0,
+                maxDurationMs: row.maxDurationMs || 0,
+            }))
+            .sort((a, b) => b.calls - a.calls || b.totalTokens - a.totalTokens),
         daily: fillDailySeries(fromMs, now, dailyMap),
         heatmap,
         hourly,
@@ -651,7 +675,8 @@ export function parseProviderUsage(payload: unknown): TokenUsage | null {
         positiveInt(usage.cached_input_tokens) ??
         positiveInt(usage.cacheReadTokens) ??
         positiveInt(promptDetails?.cached_tokens) ??
-        positiveInt(inputDetails?.cached_tokens);
+        positiveInt(inputDetails?.cached_tokens) ??
+        positiveInt(usage.cachedContentTokenCount);
     const cacheWriteTokens =
         positiveInt(usage.cache_creation_input_tokens) ??
         positiveInt(usage.cache_write_tokens) ??
