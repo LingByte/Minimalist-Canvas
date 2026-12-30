@@ -14,7 +14,7 @@ import {
 import type { ReferenceImage } from "@canvas/types/image";
 
 export const IMAGE_JOB_POLL_INTERVAL_MS = 2000;
-export const IMAGE_JOB_POLL_MAX_ATTEMPTS = 300; // ~10 minutes
+export const IMAGE_JOB_POLL_MAX_ATTEMPTS = 900; // ~30 minutes
 
 /** Local-first build: never offload image jobs to a cloud recovery endpoint. */
 export function canUseServerImageJob(_config: AiConfig, _model?: string) {

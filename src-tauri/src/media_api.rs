@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 
 const DEFAULT_PORT: u16 = 17373;
-const MEDIA_CALL_TIMEOUT: Duration = Duration::from_secs(600);
+const MEDIA_CALL_TIMEOUT: Duration = Duration::from_secs(1800);
 
 type PendingMap = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 

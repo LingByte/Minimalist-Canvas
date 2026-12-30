@@ -5,7 +5,7 @@ export const AICOST_IMAGE_ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", 
 
 export const CONTRACT_IMAGE_RESOLUTIONS = ["1K", "2K", "4K"] as const;
 export const CONTRACT_IMAGE_MAX_REFS = 9;
-export const CONTRACT_IMAGE_TIMEOUT_MS = 600_000;
+export const CONTRACT_IMAGE_TIMEOUT_MS = 1_800_000;
 
 /**
  * ZZDH-aicost-image plugin size table:
