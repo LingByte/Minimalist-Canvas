@@ -11,6 +11,7 @@ import {
     removeVariantCandidate,
     resolvedShotAssetImageUrl,
     resolvedVariantImageUrl,
+    shotImageReferences,
     upgradeAssetWithIncoming,
 } from "./asset-variants";
 import { DEFAULT_STYLE } from "./prompts";
@@ -180,5 +181,18 @@ describe("shot variant pick", () => {
         const shot = { scene: "1-1 夜 内 周家餐厅" } as ProductionShot;
         expect(pickVariantForShot(asset, shot).slot).toBe("night");
         expect(resolvedShotAssetImageUrl(asset, shot)).toBe("https://cdn/night.png");
+    });
+
+    it("keeps image-less binds off the video reference list", () => {
+        const scene = ensureAssetVariants(buildSceneAssetFromGroup({ location: "出租屋" }, DEFAULT_STYLE));
+        const character = ensureAssetVariants(buildCharacterAsset({ name: "林昊" }, DEFAULT_STYLE));
+        const day = scene.variants?.find((item) => item.slot === "day");
+        if (!day) throw new Error("missing day plate");
+        day.imageUrl = "https://cdn/room.png";
+        const shot = {
+            scene: "1-1 日 内 出租屋",
+            characters: ["林昊"],
+        } as ProductionShot;
+        expect(shotImageReferences(shot, [scene, character]).map((item) => item.id)).toEqual([scene.id]);
     });
 });

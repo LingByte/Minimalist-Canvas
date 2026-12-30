@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, Input, InputNumber, Modal, Progress, Select } from "antd";
-import { Clapperboard, LoaderCircle, Plus, Sparkles, Square, Trash2, Video } from "lucide-react";
+import { Clapperboard, LoaderCircle, Plus, Sparkles, Square, Trash2, Upload, Video, X } from "lucide-react";
 import { nanoid } from "nanoid";
 import { useTranslation } from "react-i18next";
 
 import { splitEpisodes } from "@canvas/lib/scripts/episode-parse";
-import { resolvedShotAssetImageRef } from "@canvas/lib/production/asset-variants";
+import { resolvedShotAssetImageRef, shotImageReferences } from "@canvas/lib/production/asset-variants";
 import { submitShotVideo } from "@canvas/lib/production/generation";
-import { resolveProductionReferenceUrl } from "@canvas/lib/production/production-media";
+import {
+    applyUploadedPlate,
+    createUploadedProductionAsset,
+    fileStemName,
+    isProductionImageFile,
+} from "@canvas/lib/production/manual-media";
+import { persistProductionImage, resolveProductionReferenceUrl } from "@canvas/lib/production/production-media";
 import {
     productionClipSeconds,
     segmentVideoPrompt,
     shotReferences,
-    snapshotShotReferenceIds,
 } from "@canvas/lib/production/prompts";
 import {
     clampEpisodeMaxShots,
@@ -20,7 +25,7 @@ import {
     ensureMaxShotsByEpisode,
     episodeMaxShots,
 } from "@canvas/lib/production/storyboard-shots";
-import type { EditAspect, ProductionPanelProps, ProductionShot, VideoJob } from "@canvas/lib/production/types";
+import type { EditAspect, ProductionAssetKind, ProductionPanelProps, ProductionShot, VideoJob } from "@canvas/lib/production/types";
 import { resolveBoundSkills } from "@canvas/lib/skill-slots/resolve";
 import { useBuiltinSkillStore } from "@canvas/stores/use-builtin-skill-store";
 import { useConfigStore, useEffectiveConfig } from "@canvas/stores/use-config-store";
@@ -64,6 +69,11 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
     const [shotCountAll, setShotCountAll] = useState(DEFAULT_EPISODE_MAX_SHOTS);
     const [batchAutofillOpen, setBatchAutofillOpen] = useState(false);
     const [batchAutofillEpisodes, setBatchAutofillEpisodes] = useState<number[]>([]);
+    const [referenceUploadKind, setReferenceUploadKind] = useState<ProductionAssetKind>("character");
+    const [referenceUploadTarget, setReferenceUploadTarget] = useState("new");
+    const [uploadingShotId, setUploadingShotId] = useState<string | null>(null);
+    const referenceUploadInputRef = useRef<HTMLInputElement | null>(null);
+    const referenceUploadShotIdRef = useRef<string | null>(null);
 
     const planJob = useProductionStoryboardJobsStore((state) => state.plans[props.scriptId]);
     const autofillJob = useProductionStoryboardJobsStore((state) => state.autofills[props.scriptId]);
@@ -222,6 +232,125 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         setShotCountEditorOpen(false);
     };
 
+    const patchShot = (id: string, patch: Partial<ProductionShot>) => {
+        props.update((state) => ({
+            ...state,
+            shots: state.shots.map((shot) => {
+                if (shot.id !== id) return shot;
+                const next = { ...shot, ...patch };
+                if (
+                    patch.referenceAssetIds === undefined &&
+                    patch.referenceManual === undefined &&
+                    (patch.characters !== undefined ||
+                        patch.scene !== undefined ||
+                        patch.props !== undefined ||
+                        patch.speaker !== undefined)
+                ) {
+                    next.referenceAssetIds = undefined;
+                    next.referenceManual = undefined;
+                    next.videoPrompt = undefined;
+                }
+                return next;
+            }),
+        }));
+    };
+
+    const bindShotAssets = (shot: ProductionShot, assetIds: string[]) => {
+        patchShot(shot.id, {
+            referenceAssetIds: assetIds,
+            referenceManual: true,
+            videoPrompt: undefined,
+        });
+    };
+
+    const openReferenceUpload = (shotId: string) => {
+        referenceUploadShotIdRef.current = shotId;
+        const input = referenceUploadInputRef.current;
+        if (!input) return;
+        input.value = "";
+        input.click();
+    };
+
+    const uploadShotReferenceImages = async (shotId: string, files: File[]) => {
+        const images = files.filter(isProductionImageFile);
+        if (!images.length) {
+            message.error(t("productionStudio.storyboard.uploadNeedImage"));
+            return;
+        }
+        const kind = referenceUploadKind;
+        const targetId = referenceUploadTarget;
+        setUploadingShotId(shotId);
+        try {
+            await props.track(`ref-upload:${shotId}`, async () => {
+                const uploaded: Array<{ file: File; image: { url: string; storageKey?: string } }> = [];
+                for (const file of images) {
+                    uploaded.push({ file, image: await persistProductionImage(file) });
+                }
+                props.update((state) => {
+                    const shot = state.shots.find((item) => item.id === shotId);
+                    if (!shot) return state;
+                    let assets = [...state.assets];
+                    const bound = shotReferences([shot], assets).map((asset) => asset.id);
+                    const usedNames = assets.map((asset) => asset.name);
+                    for (const item of uploaded) {
+                        const existing = targetId !== "new" ? assets.find((asset) => asset.id === targetId) : undefined;
+                        if (existing) {
+                            assets = assets.map((asset) =>
+                                asset.id === existing.id ? applyUploadedPlate(asset, item.image) : asset,
+                            );
+                            if (!bound.includes(existing.id)) bound.push(existing.id);
+                            continue;
+                        }
+                        const created = createUploadedProductionAsset({
+                            kind,
+                            name: fileStemName(item.file.name, t("productionStudio.storyboard.uploadedReference")),
+                            image: item.image,
+                            style: state.style,
+                            usedNames,
+                        });
+                        usedNames.push(created.name);
+                        assets.push(created);
+                        bound.push(created.id);
+                    }
+                    const namesForKind = assets
+                        .filter((asset) => bound.includes(asset.id) && asset.kind === kind)
+                        .map((asset) => asset.name);
+                    return {
+                        ...state,
+                        assets,
+                        shots: state.shots.map((item) => {
+                            if (item.id !== shotId) return item;
+                            const next: ProductionShot = {
+                                ...item,
+                                referenceAssetIds: bound,
+                                referenceManual: true,
+                                videoPrompt: undefined,
+                            };
+                            if (kind === "character") {
+                                const cast = [...(item.characters ?? [])];
+                                for (const name of namesForKind) {
+                                    if (!cast.includes(name)) cast.push(name);
+                                }
+                                next.characters = cast;
+                            } else if (kind === "prop") {
+                                const propsList = [...(item.props ?? [])];
+                                for (const name of namesForKind) {
+                                    if (!propsList.includes(name)) propsList.push(name);
+                                }
+                                next.props = propsList;
+                            }
+                            return next;
+                        }),
+                    };
+                });
+                message.success(t("productionStudio.storyboard.uploadedReferences", { count: images.length }));
+            });
+        } finally {
+            setUploadingShotId(null);
+            referenceUploadShotIdRef.current = null;
+        }
+    };
+
     const addClip = () => {
         const shot: ProductionShot = {
             id: nanoid(10),
@@ -280,10 +409,10 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
             message.info(t("productionStudio.storyboard.videoPolling"));
             return;
         }
-        const refs = shotReferences([shot], props.state.assets);
+        const imageRefs = shotImageReferences(shot, props.state.assets);
         const urls = (
             await Promise.all(
-                refs.map(async (asset) => {
+                imageRefs.map(async (asset) => {
                     const ref = resolvedShotAssetImageRef(asset, shot);
                     if (!ref.url) return "";
                     try {
@@ -297,14 +426,12 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         if (!urls.length) {
             message.warning(t("productionStudio.storyboard.needAssetImages"));
         }
-        const referenceAssetIds = shot.referenceAssetIds?.length
-            ? shot.referenceAssetIds
-            : snapshotShotReferenceIds(shot, props.state.assets);
+        const referenceAssetIds = shotReferences([shot], props.state.assets).map((asset) => asset.id);
         const prompt =
             shot.videoPrompt?.trim() ||
             segmentVideoPrompt({
                 shots: [shot],
-                references: refs,
+                references: imageRefs,
                 assets: props.state.assets,
                 style: props.state.style,
                 rules: props.state.videoRules || "",
@@ -348,10 +475,9 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
     const jobForShot = (shotId: string) => videoJobs.find((job) => job.targets.some((target) => target.shotId === shotId));
 
     const assembledVideoPrompt = (shot: ProductionShot) => {
-        const refs = shotReferences([shot], props.state.assets);
         return segmentVideoPrompt({
             shots: [shot],
-            references: refs,
+            references: shotImageReferences(shot, props.state.assets),
             assets: props.state.assets,
             style: props.state.style,
             rules: props.state.videoRules || "",
@@ -361,8 +487,35 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
         });
     };
 
+    const characterOptions = props.state.assets
+        .filter((asset) => asset.kind === "character")
+        .map((asset) => ({ value: asset.name, label: asset.name }));
+    const propOptions = props.state.assets
+        .filter((asset) => asset.kind === "prop")
+        .map((asset) => ({ value: asset.name, label: asset.name }));
+    const uploadTargetOptions = [
+        { value: "new", label: t("productionStudio.storyboard.uploadAsNew") },
+        ...props.state.assets
+            .filter((asset) => asset.kind === referenceUploadKind)
+            .map((asset) => ({ value: asset.id, label: asset.name })),
+    ];
+
     return (
         <div className="flex flex-col gap-3">
+            <input
+                ref={referenceUploadInputRef}
+                type="file"
+                accept="image/*,.avif,.bmp,.gif,.heic,.heif,.jpg,.jpeg,.png,.webp"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                    const shotId = referenceUploadShotIdRef.current;
+                    const files = event.target.files ? [...event.target.files] : [];
+                    event.target.value = "";
+                    if (!shotId) return;
+                    void uploadShotReferenceImages(shotId, files);
+                }}
+            />
             <div className="flex flex-col gap-3 rounded-2xl border border-stone-200/80 p-3 dark:border-stone-700/80">
                 <div className="flex flex-wrap items-center gap-2">
                     <Select
@@ -517,14 +670,7 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                                             className="min-w-0 flex-1"
                                             value={shot.scene}
                                             placeholder={t("productionStudio.storyboard.scene")}
-                                            onChange={(event) =>
-                                                props.update((state) => ({
-                                                    ...state,
-                                                    shots: state.shots.map((item) =>
-                                                        item.id === shot.id ? { ...item, scene: event.target.value } : item,
-                                                    ),
-                                                }))
-                                            }
+                                            onChange={(event) => patchShot(shot.id, { scene: event.target.value })}
                                         />
                                         <span className="rounded-md bg-stone-100 px-2 py-1 text-xs text-stone-500 dark:bg-stone-800">
                                             {t("productionStudio.storyboard.duration", { seconds: shot.duration })}
@@ -544,9 +690,24 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                                             }}
                                         />
                                     </div>
-                                    {shot.characters.length ? (
-                                        <p className="text-xs text-stone-500">{shot.characters.join("、")}</p>
-                                    ) : null}
+                                    <Select
+                                        mode="tags"
+                                        allowClear
+                                        className="w-full"
+                                        value={shot.characters}
+                                        placeholder={t("productionStudio.storyboard.characters")}
+                                        options={characterOptions}
+                                        onChange={(characters) => patchShot(shot.id, { characters })}
+                                    />
+                                    <Select
+                                        mode="tags"
+                                        allowClear
+                                        className="w-full"
+                                        value={shot.props ?? []}
+                                        placeholder={t("productionStudio.storyboard.props")}
+                                        options={propOptions}
+                                        onChange={(nextProps) => patchShot(shot.id, { props: nextProps })}
+                                    />
                                     <Input.TextArea
                                         rows={3}
                                         value={shot.prompt}
@@ -575,14 +736,84 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                                         }
                                     />
                                     <div className="space-y-1.5">
-                                        <div className="text-xs font-medium text-stone-500">
-                                            {t("productionStudio.storyboard.references")} · {refs.length}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <div className="text-xs font-medium text-stone-500">
+                                                {t("productionStudio.storyboard.references")} · {refs.length}
+                                            </div>
+                                            <Select
+                                                size="small"
+                                                className="w-24"
+                                                value={referenceUploadKind}
+                                                aria-label={t("productionStudio.storyboard.uploadAs")}
+                                                options={[
+                                                    { value: "character", label: t("productionStudio.assets.kinds.character") },
+                                                    { value: "scene", label: t("productionStudio.assets.kinds.scene") },
+                                                    { value: "prop", label: t("productionStudio.assets.kinds.prop") },
+                                                ]}
+                                                onChange={(kind: ProductionAssetKind) => {
+                                                    setReferenceUploadKind(kind);
+                                                    setReferenceUploadTarget("new");
+                                                }}
+                                            />
+                                            <Select
+                                                size="small"
+                                                className="min-w-36"
+                                                value={referenceUploadTarget}
+                                                aria-label={t("productionStudio.storyboard.bindAsset")}
+                                                options={uploadTargetOptions}
+                                                onChange={setReferenceUploadTarget}
+                                            />
+                                            <Button
+                                                size="small"
+                                                icon={<Upload className="size-3.5" />}
+                                                loading={uploadingShotId === shot.id}
+                                                disabled={uploadingShotId !== null}
+                                                onClick={() => openReferenceUpload(shot.id)}
+                                            >
+                                                {t("productionStudio.storyboard.uploadReference")}
+                                            </Button>
                                         </div>
+                                        <Select
+                                            size="small"
+                                            className="w-full"
+                                            placeholder={t("productionStudio.storyboard.addReference")}
+                                            value={undefined}
+                                            options={props.state.assets
+                                                .filter((asset) => !refs.some((item) => item.id === asset.id))
+                                                .map((asset) => ({
+                                                    value: asset.id,
+                                                    label: `${t(`productionStudio.assets.kinds.${asset.kind}`)} · ${asset.name}`,
+                                                }))}
+                                            onChange={(assetId) => {
+                                                const asset = props.state.assets.find((item) => item.id === assetId);
+                                                if (!asset) return;
+                                                const nextIds = [...refs.map((item) => item.id), asset.id];
+                                                if (asset.kind === "character" && !shot.characters.includes(asset.name)) {
+                                                    patchShot(shot.id, {
+                                                        characters: [...shot.characters, asset.name],
+                                                        referenceAssetIds: nextIds,
+                                                        referenceManual: true,
+                                                        videoPrompt: undefined,
+                                                    });
+                                                    return;
+                                                }
+                                                if (asset.kind === "prop" && !(shot.props ?? []).includes(asset.name)) {
+                                                    patchShot(shot.id, {
+                                                        props: [...(shot.props ?? []), asset.name],
+                                                        referenceAssetIds: nextIds,
+                                                        referenceManual: true,
+                                                        videoPrompt: undefined,
+                                                    });
+                                                    return;
+                                                }
+                                                bindShotAssets(shot, nextIds);
+                                            }}
+                                        />
                                         <div className="flex flex-wrap gap-2">
                                             {refs.map((asset) => {
                                                 const ref = resolvedShotAssetImageRef(asset, shot);
                                                 return (
-                                                    <div key={asset.id} className="w-16">
+                                                    <div key={asset.id} className="group relative w-16">
                                                         <div className="flex h-16 items-center justify-center overflow-hidden rounded-md border border-stone-200 bg-stone-50 dark:border-stone-700 dark:bg-stone-950/40">
                                                             {ref.url ? (
                                                                 <ProductionImage
@@ -592,8 +823,25 @@ export function ProductionStoryboardPanel(props: StoryboardPanelProps) {
                                                                     className="h-16 w-16"
                                                                     preview
                                                                 />
-                                                            ) : null}
+                                                            ) : (
+                                                                <span className="px-1 text-center text-[10px] leading-tight text-stone-400">
+                                                                    {t("productionStudio.storyboard.missingSheet")}
+                                                                </span>
+                                                            )}
                                                         </div>
+                                                        <button
+                                                            type="button"
+                                                            aria-label={t("productionStudio.storyboard.removeReference")}
+                                                            className="absolute -right-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border border-stone-200 bg-white text-stone-500 opacity-0 shadow-sm group-hover:opacity-100 dark:border-stone-600 dark:bg-stone-900"
+                                                            onClick={() =>
+                                                                bindShotAssets(
+                                                                    shot,
+                                                                    refs.filter((item) => item.id !== asset.id).map((item) => item.id),
+                                                                )
+                                                            }
+                                                        >
+                                                            <X className="size-2.5" />
+                                                        </button>
                                                         <p className="mt-0.5 truncate text-[10px] text-stone-500">{asset.name}</p>
                                                     </div>
                                                 );

@@ -92,6 +92,63 @@ export async function resolveProductionImageUrl(storageKey?: string, fallback = 
     return fallback;
 }
 
+export type ProductionImagePreview = {
+    src: string;
+    localMissing: boolean;
+};
+
+export async function resolveProductionImagePreview(storageKey?: string, fallback = ""): Promise<ProductionImagePreview> {
+    if (storageKey) {
+        const local = await resolveImageUrl(storageKey, "");
+        if (local) return { src: local, localMissing: false };
+        return { src: fallback, localMissing: true };
+    }
+    return { src: fallback, localMissing: false };
+}
+
+export type ProductionImageFailReason = {
+    code: "empty" | "local-missing" | "local-missing-remote" | "remote" | "decode";
+    status?: number;
+};
+
+async function probeRemoteImageStatus(url: string): Promise<number | undefined> {
+    if (!/^https?:\/\//i.test(url)) return undefined;
+    try {
+        const doFetch = isTauri()
+            ? (await import("@tauri-apps/plugin-http")).fetch
+            : fetch;
+        let response = await doFetch(url, { method: "HEAD" });
+        if (response.status === 405 || response.status === 501 || response.status === 403) {
+            response = await doFetch(url, { method: "GET" });
+        }
+        return response.status;
+    } catch {
+        return undefined;
+    }
+}
+
+export async function explainProductionImageFailure(input: {
+    storageKey?: string;
+    fallback?: string;
+    src?: string;
+    localMissing?: boolean;
+}): Promise<ProductionImageFailReason> {
+    const fallback = (input.fallback || "").trim();
+    const src = (input.src || "").trim();
+    if (!input.storageKey && !fallback && !src) return { code: "empty" };
+    if (src.startsWith("blob:") || src.startsWith("data:")) return { code: "decode" };
+    const remote = [src, fallback].find((value) => /^https?:\/\//i.test(value)) || "";
+    if (remote) {
+        const status = await probeRemoteImageStatus(remote);
+        return {
+            code: input.localMissing || input.storageKey ? "local-missing-remote" : "remote",
+            ...(status ? { status } : {}),
+        };
+    }
+    if (input.localMissing || input.storageKey) return { code: "local-missing" };
+    return { code: "empty" };
+}
+
 export async function resolveProductionVideoUrl(storageKey?: string, fallback = "") {
     if (storageKey) {
         const local = await resolveMediaUrl(storageKey, "");

@@ -8,6 +8,7 @@ import { productionStats } from "@canvas/lib/production/defaults";
 import { openProductionFolder, openProductionsFolder } from "@canvas/lib/production/production-folder";
 import type { ProductionStats } from "@canvas/lib/production/types";
 import { isTauri } from "@canvas/services/fs-store";
+import { useProductionJobsStore } from "@canvas/stores/use-production-jobs-store";
 import { peekProductionState } from "@canvas/stores/use-production-store";
 import { useScriptStore } from "@canvas/stores/use-script-store";
 import { EmptyState } from "@canvas/components/ui/empty-state";
@@ -30,6 +31,7 @@ export default function ProductionPage() {
     const load = useScriptStore((state) => state.load);
     const [query, setQuery] = useState("");
     const [statsById, setStatsById] = useState<Record<string, ProductionStats>>({});
+    const imageBatches = useProductionJobsStore((state) => state.batches);
 
     useEffect(() => {
         void load();
@@ -52,7 +54,7 @@ export default function ProductionPage() {
         return () => {
             cancelled = true;
         };
-    }, [scripts]);
+    }, [scripts, imageBatches]);
 
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();
@@ -81,9 +83,6 @@ export default function ProductionPage() {
                         <div>
                             <h1 className="text-2xl font-semibold tracking-tight">{t("productionStudio.title")}</h1>
                             <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{t("productionStudio.subtitle")}</p>
-                            {isTauri() ? (
-                                <p className="mt-1 text-xs text-stone-400">{t("productionStudio.folderHint")}</p>
-                            ) : null}
                         </div>
                         {isTauri() ? (
                             <Button
@@ -169,6 +168,15 @@ export default function ProductionPage() {
                                                             shots: `${stats.shotReady}/${stats.shotTotal}`,
                                                         })}
                                                     </span>
+                                                    {imageBatches[script.id]?.status === "running" ? (
+                                                        <span className="block text-xs text-stone-500">
+                                                            {t("productionStudio.assets.drawAllProgress", {
+                                                                done: imageBatches[script.id]?.done ?? 0,
+                                                                total: imageBatches[script.id]?.total ?? 0,
+                                                                failed: imageBatches[script.id]?.failed ?? 0,
+                                                            })}
+                                                        </span>
+                                                    ) : null}
                                                 </span>
                                                 <span className="mt-auto flex items-center justify-end gap-1 pt-1 text-xs font-medium text-stone-500 group-hover:text-stone-800 dark:group-hover:text-stone-100">
                                                     {t("productionStudio.open")}

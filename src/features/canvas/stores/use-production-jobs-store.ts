@@ -106,8 +106,12 @@ function wait(ms: number, signal?: AbortSignal) {
 async function loadAssets(scriptId: string): Promise<ProductionAsset[]> {
     const live = useProductionStore.getState();
     if (live.scriptId === scriptId && live.state) return live.state.assets;
-    const record = await getProduction(scriptId);
-    return record?.state.assets ?? [];
+    try {
+        const record = await getProduction(scriptId);
+        return record?.state.assets ?? [];
+    } catch {
+        return [];
+    }
 }
 
 function runningPlateKeys(jobs: Record<string, ProductionImageJob>, scriptId: string) {

@@ -17,6 +17,19 @@ vi.mock("@canvas/lib/production/patch-production", () => ({
     patchProductionAssetImage: vi.fn(),
 }));
 
+const disk = vi.hoisted(() => ({
+    state: null as ReturnType<typeof createEmptyProductionState> | null,
+}));
+
+vi.mock("@canvas/lib/production/repository", () => ({
+    getProduction: async () =>
+        disk.state ? { scriptId: "script-batch", state: disk.state, updatedAt: "" } : null,
+    saveProduction: async (_scriptId: string, state: NonNullable<typeof disk.state>) => {
+        disk.state = state;
+        return { scriptId: "script-batch", state, updatedAt: "" };
+    },
+}));
+
 import {
     buildPropAsset,
     buildSceneAssetFromGroup,
@@ -52,24 +65,25 @@ describe("production image batch", () => {
             dirty: false,
             error: "",
         });
+        disk.state = createEmptyProductionState();
         patchImage.mockImplementation(async (_scriptId, assetId, url, variantId) => {
-            useProductionStore.setState((store) => {
-                if (!store.state) return store;
-                return {
-                    ...store,
-                    state: {
-                        ...store.state,
-                        assets: store.state.assets.map((item) =>
-                            item.id === assetId && variantId
-                                ? patchAssetVariant(item, variantId, {
-                                      imageUrl: url,
-                                      candidates: [...(ensureAssetVariants(item).variants?.find((v) => v.id === variantId)?.candidates ?? []), url],
-                                  })
-                                : item,
-                        ),
-                    },
-                };
-            });
+            const apply = (assets: ReturnType<typeof liveAssets>) =>
+                assets.map((item) =>
+                    item.id === assetId && variantId
+                        ? patchAssetVariant(item, variantId, {
+                              imageUrl: url,
+                              candidates: [...(ensureAssetVariants(item).variants?.find((v) => v.id === variantId)?.candidates ?? []), url],
+                          })
+                        : item,
+                );
+            const live = useProductionStore.getState();
+            if (live.state) {
+                const next = { ...live.state, assets: apply(live.state.assets) };
+                useProductionStore.setState({ ...live, state: next });
+                disk.state = next;
+                return;
+            }
+            if (disk.state) disk.state = { ...disk.state, assets: apply(disk.state.assets) };
         });
     });
 
@@ -132,5 +146,28 @@ describe("production image batch", () => {
         expect(result.done).toBe(1);
         expect(result.failed).toBe(1);
         expect(liveAssets().find((item) => item.id === ok.id)?.imageUrl).toBe("https://cdn/ok.png");
+    });
+
+    it("keeps generating after the editor session is cleared", async () => {
+        const props = Array.from({ length: 3 }, (_, index) => buildPropAsset({ name: `道具${index + 1}` }, DEFAULT_STYLE));
+        const state = createEmptyProductionState({ assets: props });
+        useProductionStore.setState((store) => ({ ...store, state }));
+        disk.state = state;
+        generate.mockImplementation(async (params) => {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            return { url: `https://cdn/${params.logTitle || "img"}.png`, logClientId: params.logClientId || "log" };
+        });
+
+        const pending = useProductionJobsStore.getState().runAssetImageBatch({
+            scriptId: "script-batch",
+            config: dummyConfig,
+            model: "image-test",
+        });
+        await vi.waitFor(() => expect(generate).toHaveBeenCalled());
+        useProductionStore.getState().reset();
+        const result = await pending;
+
+        expect(result.status).toBe("done");
+        expect(disk.state?.assets.every((asset) => asset.imageUrl?.startsWith("https://cdn/"))).toBe(true);
     });
 });

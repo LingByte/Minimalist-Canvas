@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input, Popconfirm, Segmented, Select, Spin } from "antd";
-import { Images, LoaderCircle, MapPin, Package, Sparkles, Square, Trash2, User } from "lucide-react";
+import { Images, LoaderCircle, MapPin, Package, Sparkles, Square, Trash2, Upload, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -18,7 +18,8 @@ import {
 import { listMissingAssetPlates } from "@canvas/lib/production/asset-image-batch";
 import { syncAssetsFromBreakdown } from "@canvas/lib/production/assets-from-breakdown";
 import { runScriptBreakdown } from "@canvas/lib/production/breakdown";
-import { candidateStorageKey, variantImageStorageKey } from "@canvas/lib/production/production-media";
+import { applyUploadedPlate, isProductionImageFile } from "@canvas/lib/production/manual-media";
+import { candidateStorageKey, persistProductionImage, variantImageStorageKey } from "@canvas/lib/production/production-media";
 import { ASSET_RATIOS, DEFAULT_ASSET_RATIO } from "@canvas/lib/production/prompts";
 import type { ProductionAsset, ProductionAssetKind, ProductionAssetVariant, ProductionPanelProps } from "@canvas/lib/production/types";
 import { resolveBoundSkills } from "@canvas/lib/skill-slots/resolve";
@@ -29,7 +30,7 @@ import { useConfigStore, useEffectiveConfig } from "@canvas/stores/use-config-st
 import { useProductionJobsStore } from "@canvas/stores/use-production-jobs-store";
 import { useProductionStore } from "@canvas/stores/use-production-store";
 import { useSkillSlotStore } from "@canvas/stores/use-skill-slot-store";
-import { ProductionImage, useResolvedProductionImage } from "./production-media";
+import { ProductionImage } from "./production-media";
 
 const KINDS = ["character", "scene", "prop"] as const satisfies readonly ProductionAssetKind[];
 
@@ -46,11 +47,11 @@ type AssetsPanelProps = ProductionPanelProps & {
 };
 
 function AssetListThumb(props: { storageKey?: string; url?: string; name: string }) {
-    const src = useResolvedProductionImage(props.storageKey, props.url || "");
-    if (!src) {
-        return <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-stone-100 dark:bg-stone-800" />;
-    }
-    return <img src={src} alt={props.name} className="size-8 shrink-0 rounded-md object-contain bg-stone-100 dark:bg-stone-800" />;
+    return (
+        <span className="size-8 shrink-0 overflow-hidden rounded-md bg-stone-100 dark:bg-stone-800">
+            <ProductionImage storageKey={props.storageKey} url={props.url} alt={props.name} className="size-8" preview={false} compact />
+        </span>
+    );
 }
 
 export function ProductionAssetsPanel(props: AssetsPanelProps) {
@@ -78,6 +79,8 @@ export function ProductionAssetsPanel(props: AssetsPanelProps) {
     }, [loadSkills]);
 
     const [kind, setKind] = useState<ProductionAssetKind>("character");
+    const [uploading, setUploading] = useState(false);
+    const uploadInputRef = useRef<HTMLInputElement | null>(null);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [stream, setStream] = useState("");
     const [breakdownNote, setBreakdownNote] = useState("");
@@ -278,6 +281,33 @@ export function ProductionAssetsPanel(props: AssetsPanelProps) {
     const selectedSrc = selectedPlate ? resolvedVariantImageUrl(selectedPlate) : "";
     const selectedSrcKey = selectedPlate ? variantImageStorageKey(selectedPlate) : undefined;
 
+    const uploadPlateImages = (asset: ProductionAsset, variant: ProductionAssetVariant, files: File[]) => {
+        const images = files.filter(isProductionImageFile);
+        if (!images.length) {
+            message.error(t("productionStudio.assets.uploadNeedImage"));
+            return;
+        }
+        setUploading(true);
+        void props
+            .track(`upload:${asset.id}`, async () => {
+                let next = asset;
+                for (const file of images) {
+                    const uploaded = await persistProductionImage(file);
+                    next = applyUploadedPlate(next, uploaded, variant.id);
+                }
+                props.update((state) => ({
+                    ...state,
+                    assets: state.assets.map((item) => (item.id === asset.id ? next : item)),
+                }));
+                message.success(
+                    images.length === 1
+                        ? t("productionStudio.assets.imageUploaded")
+                        : t("productionStudio.assets.imagesUploaded", { count: images.length }),
+                );
+            })
+            .finally(() => setUploading(false));
+    };
+
     const runDrawAll = () => {
         if (!ensureModels("image")) return;
         if (batchRunning) return;
@@ -430,6 +460,18 @@ export function ProductionAssetsPanel(props: AssetsPanelProps) {
 
                 {selected && selectedLive && selectedPlate ? (
                     <div className="space-y-4">
+                        <input
+                            ref={uploadInputRef}
+                            type="file"
+                            accept="image/*,.avif,.bmp,.gif,.heic,.heif,.jpg,.jpeg,.png,.webp"
+                            multiple
+                            className="hidden"
+                            onChange={(event) => {
+                                const files = event.target.files ? [...event.target.files] : [];
+                                event.target.value = "";
+                                if (files.length) uploadPlateImages(selectedLive, selectedPlate, files);
+                            }}
+                        />
                         <div className="flex flex-wrap items-start justify-between gap-2">
                             <div>
                                 <div className="text-lg font-semibold">{selected.name}</div>
@@ -465,6 +507,13 @@ export function ProductionAssetsPanel(props: AssetsPanelProps) {
                                         {t("productionStudio.assets.generateAllPlates")}
                                     </Button>
                                 ) : null}
+                                <Button
+                                    icon={<Upload className="size-3.5" />}
+                                    loading={uploading}
+                                    onClick={() => uploadInputRef.current?.click()}
+                                >
+                                    {t("productionStudio.assets.uploadImage")}
+                                </Button>
                                 <Button
                                     danger
                                     icon={<Trash2 className="size-3.5" />}

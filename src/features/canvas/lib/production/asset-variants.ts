@@ -8,6 +8,7 @@ import {
     normalizeAssetRatio,
     propPrompt,
     scenePrompt,
+    shotReferences,
 } from "./prompts";
 import type {
     AssetVariantSlot,
@@ -624,6 +625,11 @@ export function pickVariantForShot(asset: ProductionAsset, shot: ProductionShot)
 export function resolvedShotAssetImageUrl(asset: ProductionAsset, shot: ProductionShot): string {
     const variant = pickVariantForShot(asset, shot);
     return resolvedVariantImageUrl(variant) || resolvedAssetImageUrl(asset);
+}
+
+/** Bound assets whose plate for this shot currently has an image, in 图N send order. */
+export function shotImageReferences(shot: ProductionShot, assets: ProductionAsset[]): ProductionAsset[] {
+    return shotReferences([shot], assets).filter((asset) => Boolean(resolvedShotAssetImageRef(asset, shot).url));
 }
 
 export function resolvedShotAssetImageRef(asset: ProductionAsset, shot: ProductionShot): { url: string; storageKey?: string } {

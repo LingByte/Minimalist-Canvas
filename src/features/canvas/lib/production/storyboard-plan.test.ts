@@ -38,6 +38,27 @@ describe("planEpisodeShots", () => {
         expect(String(ask.mock.calls[1]?.[1]?.[1]?.content || "")).toContain("不超过 2 个");
     });
 
+    it("binds named assets that have not generated sheets yet", async () => {
+        ask.mockResolvedValueOnce(
+            JSON.stringify([{ ...shot("1-1 日 内 出租屋"), props: ["旧钥匙"] }]),
+        );
+        const planned = await planEpisodeShots({
+            config: {} as AiConfig,
+            model: "text",
+            episode: 1,
+            text: "林昊回家。",
+            state: createEmptyProductionState({
+                assets: [
+                    { id: "char-1", kind: "character", name: "林昊", prompt: "青年", candidates: [] },
+                    { id: "scene-1", kind: "scene", name: "出租屋", prompt: "小房间", candidates: [] },
+                    { id: "prop-1", kind: "prop", name: "旧钥匙", prompt: "铜钥匙", candidates: [] },
+                ],
+            }),
+            retryDelayMs: 0,
+        });
+        expect(planned[0]?.referenceAssetIds).toEqual(["scene-1", "char-1", "prop-1"]);
+    });
+
     it("asks the model to number scenes with the current episode", async () => {
         ask.mockResolvedValueOnce(JSON.stringify([shot("60-1 日 内 客厅")]));
         await planEpisodeShots({

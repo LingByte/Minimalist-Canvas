@@ -61,6 +61,7 @@ export default function ProductionEditorPage() {
     );
     const ensureVideoPolling = useProductionStoryboardJobsStore((store) => store.ensureVideoPolling);
     const backgroundJobCount = backgroundImageKeys.length + backgroundStoryboardKeys.length;
+    const imageBatch = useProductionJobsStore((store) => store.batches[scriptId]);
 
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
@@ -342,6 +343,15 @@ export default function ProductionEditorPage() {
             </div>
 
             <main className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+                {imageBatch?.status === "running" ? (
+                    <p className="mb-3 rounded-xl border border-stone-200/80 bg-white/70 px-3 py-2 text-xs text-stone-500 dark:border-stone-700/80 dark:bg-stone-900/40">
+                        {t("productionStudio.assets.drawAllProgress", {
+                            done: imageBatch.done,
+                            total: imageBatch.total,
+                            failed: imageBatch.failed,
+                        })}
+                    </p>
+                ) : null}
                 {tab === "assets" ? (
                     <ProductionAssetsPanel
                         {...panelProps}

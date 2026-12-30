@@ -46,7 +46,9 @@ describe("regression: production studio", () => {
             expect(locale).toContain("autofillBatch:");
             expect(locale).toContain("openFolder:");
             expect(locale).toContain("openProductionsFolder:");
-            expect(locale).toContain("folderHint:");
+            expect(locale).toContain("localMissingRemoteStatus:");
+            expect(locale).toContain("missingSheet:");
+            expect(locale).not.toContain("folderHint:");
         }
     });
 
@@ -138,6 +140,11 @@ describe("regression: production studio", () => {
         expect(list).toContain("openProductionFolder");
         expect(list).toContain("productionStudio.openProductionsFolder");
         expect(list).toContain("productionStudio.openFolder");
+        expect(list).not.toContain("productionStudio.folderHint");
+
+        const media = read("src/features/canvas/pages/production/production-media.tsx");
+        expect(media).toContain("explainProductionImageFailure");
+        expect(media).toContain("productionStudio.media.localMissing");
     });
 
     it("wires assemble ffmpeg export and media video fallback", () => {
@@ -162,7 +169,26 @@ describe("regression: production studio", () => {
         expect(storyboard).toContain("runStoryboardPlan");
         expect(storyboard).toContain("setShotCounts");
         expect(storyboard).toContain("runVideoAutofill");
+        expect(storyboard).toContain("shotImageReferences");
+        expect(storyboard).toContain("missingSheet");
+        expect(storyboard).toContain("uploadShotReferenceImages");
+        expect(storyboard).toContain("productionStudio.storyboard.characters");
+        expect(storyboard).toContain("bindShotAssets");
         expect(storyboard).not.toContain("maxShots || 8");
+
+        const assetsPanel = read("src/features/canvas/pages/production/assets-panel.tsx");
+        expect(assetsPanel).toContain("uploadPlateImages");
+        expect(assetsPanel).toContain("productionStudio.assets.uploadImage");
+
+        const editor = read("src/features/canvas/pages/production/editor.tsx");
+        expect(editor).toContain("drawAllProgress");
+        expect(editor).not.toContain("drawAllBackground");
+        expect(editor).toContain("imageBatch?.status === \"running\"");
+
+        const prompts = read("src/features/canvas/lib/production/prompts.ts");
+        expect(prompts).toContain("including plates that have not been drawn yet");
+        expect(prompts).toContain("const named = assets.filter((asset) => asset.name?.trim())");
+        expect(prompts).not.toContain("resolvedAssetImageUrl(asset) && asset.name?.trim()");
 
         const shots = read("src/features/canvas/lib/production/storyboard-shots.ts");
         expect(shots).toContain("DEFAULT_EPISODE_MAX_SHOTS = 2");

@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { ensureAssetVariants, buildPropAsset } from "./asset-variants";
 import { createEmptyProductionState } from "./defaults";
 import {
+    explainProductionImageFailure,
     mergePersistedProductionMedia,
     productionMediaNeedsPersist,
+    resolveProductionImagePreview,
     variantImageStorageKey,
 } from "./production-media";
 import { DEFAULT_STYLE } from "./prompts";
@@ -91,5 +93,24 @@ describe("merge persisted production media", () => {
         expect(merged.assets[0]?.prompt).toBe("user edited prompt");
         expect(merged.assets[0]?.variants?.[0]?.imageStorageKey).toBe("image:cup");
         expect(variantImageStorageKey(merged.assets[0]!.variants![0]!)).toBe("image:cup");
+    });
+});
+
+describe("production image failure reasons", () => {
+    it("reports an empty preview when there is no local key or remote url", async () => {
+        await expect(explainProductionImageFailure({})).resolves.toEqual({ code: "empty" });
+        await expect(resolveProductionImagePreview(undefined, "")).resolves.toEqual({ src: "", localMissing: false });
+    });
+
+    it("reports decode failures for local blob urls", async () => {
+        await expect(explainProductionImageFailure({ src: "blob:local-plate", storageKey: "image:plate" })).resolves.toEqual({
+            code: "decode",
+        });
+    });
+
+    it("reports a missing local cache when no remote fallback exists", async () => {
+        await expect(
+            explainProductionImageFailure({ storageKey: "image:missing", localMissing: true, fallback: "" }),
+        ).resolves.toEqual({ code: "local-missing" });
     });
 });

@@ -108,6 +108,8 @@ export type ProductionShot = {
     subtitle: string;
     duration: number;
     referenceAssetIds?: string[];
+    /** User picked or uploaded shot references; keep that list instead of auto-repair. */
+    referenceManual?: boolean;
     takes: ShotTake[];
     picked?: number;
     trimIn: number;

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { BuiltinSkill } from "@canvas/lib/agent/builtin-skills";
-import { resolvedShotAssetImageRef } from "@canvas/lib/production/asset-variants";
+import { resolvedShotAssetImageRef, shotImageReferences } from "@canvas/lib/production/asset-variants";
 import { checkShotVideo, submitShotVideo, VideoJobError } from "@canvas/lib/production/generation";
 import { patchProductionState } from "@canvas/lib/production/patch-production";
 import { resolveProductionReferenceUrl } from "@canvas/lib/production/production-media";
@@ -9,7 +9,6 @@ import {
     productionClipSeconds,
     segmentVideoPrompt,
     shotReferences,
-    snapshotShotReferenceIds,
 } from "@canvas/lib/production/prompts";
 import { getProduction } from "@canvas/lib/production/repository";
 import { planEpisodeShots, replaceEpisodeShots } from "@canvas/lib/production/storyboard-plan";
@@ -382,10 +381,10 @@ async function submitMissingShotVideo(input: {
     config: AiConfig;
     model: string;
 }) {
-    const refs = shotReferences([input.shot], input.state.assets);
+    const imageRefs = shotImageReferences(input.shot, input.state.assets);
     const urls = (
         await Promise.all(
-            refs.map(async (asset) => {
+            imageRefs.map(async (asset) => {
                 const ref = resolvedShotAssetImageRef(asset, input.shot);
                 if (!ref.url) return "";
                 try {
@@ -396,14 +395,12 @@ async function submitMissingShotVideo(input: {
             }),
         )
     ).filter(Boolean);
-    const referenceAssetIds = input.shot.referenceAssetIds?.length
-        ? input.shot.referenceAssetIds
-        : snapshotShotReferenceIds(input.shot, input.state.assets);
+    const referenceAssetIds = shotReferences([input.shot], input.state.assets).map((asset) => asset.id);
     const prompt =
         input.shot.videoPrompt?.trim() ||
         segmentVideoPrompt({
             shots: [input.shot],
-            references: refs,
+            references: imageRefs,
             assets: input.state.assets,
             style: input.state.style,
             rules: input.state.videoRules || "",

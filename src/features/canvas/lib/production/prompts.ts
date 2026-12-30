@@ -335,7 +335,7 @@ function sceneAssetMatches(sceneText: string, assetName: string): boolean {
   return false
 }
 
-/** Resolve persisted 图1..图N ids; skip missing / unbound assets.
+/** Resolve persisted bind ids; skip missing / unnamed assets, keep plates not yet drawn.
  * `null` = fall back to auto-derive (unset field, empty list, or nothing resolvable).
  * Aligns with the autofill worker so a stuck `[]` from a failed generate does not
  * blank later-episode thumbnails forever. */
@@ -359,7 +359,7 @@ function referencesFromSavedIds(
     if (seen.has(id)) continue
     seen.add(id)
     const asset = byId.get(id)
-    if (!asset || !resolvedAssetImageUrl(asset) || !asset.name?.trim()) continue
+    if (!asset || !asset.name?.trim()) continue
     out.push(asset)
   }
   // Stale / unbound ids → derive again (same as Go autofill).
@@ -367,18 +367,10 @@ function referencesFromSavedIds(
   return out
 }
 
-/**
- * Assets referenced by these shots, in the order they are sent as 图1..图N.
- * Prefer each shot's saved `referenceAssetIds` so failed → retry keeps the
- * same character binding; otherwise derive from cast / scene / prompt.
- */
-export function shotReferences(
+function deriveShotReferences(
   shots: ProductionShot[],
   assets: ProductionAsset[]
 ) {
-  const saved = referencesFromSavedIds(shots, assets)
-  if (saved !== null) return saved
-
   const sceneText = shots.map((shot) => shot.scene).join('\n')
   const explicitCharacters = shots.flatMap((shot) =>
     [...shot.characters, shot.speaker ?? ''].map((name) => name.trim()).filter(Boolean)
@@ -390,7 +382,7 @@ export function shotReferences(
   )
   const body = shots.map((shot) => shot.prompt).join('\n')
   // Only scrape speaker names from lines when the user has not bound a cast —
-  // otherwise body.includes / line parsing pulls in extras and reshuffles 图N.
+  // otherwise body.includes / line parsing pulls in extras.
   if (!hasExplicitCast) {
     for (const line of body.split('\n')) {
       const match = line
@@ -400,23 +392,20 @@ export function shotReferences(
       if (name) characters.add(name)
     }
   }
-  const drawn = assets.filter(
-    (asset) => resolvedAssetImageUrl(asset) && asset.name?.trim()
-  )
+  const named = assets.filter((asset) => asset.name?.trim())
   const byName = new Map(
-    drawn.filter((asset) => asset.kind === 'character').map((asset) => [asset.name, asset])
+    named.filter((asset) => asset.kind === 'character').map((asset) => [asset.name, asset])
   )
-  // Keep 图N order aligned with the user's character Select order.
   const orderedCharacters: ProductionAsset[] = []
   const usedCharacterIds = new Set<string>()
   for (const name of characters) {
-    const asset = matchCharacterAsset(name, byName, drawn)
+    const asset = matchCharacterAsset(name, byName, named)
     if (!asset || usedCharacterIds.has(asset.id)) continue
     usedCharacterIds.add(asset.id)
     orderedCharacters.push(asset)
   }
   if (!hasExplicitCast) {
-    for (const asset of drawn) {
+    for (const asset of named) {
       if (asset.kind !== 'character' || usedCharacterIds.has(asset.id)) continue
       if (body.includes(asset.name)) {
         usedCharacterIds.add(asset.id)
@@ -425,11 +414,11 @@ export function shotReferences(
     }
   }
   return [
-    ...drawn.filter(
+    ...named.filter(
       (asset) => asset.kind === 'scene' && sceneAssetMatches(sceneText, asset.name)
     ),
     ...orderedCharacters,
-    ...drawn.filter(
+    ...named.filter(
       (asset) =>
         asset.kind === 'prop' &&
         (props.has(asset.name) || (!hasExplicitCast && body.includes(asset.name)))
@@ -437,7 +426,33 @@ export function shotReferences(
   ]
 }
 
-/** Snapshot current 图1..图N asset ids for a shot (empty when nothing is bound). */
+/**
+ * Named assets bound to these shots, including plates that have not been drawn yet.
+ * Prefer each shot's saved `referenceAssetIds` so failed → retry keeps the
+ * same binding; append later auto-derived matches so old image-only snapshots
+ * still pick up assets that were created before their sheets.
+ */
+export function shotReferences(
+  shots: ProductionShot[],
+  assets: ProductionAsset[]
+) {
+  const derived = deriveShotReferences(shots, assets)
+  const saved = referencesFromSavedIds(shots, assets)
+  if (saved === null) return derived
+  if (shots.every((shot) => shot.referenceManual)) return saved
+  const seen = new Set(saved.map((asset) => asset.id))
+  return [...saved, ...derived.filter((asset) => !seen.has(asset.id))]
+}
+
+/** Bound assets that currently have a usable plate, in 图1..图N send order. */
+export function shotImageReferences(
+  shots: ProductionShot[],
+  assets: ProductionAsset[]
+) {
+  return shotReferences(shots, assets).filter((asset) => Boolean(resolvedAssetImageUrl(asset)))
+}
+
+/** Snapshot currently bound asset ids for a shot (empty when nothing is bound). */
 export function snapshotShotReferenceIds(
   shot: ProductionShot,
   assets: ProductionAsset[]
@@ -481,7 +496,8 @@ export function segmentVideoPrompt(params: {
   aspect: EditAspect
   resolution?: string
 }) {
-  const { shots, references } = params
+  const { shots } = params
+  const references = params.references.filter((asset) => Boolean(resolvedAssetImageUrl(asset)))
   const labels = references.map((asset, index) => ({
     name: asset.name,
     // Keep the real name in parentheses so models don't speak「图1」as a person name.
