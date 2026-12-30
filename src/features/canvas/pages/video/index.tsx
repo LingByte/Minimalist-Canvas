@@ -134,8 +134,10 @@ export default function VideoPage() {
     const [previewLog, setPreviewLog] = useState<GenerationLog | null>(null);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
-    const [videoLogCursor, setVideoLogCursor] = useState("");
-    const [videoLogHasMore, setVideoLogHasMore] = useState(false);
+    const [videoLogPage, setVideoLogPage] = useState(1);
+    const [videoLogPages, setVideoLogPages] = useState(1);
+    const [videoLogTotal, setVideoLogTotal] = useState(0);
+    const videoLogPageRef = useRef(1);
     const [referenceDragTarget, setReferenceDragTarget] = useState(false);
     const [generationCount, setGenerationCount] = useState(1);
     const [autoRunToken, setAutoRunToken] = useState(0);
@@ -704,27 +706,22 @@ export default function VideoPage() {
         await refreshLogs(resumePending);
     };
 
-    const refreshLogs = async (resumePending = true) => {
-        const page = await readMergedVideoLogs();
-        setLogs(page.logs);
-        setVideoLogCursor(page.nextCursor);
-        setVideoLogHasMore(page.hasMore);
-        if (resumePending) resumePendingLogs(page.logs);
-        return page.logs;
+    const loadVideoLogPage = async (page: number, resumePending = false, clearSelection = false) => {
+        const result = await readMergedVideoLogs(page);
+        setLogs(result.logs);
+        setVideoLogPage(result.page);
+        setVideoLogPages(result.pages);
+        setVideoLogTotal(result.total);
+        videoLogPageRef.current = result.page;
+        if (clearSelection) setSelectedLogIds([]);
+        if (resumePending) {
+            const pending = await listGenerationAssets({ kind: "video", status: "pending", limit: 500 });
+            resumePendingLogs((pending.items || []).map(remoteVideoAssetToLog));
+        }
+        return result.logs;
     };
 
-    const loadMoreVideoLogs = async () => {
-        if (!videoLogHasMore || !videoLogCursor) return;
-        const page = await readMergedVideoLogs(videoLogCursor);
-        setLogs((current) => {
-            const ids = new Set(current.map((item) => item.id));
-            const taskIds = new Set(current.map((item) => item.task?.id).filter(Boolean));
-            const extra = page.logs.filter((log) => !ids.has(log.id) && !(log.task?.id && taskIds.has(log.task.id)));
-            return [...current, ...extra].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        });
-        setVideoLogCursor(page.nextCursor);
-        setVideoLogHasMore(page.hasMore);
-    };
+    const refreshLogs = async (resumePending = true) => loadVideoLogPage(videoLogPageRef.current, resumePending);
 
     const resumePendingLogs = (items: GenerationLog[]) => {
         for (const log of items) {
@@ -840,11 +837,11 @@ export default function VideoPage() {
             <CloudUploadProgress variant="page" />
             <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[280px_minmax(0,1fr)]">
                 <aside className={workbenchAsideClassName()}>
-                    <LogPanel logs={logs} selectedLogIds={selectedLogIds} activeLogId={previewLog?.id} onSelectedLogIdsChange={setSelectedLogIds} onCreateSession={createSession} onDeleteSelected={() => setDeleteConfirmOpen(true)}
+                    <LogPanel logs={logs} total={videoLogTotal} page={videoLogPage} pages={videoLogPages} selectedLogIds={selectedLogIds} activeLogId={previewLog?.id} onSelectedLogIdsChange={setSelectedLogIds} onCreateSession={createSession} onDeleteSelected={() => setDeleteConfirmOpen(true)}
                         onDeleteLog={(id) => {
                             setSelectedLogIds([id]);
                             setDeleteConfirmOpen(true);
-                        }} onPreviewLog={previewGenerationLog} />
+                        }} onPreviewLog={previewGenerationLog} onPageChange={(page) => void loadVideoLogPage(page, false, true)} />
                 </aside>
 
                 <section className="grid min-h-0 bg-white/70 dark:bg-[#0f1116] lg:overflow-hidden xl:grid-cols-[minmax(360px,40%)_minmax(0,1fr)]">
@@ -1120,12 +1117,7 @@ export default function VideoPage() {
                 }}
             />
             <Drawer title={t("workbench.logs")} placement="bottom" size="large" open={logsOpen} onClose={() => setLogsOpen(false)}>
-                <LogPanel logs={logs} selectedLogIds={selectedLogIds} activeLogId={previewLog?.id} onSelectedLogIdsChange={setSelectedLogIds} onCreateSession={createSession} onDeleteSelected={() => setDeleteConfirmOpen(true)} onDeleteLog={(id) => { setSelectedLogIds([id]); setDeleteConfirmOpen(true); }} onPreviewLog={previewGenerationLog} />
-                {videoLogHasMore ? (
-                    <div className="flex justify-center py-3">
-                        <Button onClick={() => void loadMoreVideoLogs()}>{t("canvas.sidePanel.loadMoreLogs")}</Button>
-                    </div>
-                ) : null}
+                <LogPanel logs={logs} total={videoLogTotal} page={videoLogPage} pages={videoLogPages} selectedLogIds={selectedLogIds} activeLogId={previewLog?.id} onSelectedLogIdsChange={setSelectedLogIds} onCreateSession={createSession} onDeleteSelected={() => setDeleteConfirmOpen(true)} onDeleteLog={(id) => { setSelectedLogIds([id]); setDeleteConfirmOpen(true); }} onPreviewLog={previewGenerationLog} onPageChange={(page) => void loadVideoLogPage(page, false, true)} />
             </Drawer>
             <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
             <AssetPickerModal open={assetPickerOpen} defaultTab="my-assets" onInsert={(payload) => void insertPickedAsset(payload)} onClose={() => setAssetPickerOpen(false)} />
@@ -1278,6 +1270,9 @@ function FailedVideoCard({ error, onRetry }: { error: string; onRetry: () => voi
 
 function LogPanel({
     logs,
+    total,
+    page,
+    pages,
     selectedLogIds,
     activeLogId,
     onSelectedLogIdsChange,
@@ -1285,8 +1280,12 @@ function LogPanel({
     onDeleteSelected,
     onDeleteLog,
     onPreviewLog,
+    onPageChange,
 }: {
     logs: GenerationLog[];
+    total: number;
+    page: number;
+    pages: number;
     selectedLogIds: string[];
     activeLogId?: string;
     onSelectedLogIdsChange: (ids: string[]) => void;
@@ -1294,6 +1293,7 @@ function LogPanel({
     onDeleteSelected: () => void;
     onDeleteLog?: (id: string) => void;
     onPreviewLog: (log: GenerationLog) => void;
+    onPageChange: (page: number) => void;
 }) {
     const { t } = useTranslation();
     const allSelected = Boolean(logs.length) && selectedLogIds.length === logs.length;
@@ -1306,7 +1306,7 @@ function LogPanel({
                     {t("workbench.logs")}
                 </h2>
                 <span className="rounded-full bg-stone-200/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-stone-500 dark:bg-stone-800 dark:text-stone-400">
-                    {logs.length}
+                    {total}
                 </span>
             </div>
             <div className="mb-3 flex flex-wrap gap-1.5">
@@ -1336,6 +1336,17 @@ function LogPanel({
                     <EmptyState compact description={t("workbench.noLogs")} className="min-h-48 rounded-xl border border-dashed border-stone-300/80 dark:border-stone-700/80" />
                 ) : null}
             </div>
+            {total > 0 ? (
+                <div className="mt-3 flex items-center justify-between gap-2">
+                    <Button size="small" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+                        {t("workbench.logPrev")}
+                    </Button>
+                    <span className="text-[11px] tabular-nums text-stone-500">{t("workbench.logPage", { page, pages })}</span>
+                    <Button size="small" disabled={page >= pages} onClick={() => onPageChange(page + 1)}>
+                        {t("workbench.logNext")}
+                    </Button>
+                </div>
+            ) : null}
         </>
     );
 }
@@ -1406,16 +1417,28 @@ function LogCard({
     );
 }
 
-async function readMergedVideoLogs(cursor = "") {
+const VIDEO_LOG_PAGE_SIZE = 20;
+
+async function readMergedVideoLogs(page = 1) {
+    const requested = Math.max(1, page);
     try {
-        const remote = await listGenerationAssets({ kind: "video", cursor, limit: 10 });
+        const load = async (target: number) => {
+            const cursor = target > 1 ? String((target - 1) * VIDEO_LOG_PAGE_SIZE) : "";
+            return listGenerationAssets({ kind: "video", cursor, limit: VIDEO_LOG_PAGE_SIZE });
+        };
+        let remote = await load(requested);
+        const total = remote.total || 0;
+        const pages = Math.max(1, Math.ceil(total / VIDEO_LOG_PAGE_SIZE) || 1);
+        const current = Math.min(requested, pages);
+        if (current !== requested) remote = await load(current);
         return {
             logs: (remote.items || []).map(remoteVideoAssetToLog),
-            nextCursor: remote.next_cursor || "",
-            hasMore: Boolean(remote.has_more),
+            page: current,
+            pages,
+            total,
         };
     } catch {
-        return { logs: [], nextCursor: "", hasMore: false };
+        return { logs: [], page: 1, pages: 1, total: 0 };
     }
 }
 

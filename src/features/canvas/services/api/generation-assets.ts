@@ -81,6 +81,7 @@ export type GenerationAssetPage = {
   items: GenerationAsset[];
   next_cursor: string;
   has_more: boolean;
+  total: number;
 };
 
 type LocalChangeListener = () => void;
@@ -215,7 +216,7 @@ function localEntryToAsset(entry: LocalGenerationLogEntry): GenerationAsset {
 }
 
 function paginateAssets(items: GenerationAsset[], cursor?: string, limit = 10): GenerationAssetPage {
-  const pageSize = Math.max(1, Math.min(100, limit));
+  const pageSize = Math.max(1, Math.min(500, limit));
   const offset = cursor ? Math.max(0, Number(cursor) || 0) : 0;
   const slice = items.slice(offset, offset + pageSize);
   const nextOffset = offset + slice.length;
@@ -223,6 +224,7 @@ function paginateAssets(items: GenerationAsset[], cursor?: string, limit = 10): 
     items: slice,
     next_cursor: nextOffset < items.length ? String(nextOffset) : "",
     has_more: nextOffset < items.length,
+    total: items.length,
   };
 }
 

@@ -130,8 +130,10 @@ export default function ImagePage() {
     const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
     const [previewLog, setPreviewLog] = useState<GenerationLog | null>(null);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-    const [imageLogCursor, setImageLogCursor] = useState("");
-    const [imageLogHasMore, setImageLogHasMore] = useState(false);
+    const [imageLogPage, setImageLogPage] = useState(1);
+    const [imageLogPages, setImageLogPages] = useState(1);
+    const [imageLogTotal, setImageLogTotal] = useState(0);
+    const imageLogPageRef = useRef(1);
     const [isReferenceDragActive, setIsReferenceDragActive] = useState(false);
     const [autoRunToken, setAutoRunToken] = useState(0);
     const [pendingUploads, setPendingUploads] = useState<Array<{ id: string; name: string; previewUrl: string; progress: number }>>([]);
@@ -582,25 +584,26 @@ export default function ImagePage() {
         setDeleteConfirmOpen(false);
     };
 
-    const refreshLogs = async (resumePending = true) => {
-        const page = await readMergedImageLogs();
+    const applyImageLogPage = (page: { logs: GenerationLog[]; page: number; pages: number; total: number }) => {
         setLogs(page.logs);
-        setImageLogCursor(page.nextCursor);
-        setImageLogHasMore(page.hasMore);
-        if (resumePending) resumePendingLogs(page.logs);
-        return page.logs;
+        setImageLogPage(page.page);
+        setImageLogPages(page.pages);
+        setImageLogTotal(page.total);
+        imageLogPageRef.current = page.page;
     };
 
-    const loadMoreImageLogs = async () => {
-        if (!imageLogHasMore || !imageLogCursor) return;
-        const page = await readMergedImageLogs(imageLogCursor);
-        setLogs((current) => {
-            const ids = new Set(current.map((item) => item.id));
-            return [...current, ...page.logs.filter((log) => !ids.has(log.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        });
-        setImageLogCursor(page.nextCursor);
-        setImageLogHasMore(page.hasMore);
+    const loadImageLogPage = async (page: number, resumePending = false, clearSelection = false) => {
+        const result = await readMergedImageLogs(page);
+        applyImageLogPage(result);
+        if (clearSelection) setSelectedLogIds([]);
+        if (resumePending) {
+            const pending = await listGenerationAssets({ kind: "image", status: "pending", limit: 500 });
+            resumePendingLogs((pending.items || []).map(remoteImageAssetToLog));
+        }
+        return result.logs;
     };
+
+    const refreshLogs = async (resumePending = true) => loadImageLogPage(imageLogPageRef.current, resumePending);
 
     const resumePendingLogs = (items: GenerationLog[]) => {
         const staleIds: string[] = [];
@@ -770,6 +773,9 @@ export default function ImagePage() {
                 <aside className={workbenchAsideClassName()}>
                     <LogPanel
                         logs={logs}
+                        total={imageLogTotal}
+                        page={imageLogPage}
+                        pages={imageLogPages}
                         selectedLogIds={selectedLogIds}
                         activeLogId={previewLog?.id}
                         onSelectedLogIdsChange={setSelectedLogIds}
@@ -780,6 +786,7 @@ export default function ImagePage() {
                             setDeleteConfirmOpen(true);
                         }}
                         onPreviewLog={(log) => void previewGenerationLog(log)}
+                        onPageChange={(page) => void loadImageLogPage(page, false, true)}
                     />
                 </aside>
 
@@ -977,6 +984,9 @@ export default function ImagePage() {
             <Drawer title={t("workbench.logs")} placement="bottom" size="large" open={logsOpen} onClose={() => setLogsOpen(false)}>
                 <LogPanel
                     logs={logs}
+                    total={imageLogTotal}
+                    page={imageLogPage}
+                    pages={imageLogPages}
                     selectedLogIds={selectedLogIds}
                     activeLogId={previewLog?.id}
                     onSelectedLogIdsChange={setSelectedLogIds}
@@ -987,12 +997,8 @@ export default function ImagePage() {
                         setDeleteConfirmOpen(true);
                     }}
                     onPreviewLog={(log) => void previewGenerationLog(log)}
+                    onPageChange={(page) => void loadImageLogPage(page, false, true)}
                 />
-                {imageLogHasMore ? (
-                    <div className="flex justify-center py-3">
-                        <Button onClick={() => void loadMoreImageLogs()}>{t("canvas.sidePanel.loadMoreLogs")}</Button>
-                    </div>
-                ) : null}
             </Drawer>
             <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
             <PromptOptimizeDialog
@@ -1218,6 +1224,9 @@ function updateResultAt(results: GenerationResult[], index: number, next: Partia
 
 function LogPanel({
     logs,
+    total,
+    page,
+    pages,
     selectedLogIds,
     activeLogId,
     onSelectedLogIdsChange,
@@ -1225,8 +1234,12 @@ function LogPanel({
     onDeleteSelected,
     onDeleteLog,
     onPreviewLog,
+    onPageChange,
 }: {
     logs: GenerationLog[];
+    total: number;
+    page: number;
+    pages: number;
     selectedLogIds: string[];
     activeLogId?: string;
     onSelectedLogIdsChange: (ids: string[]) => void;
@@ -1234,6 +1247,7 @@ function LogPanel({
     onDeleteSelected: () => void;
     onDeleteLog: (id: string) => void;
     onPreviewLog: (log: GenerationLog) => void;
+    onPageChange: (page: number) => void;
 }) {
     const { t } = useTranslation();
     const allSelected = Boolean(logs.length) && selectedLogIds.length === logs.length;
@@ -1246,7 +1260,7 @@ function LogPanel({
                     {t("workbench.logs")}
                 </h2>
                 <span className="rounded-full bg-stone-200/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-stone-500 dark:bg-stone-800 dark:text-stone-400">
-                    {logs.length}
+                    {total}
                 </span>
             </div>
             <div className="mb-3 flex flex-wrap gap-1.5">
@@ -1276,6 +1290,17 @@ function LogPanel({
                     <EmptyState compact description={t("workbench.noLogs")} className="min-h-48 rounded-xl border border-dashed border-stone-300/80 dark:border-stone-700/80" />
                 ) : null}
             </div>
+            {total > 0 ? (
+                <div className="mt-3 flex items-center justify-between gap-2">
+                    <Button size="small" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+                        {t("workbench.logPrev")}
+                    </Button>
+                    <span className="text-[11px] tabular-nums text-stone-500">{t("workbench.logPage", { page, pages })}</span>
+                    <Button size="small" disabled={page >= pages} onClick={() => onPageChange(page + 1)}>
+                        {t("workbench.logNext")}
+                    </Button>
+                </div>
+            ) : null}
         </>
     );
 }
@@ -1385,16 +1410,28 @@ function LogCard({
     );
 }
 
-async function readMergedImageLogs(cursor = "") {
+const IMAGE_LOG_PAGE_SIZE = 20;
+
+async function readMergedImageLogs(page = 1) {
+    const requested = Math.max(1, page);
     try {
-        const remote = await listGenerationAssets({ kind: "image", cursor, limit: 10 });
+        const load = async (target: number) => {
+            const cursor = target > 1 ? String((target - 1) * IMAGE_LOG_PAGE_SIZE) : "";
+            return listGenerationAssets({ kind: "image", cursor, limit: IMAGE_LOG_PAGE_SIZE });
+        };
+        let remote = await load(requested);
+        const total = remote.total || 0;
+        const pages = Math.max(1, Math.ceil(total / IMAGE_LOG_PAGE_SIZE) || 1);
+        const current = Math.min(requested, pages);
+        if (current !== requested) remote = await load(current);
         return {
             logs: (remote.items || []).map(remoteImageAssetToLog),
-            nextCursor: remote.next_cursor || "",
-            hasMore: Boolean(remote.has_more),
+            page: current,
+            pages,
+            total,
         };
     } catch {
-        return { logs: [], nextCursor: "", hasMore: false };
+        return { logs: [], page: 1, pages: 1, total: 0 };
     }
 }
 
