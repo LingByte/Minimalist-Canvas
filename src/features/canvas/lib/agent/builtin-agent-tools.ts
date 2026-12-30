@@ -3,6 +3,7 @@ import type { NavigateFunction } from "react-router-dom";
 import i18n from "@canvas/i18n";
 import { isSiteTool, runSiteTool, type SiteToolName } from "@canvas/lib/agent/agent-site-tools";
 import { compactCanvasSnapshot, readCanvasNodes, type CanvasQuery } from "@canvas/lib/agent/builtin-agent-context";
+import { readLiveCanvasSnapshot, waitForCanvasGeneration, waitForWorkbenchGeneration } from "@canvas/lib/agent/wait-for-generation";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@canvas/lib/canvas/canvas-agent-ops";
 import { CREATIVE_ACTION_IDS } from "@canvas/lib/creative-harness/contracts";
 import { loadCrewModelMapLocal } from "@canvas/lib/creative-harness/crew/model-routing";
@@ -103,7 +104,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             type: "function",
             function: {
                 name: "generation_get_status",
-                description: "Get generation task status across canvas/workbench. scope: 'all'|'canvas'|'image'|'video'.",
+                description: "Get generation task status across canvas/workbench. Canvas run_generation and workbench generate already wait for success or failure; use this only to inspect leftover or earlier tasks. scope: 'all'|'canvas'|'image'|'video'.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -178,7 +179,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             type: "function",
             function: {
                 name: "workbench_image_generate",
-                description: "Configure and optionally start image generation in the workbench without leaving the current page. On an open canvas, prefer updating image nodes and run_generation instead.",
+                description: "Configure and optionally start image generation in the workbench without leaving the current page. When run is not false, this waits until the task succeeds or fails and returns that result. On an open canvas, prefer updating image nodes and run_generation instead.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -204,7 +205,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             type: "function",
             function: {
                 name: "workbench_video_generate",
-                description: "Configure and optionally start video generation in the workbench without leaving the current page. On an open canvas, prefer updating video nodes and run_generation instead.",
+                description: "Configure and optionally start video generation in the workbench without leaving the current page. When run is not false, this waits until the task succeeds or fails and returns that result. On an open canvas, prefer updating video nodes and run_generation instead.",
                 parameters: {
                     type: "object",
                     properties: {
@@ -339,7 +340,7 @@ export function builtinAgentTools(hasCanvasOrOptions: boolean | BuiltinAgentTool
             function: {
                 name: "canvas_apply_ops",
                 description:
-                    "Apply operations to the open canvas. Ops: {type:'add_node',nodeType?,title?,x?,y?,width?,height?,metadata?} | {type:'update_node',id,metadata?|patch?} | {type:'delete_node',id?|ids?|nodeType?} | {type:'connect_nodes',fromNodeId,toNodeId} | {type:'delete_connections',id?|ids?|all?} | {type:'set_viewport',viewport:{x,y,zoom}} | {type:'select_nodes',ids[]} | {type:'run_generation',nodeId,mode?('text'|'image'|'video'|'audio'),prompt?}. For filling prompts on existing nodes prefer canvas_update_node_prompts. Example update_node: {type:'update_node',id:'image-123',metadata:{prompt:'...',composerContent:'...'}}. nodeType includes 'text','image','video','audio','config','script','director','group'. For storyboards prefer nodeType 'script' with metadata.storyboard.rows[] = [{id?,shotNumber,durationSeconds,plotDescription,imageNodeId?,videoNodeId?}]. Missing script storyboard is auto-initialized. Send at most 15 add_node/update_node ops with long content per call and continue in later calls. Returns an audit + updated counts.",
+                    "Apply operations to the open canvas. Ops: {type:'add_node',nodeType?,title?,x?,y?,width?,height?,metadata?} | {type:'update_node',id,metadata?|patch?} | {type:'delete_node',id?|ids?|nodeType?} | {type:'connect_nodes',fromNodeId,toNodeId} | {type:'delete_connections',id?|ids?|all?} | {type:'set_viewport',viewport:{x,y,zoom}} | {type:'select_nodes',ids[]} | {type:'run_generation',nodeId,mode?('text'|'image'|'video'|'audio'),prompt?}. run_generation waits until each targeted job succeeds or fails and returns those results; continue from the outcome. For filling prompts on existing nodes prefer canvas_update_node_prompts. Example update_node: {type:'update_node',id:'image-123',metadata:{prompt:'...',composerContent:'...'}}. nodeType includes 'text','image','video','audio','config','script','director','group'. For storyboards prefer nodeType 'script' with metadata.storyboard.rows[] = [{id?,shotNumber,durationSeconds,plotDescription,imageNodeId?,videoNodeId?}]. Missing script storyboard is auto-initialized. Send at most 15 add_node/update_node ops with long content per call and continue in later calls. Returns an audit + updated counts.",
                 parameters: {
                     type: "object",
                     properties: { ops: { type: "array", items: { type: "object" } } },
@@ -473,12 +474,22 @@ export async function runBuiltinAgentTool(
             });
             const audit = auditCanvasOps(snapshot, ops);
             const next = applyOps(ops);
+            const generationModes = ops.flatMap((op) => (op?.type === "run_generation" ? [op.mode] : []));
+            const generation = audit.generationQueued.length
+                ? await waitForCanvasGeneration(audit.generationQueued, snapshot, generationModes, {
+                      signal: runtime?.signal,
+                      getSnapshot: () => readLiveCanvasSnapshot(next),
+                      onProgress: (pending, total) => runtime?.onStage?.(i18n.t("agent.builtin.progress.waitingGeneration", { pending, total })),
+                  })
+                : undefined;
+            const live = generation ? readLiveCanvasSnapshot(next) || next : next;
             return {
                 ...audit,
-                nodes: next.nodes.length,
-                connections: next.connections.length,
-                selectedNodeIds: next.selectedNodeIds,
-                state: stateAfterOps(next, [...audit.createdNodeIds, ...ops.flatMap((op) => (op?.type === "update_node" && op.id ? [op.id] : []))]),
+                nodes: live.nodes.length,
+                connections: live.connections.length,
+                selectedNodeIds: live.selectedNodeIds,
+                state: stateAfterOps(live, [...audit.createdNodeIds, ...audit.generationQueued, ...ops.flatMap((op) => (op?.type === "update_node" && op.id ? [op.id] : []))]),
+                ...(generation ? { generation } : {}),
             };
         }
         case "canvas_update_node_prompts": {
@@ -622,7 +633,46 @@ export async function runBuiltinAgentTool(
         }
         default:
             if (isMcpToolName(name)) return callMcpTool(name, args);
-            if (isSiteTool(name)) return runSiteTool(name as SiteToolName, args, { canvasSnapshot: canvasContext?.snapshot ?? null });
+            if (isSiteTool(name)) {
+                const result = await runSiteTool(name as SiteToolName, args, { canvasSnapshot: readLiveCanvasSnapshot(canvasContext?.snapshot) });
+                if ((name === "workbench_image_generate" || name === "workbench_video_generate") && result && typeof result === "object") {
+                    const payload = result as { run?: boolean; taskId?: string; note?: string };
+                    if (payload.run !== false && payload.taskId) {
+                        const kind = name === "workbench_video_generate" ? "video" : "image";
+                        const waited = await waitForWorkbenchGeneration(payload.taskId, kind, {
+                            signal: runtime?.signal,
+                            onProgress: (pending, total) => runtime?.onStage?.(i18n.t("agent.builtin.progress.waitingGeneration", { pending, total })),
+                        });
+                        const status = waited.task?.status;
+                        const noteKey =
+                            status === "succeeded"
+                                ? kind === "video"
+                                    ? "videoGenerationSucceeded"
+                                    : "imageGenerationSucceeded"
+                                : status === "failed"
+                                  ? kind === "video"
+                                      ? "videoGenerationFailed"
+                                      : "imageGenerationFailed"
+                                  : waited.timedOut
+                                    ? "generationWaitTimeout"
+                                    : kind === "video"
+                                      ? "videoGenerationStarted"
+                                      : "imageGenerationStarted";
+                        return {
+                            ...payload,
+                            ok: status !== "failed",
+                            waited: waited.waited,
+                            timedOut: waited.timedOut,
+                            notStarted: waited.notStarted,
+                            task: waited.task,
+                            status: status || (waited.notStarted ? "queued" : "running"),
+                            error: waited.task?.error,
+                            note: i18n.t(`agent.siteTools.${noteKey}`),
+                        };
+                    }
+                }
+                return result;
+            }
             throw new Error(i18n.t("agent.siteTools.unknownTool", { name }));
     }
 }
@@ -861,7 +911,15 @@ function summarizeBuiltinToolResult(name: string, result: unknown) {
         });
     }
     if (name === "canvas_apply_ops" && result && typeof result === "object") {
-        const data = result as { applied?: number; skipped?: unknown[]; nodes?: number; connections?: number };
+        const data = result as { applied?: number; skipped?: unknown[]; nodes?: number; connections?: number; generation?: { succeeded?: number; failed?: number; running?: number } };
+        if (data.generation) {
+            return i18n.t("agent.eventMore.generationWaited", {
+                succeeded: data.generation.succeeded || 0,
+                failed: data.generation.failed || 0,
+                running: data.generation.running || 0,
+                defaultValue: `生成结束：成功 ${data.generation.succeeded || 0}，失败 ${data.generation.failed || 0}`,
+            });
+        }
         if (typeof data.applied === "number") {
             const skipped = Array.isArray(data.skipped) ? data.skipped.length : 0;
             if (skipped) {

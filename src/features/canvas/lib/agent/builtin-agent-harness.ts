@@ -34,7 +34,8 @@ import {
     type BuiltinAgentToolChoice,
 } from "@canvas/services/api/builtin-agent-chat";
 import type { AiConfig } from "@canvas/stores/use-config-store";
-import type { AgentAttachment, AgentCanvasContext, AgentCanvasReference, AgentChatItem, AgentMessageAttachment } from "@canvas/stores/use-agent-store";
+import { preferLiveCanvasSnapshot } from "@canvas/lib/agent/wait-for-generation";
+import { useAgentStore, type AgentAttachment, type AgentCanvasContext, type AgentCanvasReference, type AgentChatItem, type AgentMessageAttachment } from "@canvas/stores/use-agent-store";
 import { randomId } from "@canvas/lib/utils";
 
 export const BUILTIN_AGENT_MAX_TOOL_ROUNDS = 60;
@@ -97,7 +98,7 @@ export async function runBuiltinAgentHarness(options: {
         ? {
               ...canvasContext,
               get snapshot() {
-                  return liveSnapshot || canvasContext.snapshot;
+                  return preferLiveCanvasSnapshot(liveSnapshot, useAgentStore.getState().canvasContext?.snapshot) || canvasContext.snapshot;
               },
               applyOps: (ops) => {
                   const next = canvasContext.applyOps(ops);
@@ -481,7 +482,7 @@ function formatBuiltinToolOutput(name: string, result: BuiltinAgentToolResult) {
         return compactJson(result.result, 2400);
     }
     if (name === "canvas_apply_ops" || name === "canvas_update_node_prompts") {
-        return compactJson(result.result, 2400);
+        return compactJson(result.result, 4000);
     }
     if (result.summary) return result.summary;
     return compactJson(result.result, 1800);

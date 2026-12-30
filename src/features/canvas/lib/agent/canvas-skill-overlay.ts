@@ -21,7 +21,7 @@ const PLAYBOOKS: Record<string, string> = {
     "character-refs": `${SHARED.replace("<name>", "character-refs")}
 
 管线位置：改编第 3 步，负责真出角色参考图。
-画布内优先用画布 image 节点出图。\`workbench_image_generate\` 如需使用，只在后台生成，不要跳转页面。只有用户明确提供 ComfyUI / OpenAI / 自定义命令时，才走本包脚本的对应适配器。
+画布内优先用画布 image 节点出图。\`workbench_image_generate\` 如需使用，只在后台生成并等到成功或失败，不要跳转页面。只有用户明确提供 ComfyUI / OpenAI / 自定义命令时，才走本包脚本的对应适配器。
 先把角色描述拆成字段并给用户确认，再出正面全身锚点；锚点确认前不要出派生视图。
 \`novel-characters\` 已经给出提示词时，把它当输入，不要另起一套人设。`,
     "novel-art": `${SHARED.replace("<name>", "novel-art")}

@@ -80,6 +80,8 @@ describe("script harness prompt/snapshot", () => {
         expect(prompt.toLowerCase()).toContain("storyboard");
         expect(prompt).toContain("至简画布");
         expect(prompt).toContain("Do not show internal node ids");
+        expect(prompt).toContain("run_generation waits until");
+        expect(prompt).toContain("Do not end the turn just because generation started");
         expect(prompt).not.toContain("search_meme_wiki");
         expect(prompt).not.toContain("meme-storyboard");
     });
